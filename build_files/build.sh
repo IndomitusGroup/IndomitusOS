@@ -1,0 +1,121 @@
+#!/bin/bash
+# IndomitusOS image build script. Runs once, inside the container build.
+set -ouex pipefail
+
+# ---------------------------------------------------------------------------
+# Settings. SIGNING_SCOPE must match where CI publishes the images:
+# ghcr.io/<REPO_ORGANIZATION> from image-template.env, all lowercase
+# (the build lowercases the address, and this must match it exactly). It covers every image
+# in the organization (indomitusos and variants such as indomitusos-dell).
+# ---------------------------------------------------------------------------
+SIGNING_SCOPE="ghcr.io/indomitusgroup"
+FEDORA_VERSION="${FEDORA_VERSION:-45}"
+IMAGE_VARIANT="${IMAGE_VARIANT:-main}"
+
+# ---------------------------------------------------------------------------
+# 1. Config files from the repo's system_files/ folder
+# ---------------------------------------------------------------------------
+cp -avf /ctx/system_files/. /
+
+# ---------------------------------------------------------------------------
+# 2. Cinnamon desktop, LightDM and the Mint login screen (slick-greeter)
+# ---------------------------------------------------------------------------
+# dnfdragora is a traditional package manager GUI; it doesn't work on an
+# image-based system, so keep it out.
+dnf5 -y install --exclude='dnfdragora*' \
+    @cinnamon-desktop \
+    lightdm \
+    slick-greeter \
+    slick-greeter-cinnamon
+
+# ---------------------------------------------------------------------------
+# 3. Included tools
+# ---------------------------------------------------------------------------
+dnf5 -y install \
+    fastfetch \
+    btop \
+    lynis \
+    clamav \
+    clamav-freshclam \
+    distrobox \
+    jq
+
+# ---------------------------------------------------------------------------
+# 4. Make the Cinnamon Wayland session the default and boot to the desktop
+# ---------------------------------------------------------------------------
+# The LightDM defaults live in system_files/etc/lightdm/lightdm.conf.d/.
+test -f /usr/share/wayland-sessions/cinnamon-wayland.desktop
+systemctl enable lightdm.service
+systemctl set-default graphical.target
+
+# ---------------------------------------------------------------------------
+# 5. ClamAV: keep virus signatures up to date (on-demand scanning only;
+#    no always-on clamd scanner by default, to keep the desktop light)
+# ---------------------------------------------------------------------------
+if grep -q '^Example' /etc/freshclam.conf 2>/dev/null; then
+    sed -i 's/^Example/#Example/' /etc/freshclam.conf
+fi
+# /var isn't updated by image updates, so (re)create the signature folder at
+# boot with whatever owner the Fedora package uses.
+CLAM_OWNER="$(stat -c %U /var/lib/clamav 2>/dev/null || echo root)"
+echo "d /var/lib/clamav 0755 ${CLAM_OWNER} ${CLAM_OWNER} -" \
+    > /usr/lib/tmpfiles.d/indomitusos-clamav.conf
+systemctl enable clamav-freshclam.service
+
+# ---------------------------------------------------------------------------
+# 6. Flathub, added on first boot (unit file in system_files/)
+# ---------------------------------------------------------------------------
+systemctl enable indomitusos-flathub.service
+
+# ---------------------------------------------------------------------------
+# 7. Only accept updates signed with our cosign key
+# ---------------------------------------------------------------------------
+install -Dm0644 /ctx/cosign.pub /etc/pki/containers/indomitusos.pub
+
+POLICY=/etc/containers/policy.json
+test -f "${POLICY}"
+jq --arg repo "${SIGNING_SCOPE}" \
+   '.transports.docker[$repo] = [{
+        "type": "sigstoreSigned",
+        "keyPath": "/etc/pki/containers/indomitusos.pub",
+        "signedIdentity": {"type": "matchRepository"}
+    }]' "${POLICY}" > /tmp/policy.json
+install -m0644 /tmp/policy.json "${POLICY}"
+
+cat > /etc/containers/registries.d/indomitusos.yaml <<EOF
+docker:
+  ${SIGNING_SCOPE}:
+    use-sigstore-attachments: true
+EOF
+
+# ---------------------------------------------------------------------------
+# 8. Branding. ID stays "fedora" for now so Fedora tooling keeps working;
+#    VARIANT_ID identifies IndomitusOS.
+# ---------------------------------------------------------------------------
+set_os_release() {
+    local key="$1" value="$2"
+    if grep -q "^${key}=" /usr/lib/os-release; then
+        sed -i "s|^${key}=.*|${key}=\"${value}\"|" /usr/lib/os-release
+    else
+        echo "${key}=\"${value}\"" >> /usr/lib/os-release
+    fi
+}
+set_os_release NAME "IndomitusOS"
+set_os_release PRETTY_NAME "IndomitusOS (Fedora ${FEDORA_VERSION})"
+set_os_release VARIANT "IndomitusOS"
+set_os_release VARIANT_ID "indomitusos"
+set_os_release HOME_URL "https://indomitusgroup.com"
+
+# ---------------------------------------------------------------------------
+# 9. Hardware variants
+# ---------------------------------------------------------------------------
+case "${IMAGE_VARIANT}" in
+    main) ;;
+    dell) /ctx/variants/dell.sh ;;
+    *) echo "Unknown IMAGE_VARIANT: ${IMAGE_VARIANT}" >&2; exit 1 ;;
+esac
+
+# ---------------------------------------------------------------------------
+# Clean up
+# ---------------------------------------------------------------------------
+dnf5 clean all

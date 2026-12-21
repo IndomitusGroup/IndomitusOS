@@ -1,0 +1,10 @@
+[[customizations.filesystem]]
+mountpoint = "/"
+minsize = "20 GiB"
+
+# For a local test VM (just build-qcow2), Cinnamon needs a user account to
+# log in with. Uncomment and fill in locally; don't commit a real password.
+# [[customizations.user]]
+# name = "tester"
+# password = "change-me"
+# groups = ["wheel"]

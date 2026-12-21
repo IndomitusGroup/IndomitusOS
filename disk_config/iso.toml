@@ -1,0 +1,24 @@
+# Installer ISO: installs the image, then points the system at the signed
+# IndomitusOS image so future updates must carry a valid signature.
+[customizations.installer.kickstart]
+contents = """
+%post
+bootc switch --mutate-in-place --enforce-container-sigpolicy --transport registry ghcr.io/indomitusgroup/indomitusos:latest
+%end
+"""
+
+[customizations.installer.modules]
+# Cinnamon has no first-boot setup wizard, so the installer creates the
+# user account and sets the time zone.
+enable = [
+  "org.fedoraproject.Anaconda.Modules.Storage",
+  "org.fedoraproject.Anaconda.Modules.Runtime",
+  "org.fedoraproject.Anaconda.Modules.Users",
+  "org.fedoraproject.Anaconda.Modules.Timezone"
+]
+disable = [
+  "org.fedoraproject.Anaconda.Modules.Network",
+  "org.fedoraproject.Anaconda.Modules.Security",
+  "org.fedoraproject.Anaconda.Modules.Services",
+  "org.fedoraproject.Anaconda.Modules.Subscription"
+]

@@ -1,0 +1,16 @@
+[Unit]
+Description=Add the Flathub repository
+Documentation=https://flathub.org/setup
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/flatpak/.indomitusos-flathub-added
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+ExecStart=/usr/bin/touch /var/lib/flatpak/.indomitusos-flathub-added
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

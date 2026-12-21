@@ -1,0 +1,149 @@
+# IndomitusOS
+
+IndomitusOS is a hardened, curated-rolling Cinnamon desktop built as a signed bootable container image on Fedora Atomic. Updates arrive as a complete, tested image and can be rolled back from the boot menu.
+
+This repository builds the image. It started from Universal Blue's [image-template](https://github.com/ublue-os/image-template).
+
+## What's in the image (Phase 1)
+
+| Area | Included |
+|---|---|
+| Base | Universal Blue `base-main` (Fedora Atomic with codecs, no desktop), Fedora 45 |
+| Desktop | Cinnamon 6.8, Wayland session by default, X11 session still available |
+| Login | LightDM with slick-greeter, the same login screen Linux Mint uses |
+| Tools | fastfetch, btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox |
+| Apps | Flathub added on first boot |
+| Updates | Signed with cosign; installed systems reject unsigned images |
+
+### Images
+
+| Image | For |
+|---|---|
+| `ghcr.io/indomitusgroup/indomitusos` | Everyone |
+| `ghcr.io/indomitusgroup/indomitusos-dell` | Dell laptops with the Broadcom ControlVault 3 Plus fingerprint reader (`lsusb` shows `0a5c:5865 Broadcom Corp. 58200`), such as the Latitude 7350 |
+
+The Dell image is the main image plus two fingerprint pieces, kept out of the main image:
+
+- **libfprint-tod**, Fedora's open-source fingerprint library with support for vendor drivers, from the [grahamwhiteuk/libfprint-tod](https://copr.fedorainfracloud.org/coprs/grahamwhiteuk/libfprint-tod) COPR.
+- **Broadcom's proprietary driver.** If Dell's `.deb` is in `build_files/variants/dell-driver/`, the build repackages it as an RPM (see below). If not, the COPR's own copy of the driver is used.
+
+Both images build from the same commit.
+
+#### Using Dell's driver .deb
+
+1. Copy Dell's driver package, `libfprint-2-tod1-broadcom-cv3plus_<version>_amd64.deb`, into `build_files/variants/dell-driver/`. Use the same version that works on your laptop today, and keep exactly one `.deb` there. Only the driver package is needed: the open-source library comes from the COPR, built for Fedora.
+2. If your LMDE setup needed an fprintd systemd drop-in, copy its `.conf` file into `build_files/variants/dell-driver/fprintd.service.d/`.
+3. Commit and push. The build log shows the converted RPM's file list, the libraries it needs, and anything in the `.deb` that wasn't carried over.
+
+`deb2rpm.sh` copies Dell's files unchanged, only moving them to Fedora's locations: the driver to `/usr/lib64/libfprint-2/tod-1/`, udev rules to `/usr/lib/udev/rules.d/`, and the sensor firmware to `/usr/share/indomitusos/fprint-fw/`, which is copied to `/var/lib/fprint/fw` at each boot. The build stops if libfprint-tod looks for drivers somewhere else.
+
+Committing the `.deb` puts a proprietary file in the repository. If the repository is public, check the driver's license first, or make the repository private: GitHub Actions can still publish a public image from a private repository.
+
+Hardening packages, Mint-style defaults and the `:stable` channel come in later phases (see Roadmap).
+
+## One-time setup
+
+1. **Create the GitHub organization** (here, `IndomitusGroup`). If you use a different name, change it in three places, writing it in lowercase in the last two:
+   - `REPO_ORGANIZATION` in `image-template.env`
+   - `SIGNING_SCOPE` in `build_files/build.sh`
+   - the image address in `disk_config/iso.toml`
+2. **Create an empty public repository** named `IndomitusOS` in that organization. Capitalization doesn't matter here: image addresses are always lowercase.
+3. **Push these files** from inside this folder:
+   ```bash
+   git init -b main
+   git remote add origin git@github.com:IndomitusGroup/IndomitusOS.git
+   ```
+   Don't commit yet; do step 4 first.
+4. **Create the signing key** in the same folder ([install cosign](https://docs.sigstore.dev/cosign/system_config/installation/) first):
+   ```bash
+   COSIGN_PASSWORD="" cosign generate-key-pair
+   gh secret set SIGNING_SECRET < cosign.key
+   ```
+   No `gh` CLI? Paste the contents of `cosign.key` into **Settings → Secrets and variables → Actions → New repository secret**, named `SIGNING_SECRET`.
+   - `cosign.pub` gets committed. The build fails without it.
+   - `cosign.key` must **never** be committed (`.gitignore` already excludes it). Keep an offline backup: losing it means you can't sign updates for existing installs.
+5. **Commit and push:**
+   ```bash
+   git add .
+   git commit -m "IndomitusOS: initial image"
+   git push -u origin main
+   ```
+6. **Make the images public.** After the first successful run under the repo's **Actions** tab, open the organization's **Packages** page and, for both `indomitusos` and `indomitusos-dell`, choose **Package settings → Change visibility → Public**. Organization packages start private, and machines can't pull a private image.
+
+The image rebuilds every day at 10:05 UTC and on every push to `main`.
+
+## Testing it
+
+### In a VM, from an existing Fedora Atomic install (recommended first)
+
+1. Install Fedora Silverblue 45 in a VM (virt-manager) and create your user during setup.
+2. Switch to IndomitusOS. The first switch can't check the signature yet, because the key only arrives with the image:
+   ```bash
+   sudo bootc switch ghcr.io/indomitusgroup/indomitusos:latest
+   sudo systemctl reboot
+   ```
+3. Turn on signature checking for every later update:
+   ```bash
+   sudo bootc switch --enforce-container-sigpolicy ghcr.io/indomitusgroup/indomitusos:latest
+   sudo systemctl reboot
+   ```
+
+For the Dell image, use `ghcr.io/indomitusgroup/indomitusos-dell:latest` in both commands.
+
+### From an installer ISO
+
+Go to **Actions → Build disk images → Run workflow**. The ISO is attached to the run as an artifact. The installer creates the user account and turns on signature checking. The ISO installs the main image; on a Dell, switch afterward:
+
+```bash
+sudo bootc switch --enforce-container-sigpolicy ghcr.io/indomitusgroup/indomitusos-dell:latest
+```
+
+### Fingerprint reader (Dell image)
+
+```bash
+fprintd-enroll                     # enroll a finger
+fprintd-verify                     # test it
+sudo authselect current            # should list with-fingerprint
+```
+
+If `with-fingerprint` isn't listed, run `sudo authselect enable-feature with-fingerprint` once. If enrollment fails with permission errors, run `sudo restorecon -RFv /var/lib/fprint`.
+
+Known issue: Fedora users with this reader report that the COPR's bundled driver version 6.0.055 hangs on some machines and Broadcom's 6.1.155 release fixes it. Supplying Dell's newer `.deb` (above) avoids this.
+
+### Building locally
+
+Requires `podman` and `just`:
+
+```bash
+just build                         # build the main image
+IMAGE_VARIANT=dell just build      # build the Dell variant
+just build-qcow2        # build a VM disk (set a test user in disk_config/disk.toml first)
+just run-vm-qcow2       # boot it in a browser-based VM viewer
+```
+
+### What to check after booting
+
+```bash
+fastfetch                                   # should report IndomitusOS (Fedora 45)
+echo $XDG_SESSION_TYPE                      # should print wayland
+systemctl status clamav-freshclam           # virus signature updates running
+flatpak remotes                             # flathub listed
+sudo lynis audit system                     # baseline score to compare against later phases
+bootc status                                # image, signature policy, rollback target
+```
+
+## Moving to a new Fedora release
+
+Change `FEDORA_VERSION` in the `Containerfile`, push, test the build, then let it ship. Nothing moves to a new Fedora release until you do this.
+
+## Roadmap
+
+1. ✅ **Phase 1:** booting, signed Cinnamon image
+2. **Phase 2:** Mint-like defaults (theme, panel, applets), a Flatpak store front, welcome app, indiSuite apps as optional Flatpaks
+3. **Phase 3:** `indomitus-hardening` and `indomitus-hardening-strict` RPMs from COPR (sysctl and kernel arguments, hardened_malloc light, NTS, encrypted DNS, Flatpak lockdown)
+4. **Phase 4:** daily `:testing` and weekly `:stable` tags with a CI boot test, Nvidia variant (built the same way as the Dell variant)
+5. **Phase 5:** dogfooding, benchmarks against LMDE 7, public preview
+
+## License
+
+Build files are Apache-2.0, inherited from Universal Blue's image-template. Packages in the image keep their own licenses. The Broadcom fingerprint driver in the Dell image is proprietary: check its license terms before publishing that image publicly.
