@@ -150,6 +150,7 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | Package | Version | Why |
 |---|---|---|
 | Xviewer | 3.4.21 | Mint's image viewer; not in Fedora 45 |
+| Gufw | 26.04 | Firewall settings app for ufw, as on Linux Mint; not in Fedora 45 |
 
 To update one, change `Version` and `commit` in its spec and add a changelog entry. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
 

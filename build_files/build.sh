@@ -39,8 +39,9 @@ dnf5 -y install \
     pix \
     xdg-desktop-portal-xapp
 
-# XApps that Fedora doesn't package, built by IndomitusOS from Mint's source
-# (build_files/packages/). Development and debug packages are left out.
+# Apps that Fedora doesn't package, built by IndomitusOS from source
+# (build_files/packages/): Xviewer and Gufw. Development and debug
+# packages are left out.
 shopt -s nullglob
 LOCAL_RPMS=()
 for rpmfile in /local-rpms/*.rpm; do
@@ -52,7 +53,7 @@ done
 shopt -u nullglob
 test ${#LOCAL_RPMS[@]} -gt 0
 dnf5 -y install "${LOCAL_RPMS[@]}"
-rpm -q xviewer
+rpm -q xviewer gufw
 
 # The rest are installed if Fedora packages them; newer XApps may not be in
 # Fedora yet. The build log lists any that were skipped.
@@ -86,7 +87,9 @@ dnf5 -y install \
 #     Fedora's firewalld. On by default: incoming connections are refused,
 #     outgoing are allowed. Users open ports in Gufw or with "sudo ufw allow".
 # ---------------------------------------------------------------------------
-dnf5 -y install ufw gufw
+# (Gufw itself is built from source and installed with the other local
+# packages in section 2b.)
+dnf5 -y install ufw
 sed -i 's/^DEFAULT_INPUT_POLICY=.*/DEFAULT_INPUT_POLICY="DROP"/' /etc/default/ufw
 sed -i 's/^DEFAULT_OUTPUT_POLICY=.*/DEFAULT_OUTPUT_POLICY="ACCEPT"/' /etc/default/ufw
 sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="DROP"/' /etc/default/ufw
