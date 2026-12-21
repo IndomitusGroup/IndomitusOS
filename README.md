@@ -14,7 +14,7 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Mint apps | XApps: Xed, Xreader, Pix, Xviewer and Calendar (with Alarms) always (Xviewer and Calendar are built from Mint's source, since Fedora 45 doesn't package them; the panel clock uses Calendar for events); Sticky, Library (Thingy), Warpinator, Hypnotix, Web Apps and the newer XApps whenever Fedora packages them (the build log lists any skipped) |
 | Browser | Firefox (Fedora package, not Flatpak, so its own sandbox can use user namespaces), set as the default |
 | Firewall | ufw, on by default (incoming connections refused, outgoing allowed), with Gufw to manage it, as on Linux Mint. Replaces Fedora's firewalld. |
-| Tools | fastfetch, btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox, Syncthing (off until a user enables it), git |
+| Tools | fastfetch (with the IndomitusOS shield logo; see `branding/fastfetch-logo.py`), btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox, Syncthing (off until a user enables it), git |
 | Apps | Flathub added on first boot; the Bazaar software center and the Celluloid video player installed from Flathub on first boot (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. |
 | Updates | Signed with cosign; installed systems reject unsigned images |
 

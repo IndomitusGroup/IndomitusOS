@@ -1,0 +1,8 @@
+# IndomitusOS default settings. Users can change any of these; their own
+# choices are kept in their dconf database and override these.
+# (The build compiles this file into the image's schemas.)
+
+# Panel clock: read events from Mint's Calendar (clockenstein), and open it
+# when an event or date is clicked, instead of GNOME Calendar.
+[org.cinnamon]
+calendar-backend='clockenstein'
