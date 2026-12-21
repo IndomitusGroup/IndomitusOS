@@ -7,3 +7,9 @@
 [Flatpak Preinstall io.github.kolunmi.Bazaar]
 Branch=stable
 IsRuntime=false
+
+# Celluloid: video and music player (mpv-based). The Flathub build has full
+# codec support, which Fedora's own mpv and Celluloid RPMs don't.
+[Flatpak Preinstall io.github.celluloid_player.Celluloid]
+Branch=stable
+IsRuntime=false

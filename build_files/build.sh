@@ -20,13 +20,39 @@ cp -avf /ctx/system_files/. /
 # ---------------------------------------------------------------------------
 # 2. Cinnamon desktop, LightDM and the Mint login screen (slick-greeter)
 # ---------------------------------------------------------------------------
-# dnfdragora is a traditional package manager GUI; it doesn't work on an
-# image-based system, so keep it out.
-dnf5 -y install --exclude='dnfdragora*' \
+# Apps that Fedora's Cinnamon desktop group (or the base image) brings in
+# but IndomitusOS doesn't ship. Add a package name here to drop it.
+#   dnfdragora: a traditional package manager GUI; useless on an image system
+#   firewall-config: firewalld's settings app; IndomitusOS uses ufw + Gufw
+#   gnome-calendar: replaced by Mint's Calendar (clockenstein, built below)
+#   mpv, celluloid: replaced by the Celluloid Flatpak, which has full codec
+#     support (Fedora's RPMs can't play many common formats, such as H.264)
+UNWANTED_PKGS=(
+    'dnfdragora*'
+    thunderbird
+    eom
+    zoitechat
+    pidgin
+    firewall-config
+    gnome-calendar
+    mpv
+    celluloid
+)
+EXCLUDES=()
+for pkg in "${UNWANTED_PKGS[@]}"; do EXCLUDES+=("--exclude=${pkg}"); done
+
+dnf5 -y install "${EXCLUDES[@]}" \
     @cinnamon-desktop \
     lightdm \
     slick-greeter \
     slick-greeter-cinnamon
+
+# Remove any that were already in the base image.
+for pkg in "${UNWANTED_PKGS[@]}"; do
+    if rpm -q "${pkg}" >/dev/null 2>&1; then
+        dnf5 -y remove "${pkg}"
+    fi
+done
 
 # ---------------------------------------------------------------------------
 # 2b. Linux Mint's XApps
@@ -40,8 +66,9 @@ dnf5 -y install \
     xdg-desktop-portal-xapp
 
 # Apps that Fedora doesn't package, built by IndomitusOS from source
-# (build_files/packages/): Xviewer and Gufw. Development and debug
-# packages are left out.
+# (build_files/packages/): Xviewer, Gufw, and Mint's Calendar (clockenstein)
+# with the three Python libraries it needs. Development and debug packages
+# are left out.
 shopt -s nullglob
 LOCAL_RPMS=()
 for rpmfile in /local-rpms/*.rpm; do
@@ -53,14 +80,14 @@ done
 shopt -u nullglob
 test ${#LOCAL_RPMS[@]} -gt 0
 dnf5 -y install "${LOCAL_RPMS[@]}"
-rpm -q xviewer gufw
+rpm -q xviewer gufw clockenstein python3-caldav
 
 # The rest are installed if Fedora packages them; newer XApps may not be in
 # Fedora yet. The build log lists any that were skipped.
 XAPPS_OPTIONAL=(
     xviewer-plugins xapp-symbolic-icons xapp-thumbnailers python3-xapp
     sticky thingy warpinator hypnotix webapp-manager bulky blueberry
-    clockenstein xepub superlight unfold velocitty
+    xepub superlight unfold velocitty
     mint-y-icons mint-x-icons mint-themes
 )
 dnf5 -y install --skip-unavailable "${XAPPS_OPTIONAL[@]}"
@@ -207,6 +234,8 @@ set_os_release PRETTY_NAME "IndomitusOS (Fedora ${FEDORA_VERSION})"
 set_os_release VARIANT "IndomitusOS"
 set_os_release VARIANT_ID "indomitusos"
 set_os_release HOME_URL "https://indomitusgroup.com"
+# Hostname used when the installer or user doesn't set one (Fedora's is "fedora").
+set_os_release DEFAULT_HOSTNAME "indomitusos"
 
 # ---------------------------------------------------------------------------
 # 9. Hardware variants
@@ -220,4 +249,10 @@ esac
 # ---------------------------------------------------------------------------
 # Clean up
 # ---------------------------------------------------------------------------
+# Compile GSettings schemas so IndomitusOS's defaults
+# (/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override) take effect.
+glib-compile-schemas /usr/share/glib-2.0/schemas
+gsettings_default="$(XDG_DATA_DIRS=/usr/share gsettings get org.cinnamon calendar-backend 2>/dev/null || true)"
+echo "Cinnamon calendar backend default: ${gsettings_default:-unknown}"
+
 dnf5 clean all

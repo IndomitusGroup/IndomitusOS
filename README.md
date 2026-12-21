@@ -11,11 +11,11 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Base | Universal Blue `base-main` (Fedora Atomic with codecs, no desktop), Fedora 45 |
 | Desktop | Cinnamon 6.8, Wayland session by default, X11 session still available |
 | Login | LightDM with slick-greeter, the same login screen Linux Mint uses |
-| Mint apps | XApps: Xed, Xreader, Pix and Xviewer always (Xviewer is built from Mint's source, since Fedora 45 doesn't package it); Sticky, Library (Thingy), Warpinator, Hypnotix, Web Apps and the newer XApps whenever Fedora packages them (the build log lists any skipped) |
+| Mint apps | XApps: Xed, Xreader, Pix, Xviewer and Calendar (with Alarms) always (Xviewer and Calendar are built from Mint's source, since Fedora 45 doesn't package them; the panel clock uses Calendar for events); Sticky, Library (Thingy), Warpinator, Hypnotix, Web Apps and the newer XApps whenever Fedora packages them (the build log lists any skipped) |
 | Browser | Firefox (Fedora package, not Flatpak, so its own sandbox can use user namespaces), set as the default |
 | Firewall | ufw, on by default (incoming connections refused, outgoing allowed), with Gufw to manage it, as on Linux Mint. Replaces Fedora's firewalld. |
 | Tools | fastfetch, btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox, Syncthing (off until a user enables it), git |
-| Apps | Flathub added on first boot; Bazaar software center installed from Flathub on first boot (users can remove it) |
+| Apps | Flathub added on first boot; the Bazaar software center and the Celluloid video player installed from Flathub on first boot (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. |
 | Updates | Signed with cosign; installed systems reject unsigned images |
 
 ### Images
@@ -145,12 +145,16 @@ IndomitusOS boots with Secure Boot on using Fedora's signed shim, bootloader and
 
 ## Packages built by IndomitusOS
 
-Some apps aren't packaged by Fedora, so the build compiles them from source: one folder per package under `build_files/packages/`, each with an RPM spec. A separate Fedora container builds them on every image build, and the image installs the results. The source is pinned to an exact git commit in each spec.
+Some apps aren't packaged by Fedora, so the build compiles them from source: one folder per package under `build_files/packages/`, each with an RPM spec. A separate Fedora container builds them on every image build, and the image installs the results. Each spec pins its source to an exact git commit or PyPI release.
 
 | Package | Version | Why |
 |---|---|---|
 | Xviewer | 3.4.21 | Mint's image viewer; not in Fedora 45 |
 | Gufw | 26.04 | Firewall settings app for ufw, as on Linux Mint; not in Fedora 45 |
+| Clockenstein | 2.0.9 | Mint's Calendar and Alarms apps; not in Fedora 45 |
+| python3-caldav | 1.6.0 | CalDAV library Calendar needs; not in Fedora 45. Held at 1.x, the series Mint ships, because Calendar uses an API that 2.x deprecates |
+| python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
+| python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
 
 To update one, change `Version` and `commit` in its spec and add a changelog entry. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
 
