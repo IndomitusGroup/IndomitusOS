@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome to IndomitusOS
+GenericName=Welcome Screen
+Comment=First steps, apps and help for IndomitusOS
+Exec=indomitusos-welcome
+Icon=indomitusos-welcome
+Terminal=false
+Categories=System;
+Keywords=welcome;first steps;help;indisuite;
+StartupNotify=true

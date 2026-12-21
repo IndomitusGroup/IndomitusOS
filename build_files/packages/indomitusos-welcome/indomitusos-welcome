@@ -1,0 +1,546 @@
+#!/usr/bin/python3
+# IndomitusOS Welcome: first steps, apps and help for a new IndomitusOS system.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Opens at login until the user turns "Show this at startup" off; always
+# available from the menu. Everything it changes needs the user's click, and
+# system changes go through polkit (pkexec / Flatpak's own polkit rules).
+
+import gettext
+import glob
+import json
+import os
+import subprocess
+import sys
+import threading
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf, GLib, Gtk, Gio  # noqa: E402
+
+APP_ID = "com.indomitusgroup.Welcome"
+DATA_DIR = os.environ.get("INDOMITUSOS_WELCOME_DATA", "/usr/share/indomitusos-welcome")
+CONFIG_DIR = os.path.join(GLib.get_user_config_dir(), "indomitusos")
+CONFIG_FILE = os.path.join(CONFIG_DIR, "welcome.json")
+
+DELL_IMAGE = "ghcr.io/indomitusgroup/indomitusos-dell:latest"
+# Broadcom ControlVault 3 Plus fingerprint reader (Dell Latitude and others)
+DELL_FPRINT_USB = ("0a5c", "5865")
+
+LINKS = [
+    ("IndomitusOS website", "About IndomitusOS, downloads and news",
+     "https://indomitusgroup.com/indomitusos", "web-browser-symbolic"),
+    ("Source code", "How IndomitusOS is built, on GitHub",
+     "https://github.com/IndomitusGroup/IndomitusOS", "text-x-script-symbolic"),
+    ("Report a problem", "Tell us what went wrong",
+     "https://github.com/IndomitusGroup/IndomitusOS/issues", "dialog-warning-symbolic"),
+    ("Flathub", "Browse thousands of apps",
+     "https://flathub.org", "system-software-install-symbolic"),
+    ("Cinnamon desktop help", "Linux Mint's guides to the Cinnamon desktop",
+     "https://linuxmint-user-guide.readthedocs.io", "help-browser-symbolic"),
+    ("Fedora documentation", "IndomitusOS is built on Fedora Atomic",
+     "https://docs.fedoraproject.org", "help-contents-symbolic"),
+]
+
+gettext.textdomain("indomitusos-welcome")
+_ = gettext.gettext
+
+
+# ---------------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------------
+def load_config():
+    try:
+        with open(CONFIG_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_config(cfg):
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(CONFIG_FILE, "w") as f:
+            json.dump(cfg, f, indent=2)
+    except OSError as e:
+        print(f"indomitusos-welcome: could not save settings: {e}", file=sys.stderr)
+
+
+# ---------------------------------------------------------------------------
+# System checks (all run without root)
+# ---------------------------------------------------------------------------
+def run(cmd, timeout=20):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, p.stdout, p.stderr
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, "", str(e)
+
+
+def read_file(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def booted_image():
+    """(image reference, version) of the running system, from rpm-ostree."""
+    code, out, _err = run(["rpm-ostree", "status", "--json", "--booted"])
+    if code != 0:
+        return None, None
+    try:
+        for d in json.loads(out).get("deployments", []):
+            if d.get("booted"):
+                ref = d.get("container-image-reference", "")
+                # e.g. "ostree-image-signed:docker://ghcr.io/...:latest"
+                ref = ref.split("docker://", 1)[-1]
+                return ref, d.get("version")
+    except ValueError:
+        pass
+    return None, None
+
+
+def firewall_on():
+    conf = read_file("/etc/ufw/ufw.conf") or ""
+    enabled = any(line.strip() == "ENABLED=yes" for line in conf.splitlines())
+    code, out, _err = run(["systemctl", "is-active", "ufw.service"])
+    return enabled and out.strip() == "active"
+
+
+def secure_boot_state():
+    """True, False, or None for a legacy BIOS (non-UEFI) boot."""
+    if not os.path.isdir("/sys/firmware/efi"):
+        return None
+    for path in glob.glob("/sys/firmware/efi/efivars/SecureBoot-*"):
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+            return len(data) > 0 and data[-1] == 1
+        except OSError:
+            pass
+    return False
+
+
+def gpu_vendors():
+    vendors = set()
+    for dev in glob.glob("/sys/bus/pci/devices/*"):
+        cls = (read_file(os.path.join(dev, "class")) or "").strip()
+        if cls.startswith("0x03"):  # display controller
+            vendors.add((read_file(os.path.join(dev, "vendor")) or "").strip())
+    return vendors
+
+
+def has_usb_device(vendor, product):
+    for dev in glob.glob("/sys/bus/usb/devices/*"):
+        if ((read_file(os.path.join(dev, "idVendor")) or "").strip() == vendor and
+                (read_file(os.path.join(dev, "idProduct")) or "").strip() == product):
+            return True
+    return False
+
+
+def syncthing_enabled():
+    code, out, _err = run(["systemctl", "--user", "is-enabled", "syncthing.service"])
+    return out.strip() == "enabled"
+
+
+def flatpak_installed(app_id):
+    code, _out, _err = run(["flatpak", "info", app_id])
+    return code == 0
+
+
+# ---------------------------------------------------------------------------
+# Widgets
+# ---------------------------------------------------------------------------
+def heading(text):
+    label = Gtk.Label(xalign=0)
+    label.set_markup(f"<span size='x-large' weight='bold'>{GLib.markup_escape_text(text)}</span>")
+    return label
+
+
+def wrapped(text, dim=False):
+    label = Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=70)
+    if dim:
+        label.get_style_context().add_class("dim-label")
+    return label
+
+
+def page_box(title, intro=None):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    box.set_border_width(24)
+    box.pack_start(heading(title), False, False, 0)
+    if intro:
+        box.pack_start(wrapped(intro, dim=True), False, False, 0)
+    scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+    scroller.add(box)
+    return scroller, box
+
+
+def new_listbox():
+    lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+    lb.get_style_context().add_class("frame")
+    return lb
+
+
+class Row(Gtk.ListBoxRow):
+    """A row with an icon, a title, a status line and an optional button."""
+
+    def __init__(self, icon, title, status="", button_label=None, on_click=None):
+        super().__init__(activatable=False)
+        grid = Gtk.Grid(column_spacing=12, row_spacing=2)
+        grid.set_border_width(12)
+        image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DND)
+        grid.attach(image, 0, 0, 1, 2)
+        t = Gtk.Label(xalign=0, hexpand=True)
+        t.set_markup(f"<b>{GLib.markup_escape_text(title)}</b>")
+        grid.attach(t, 1, 0, 1, 1)
+        self.status = Gtk.Label(label=status, xalign=0, wrap=True, max_width_chars=60)
+        self.status.get_style_context().add_class("dim-label")
+        grid.attach(self.status, 1, 1, 1, 1)
+        self.spinner = Gtk.Spinner()
+        grid.attach(self.spinner, 2, 0, 1, 2)
+        self.button = None
+        self.handler = on_click
+        if button_label:
+            self.button = Gtk.Button(label=button_label, valign=Gtk.Align.CENTER)
+            self.button.connect("clicked", lambda _b: self.handler and self.handler(self))
+            grid.attach(self.button, 3, 0, 1, 2)
+        self.add(grid)
+
+    def busy(self, is_busy):
+        if is_busy:
+            self.spinner.start()
+        else:
+            self.spinner.stop()
+        if self.button:
+            self.button.set_sensitive(not is_busy)
+
+
+def run_in_background(cmd, done):
+    """Run cmd in a thread; call done(returncode, output) on the GTK thread."""
+    def worker():
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True)
+            result = (p.returncode, (p.stdout + p.stderr).strip())
+        except OSError as e:
+            result = (1, str(e))
+        GLib.idle_add(done, *result)
+    threading.Thread(target=worker, daemon=True).start()
+
+
+def last_line(text):
+    lines = [line for line in text.splitlines() if line.strip()]
+    return lines[-1] if lines else ""
+
+
+# ---------------------------------------------------------------------------
+# Main window
+# ---------------------------------------------------------------------------
+class WelcomeWindow(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title=_("Welcome to IndomitusOS"))
+        self.set_default_size(900, 620)
+        self.set_icon_name("indomitusos-welcome")
+        self.cfg = load_config()
+        self.apps = self.load_apps()
+
+        header = Gtk.HeaderBar(show_close_button=True, title=_("Welcome to IndomitusOS"))
+        self.set_titlebar(header)
+
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        sidebar = Gtk.StackSidebar(stack=self.stack)
+        sidebar.set_size_request(190, -1)
+        paned = Gtk.Box()
+        paned.pack_start(sidebar, False, False, 0)
+        paned.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
+        paned.pack_start(self.stack, True, True, 0)
+        self.add(paned)
+
+        self.stack.add_titled(self.welcome_page(), "welcome", _("Welcome"))
+        self.stack.add_titled(self.first_steps_page(), "first-steps", _("First steps"))
+        self.stack.add_titled(self.apps_page(
+            _("indiSuite apps"),
+            _("IndomitusOS is made by Indomitus Group, the makers of the indiSuite apps. "
+              "They're optional: install the ones you want. Paid apps are a one-time "
+              "purchase with no subscription, and none of them track you."),
+            self.apps.get("indisuite", [])), "indisuite", _("indiSuite apps"))
+        self.stack.add_titled(self.apps_page(
+            _("Recommended apps"),
+            _("A few well-regarded free apps to get you started. They install from "
+              "Flathub as Flatpaks, which run separated from the rest of the system. "
+              "Bazaar, in the menu, has thousands more."),
+            self.apps.get("recommended", [])), "recommended", _("Recommended apps"))
+        self.stack.add_titled(self.help_page(), "help", _("Help & links"))
+
+    def load_apps(self):
+        try:
+            with open(os.path.join(DATA_DIR, "apps.json")) as f:
+                return json.load(f)
+        except (OSError, ValueError) as e:
+            print(f"indomitusos-welcome: could not read apps.json: {e}", file=sys.stderr)
+            return {}
+
+    # -- Welcome ------------------------------------------------------------
+    def welcome_page(self):
+        scroller, box = page_box(_("Welcome to IndomitusOS"))
+        logo_path = os.path.join(DATA_DIR, "logo.png")
+        if os.path.exists(logo_path):
+            pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(logo_path, 160, 160, True)
+            logo = Gtk.Image.new_from_pixbuf(pix)
+            box.pack_start(logo, False, False, 12)
+            box.reorder_child(logo, 0)
+        box.pack_start(wrapped(_(
+            "IndomitusOS is a security-focused Linux desktop: the Cinnamon desktop and "
+            "Linux Mint's apps on a hardened, image-based Fedora system.")), False, False, 0)
+        box.pack_start(wrapped(_(
+            "The system itself is a signed image that updates as one piece. An update "
+            "either installs completely or not at all, and if one ever causes trouble, "
+            "the previous version is still in the boot menu. Your apps come from "
+            "Flathub and run in their own sandboxes.")), False, False, 0)
+        box.pack_start(wrapped(_(
+            "Start with First steps to check that everything is set up, then add the "
+            "apps you want.")), False, False, 0)
+
+        go = Gtk.Button(label=_("First steps"), halign=Gtk.Align.START)
+        go.get_style_context().add_class("suggested-action")
+        go.connect("clicked", lambda _b: self.stack.set_visible_child_name("first-steps"))
+        box.pack_start(go, False, False, 6)
+
+        startup = Gtk.Box(spacing=12, valign=Gtk.Align.END, vexpand=True)
+        switch = Gtk.Switch(active=self.cfg.get("autostart", True), valign=Gtk.Align.CENTER)
+        switch.connect("notify::active", self.on_autostart_toggled)
+        startup.pack_start(switch, False, False, 0)
+        startup.pack_start(Gtk.Label(label=_("Show this window when I log in")), False, False, 0)
+        box.pack_end(startup, False, False, 0)
+        return scroller
+
+    def on_autostart_toggled(self, switch, _pspec):
+        self.cfg["autostart"] = switch.get_active()
+        save_config(self.cfg)
+
+    # -- First steps --------------------------------------------------------
+    def first_steps_page(self):
+        scroller, box = page_box(_("First steps"), _(
+            "A quick check of your system. Nothing here changes until you click a button."))
+        lb = new_listbox()
+        box.pack_start(lb, False, False, 0)
+
+        ref, version = booted_image()
+        status = _("Version {}").format(version) if version else _("Version unknown")
+        lb.add(Row("software-update-available-symbolic", _("System updates"),
+                   status + ". " + _("Check for a newer system image and download it."),
+                   _("Check now"), self.on_check_updates))
+
+        if firewall_on():
+            fw = _("On. Incoming connections are blocked; outgoing are allowed.")
+        else:
+            fw = _("Off. Turn it on in Firewall Configuration.")
+        lb.add(Row("security-high-symbolic", _("Firewall"), fw,
+                   _("Open"), lambda _r: self.launch(["gufw"])))
+
+        sb = secure_boot_state()
+        if sb is None:
+            sbtext = _("Not available: this computer started in legacy BIOS mode.")
+        elif sb:
+            sbtext = _("On. Only signed boot software can start this computer.")
+        else:
+            sbtext = _("Off. You can turn it on in your computer's firmware (UEFI) settings.")
+        lb.add(Row("channel-secure-symbolic", _("Secure Boot"), sbtext))
+
+        vendors = gpu_vendors()
+        if "0x10de" in vendors:
+            gpu = _("Nvidia graphics detected. It runs on the open-source Nouveau driver; "
+                    "an IndomitusOS edition with Nvidia's own driver is planned.")
+        else:
+            gpu = _("Your graphics use drivers already built into the system. "
+                    "Nothing to install.")
+        lb.add(Row("video-display-symbolic", _("Graphics drivers"), gpu))
+
+        if has_usb_device(*DELL_FPRINT_USB):
+            if ref and ref.startswith(DELL_IMAGE.rsplit(":", 1)[0]):
+                lb.add(Row("fingerprint-symbolic", _("Fingerprint reader"),
+                           _("Supported. Add your fingerprint in Users and Groups.")))
+            else:
+                lb.add(Row("fingerprint-symbolic", _("Fingerprint reader"),
+                           _("This computer has a Broadcom fingerprint reader. The IndomitusOS "
+                             "Dell edition includes its driver."),
+                           _("Switch edition"), self.on_switch_dell))
+
+        sync_row = Row("emblem-synchronizing-symbolic", _("Syncthing file sync"),
+                       _("On.") if syncthing_enabled() else
+                       _("Off. Syncthing keeps folders in sync between your devices, "
+                         "directly and privately, with no cloud."),
+                       None if syncthing_enabled() else _("Turn on"),
+                       self.on_enable_syncthing)
+        lb.add(sync_row)
+        return scroller
+
+    def on_check_updates(self, row):
+        row.busy(True)
+        row.status.set_text(_("Checking for updates…"))
+
+        def checked(code, out):
+            row.busy(False)
+            if code != 0:
+                row.status.set_text(_("Couldn't check for updates: {}").format(last_line(out)))
+            elif "Update available" not in out:
+                row.status.set_text(_("Your system is up to date."))
+            else:
+                row.status.set_text(_("An update is available."))
+                row.button.set_label(_("Download"))
+                self.rebind(row, self.on_download_update)
+
+        run_in_background(["pkexec", "bootc", "upgrade", "--check"], checked)
+
+    def on_download_update(self, row):
+        row.busy(True)
+        row.status.set_text(_("Downloading the update. This can take a few minutes…"))
+
+        def done(code, out):
+            row.busy(False)
+            if code == 0 and "No update available" in out:
+                row.status.set_text(_("Your system is up to date."))
+            elif code == 0:
+                row.status.set_text(_("Update downloaded. Restart to start using it."))
+                row.button.set_label(_("Restart"))
+                self.rebind(row, lambda _r: self.launch(["cinnamon-session-quit", "--reboot"]))
+            else:
+                row.status.set_text(_("The update didn't download: {}").format(last_line(out)))
+
+        run_in_background(["pkexec", "bootc", "upgrade"], done)
+
+    def on_switch_dell(self, row):
+        dialog = Gtk.MessageDialog(
+            transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.OK_CANCEL,
+            text=_("Switch to the IndomitusOS Dell edition?"))
+        dialog.format_secondary_text(_(
+            "Your computer will download the Dell edition, which is IndomitusOS plus the "
+            "fingerprint driver, and use it after the next restart. Your files and apps "
+            "stay as they are."))
+        answer = dialog.run()
+        dialog.destroy()
+        if answer != Gtk.ResponseType.OK:
+            return
+        row.busy(True)
+        row.status.set_text(_("Downloading the Dell edition…"))
+
+        def done(code, out):
+            row.busy(False)
+            if code == 0:
+                row.status.set_text(_("Done. Restart to start using the Dell edition."))
+                row.button.set_label(_("Restart"))
+                self.rebind(row, lambda _r: self.launch(["cinnamon-session-quit", "--reboot"]))
+            else:
+                row.status.set_text(_("The switch didn't finish: {}").format(last_line(out)))
+
+        run_in_background(["pkexec", "bootc", "switch", "--enforce-container-sigpolicy",
+                           DELL_IMAGE], done)
+
+    def on_enable_syncthing(self, row):
+        row.busy(True)
+
+        def done(code, out):
+            row.busy(False)
+            if code == 0:
+                row.status.set_text(_("On. Open http://127.0.0.1:8384 in Firefox to set it up."))
+                row.button.set_label(_("Open"))
+                self.rebind(row, lambda _r: self.open_url("http://127.0.0.1:8384"))
+            else:
+                row.status.set_text(_("Couldn't turn it on: {}").format(last_line(out)))
+
+        run_in_background(["systemctl", "--user", "enable", "--now", "syncthing.service"], done)
+
+    @staticmethod
+    def rebind(row, handler):
+        """Point a row's button at a new handler."""
+        row.handler = handler
+
+    # -- App lists ----------------------------------------------------------
+    def apps_page(self, title, intro, apps):
+        scroller, box = page_box(title, intro)
+        lb = new_listbox()
+        box.pack_start(lb, False, False, 0)
+        for app in apps:
+            if "id" in app:
+                installed = flatpak_installed(app["id"])
+                row = Row("application-x-addon-symbolic", app["name"], app.get("summary", ""),
+                          _("Open") if installed else _("Install"), None)
+                row.app = app
+                row.installed = installed
+                self.rebind(row, self.on_app_button)
+            else:
+                row = Row("web-browser-symbolic", app["name"], app.get("summary", ""),
+                          _("Website"), lambda _r, url=app["url"]: self.open_url(url))
+            lb.add(row)
+        return scroller
+
+    def on_app_button(self, row):
+        app_id = row.app["id"]
+        if row.installed:
+            self.launch(["flatpak", "run", app_id])
+            return
+        row.busy(True)
+        summary = row.status.get_text()
+        row.status.set_text(_("Installing… This can take a few minutes."))
+
+        def done(code, out):
+            row.busy(False)
+            if code == 0:
+                row.installed = True
+                row.status.set_text(summary)
+                row.button.set_label(_("Open"))
+            else:
+                row.status.set_text(_("Didn't install: {}").format(last_line(out)))
+
+        run_in_background(["flatpak", "install", "--system", "--noninteractive", "-y",
+                           "flathub", app_id], done)
+
+    # -- Help ---------------------------------------------------------------
+    def help_page(self):
+        scroller, box = page_box(_("Help & links"))
+        lb = new_listbox()
+        box.pack_start(lb, False, False, 0)
+        for title, desc, url, icon in LINKS:
+            lb.add(Row(icon, _(title), _(desc), _("Open"),
+                       lambda _r, u=url: self.open_url(u)))
+        return scroller
+
+    # -- Helpers ------------------------------------------------------------
+    def open_url(self, url):
+        try:
+            Gtk.show_uri_on_window(self, url, Gtk.get_current_event_time())
+        except GLib.Error as e:
+            print(f"indomitusos-welcome: can't open {url}: {e}", file=sys.stderr)
+
+    def launch(self, cmd):
+        try:
+            subprocess.Popen(cmd, start_new_session=True)
+        except OSError as e:
+            print(f"indomitusos-welcome: can't run {cmd[0]}: {e}", file=sys.stderr)
+
+
+class WelcomeApp(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.window = None
+
+    def do_command_line(self, command_line):
+        args = command_line.get_arguments()[1:]
+        if "--autostart" in args and not load_config().get("autostart", True):
+            return 0
+        self.activate()
+        return 0
+
+    def do_activate(self):
+        if not self.window:
+            self.window = WelcomeWindow(self)
+        self.window.show_all()
+        self.window.present()
+
+
+if __name__ == "__main__":
+    sys.exit(WelcomeApp().run(sys.argv))

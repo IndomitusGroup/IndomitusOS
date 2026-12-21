@@ -25,6 +25,8 @@ cp -avf /ctx/system_files/. /
 #   dnfdragora: a traditional package manager GUI; useless on an image system
 #   firewall-config: firewalld's settings app; IndomitusOS uses ufw + Gufw
 #   gnome-calendar: replaced by Mint's Calendar (clockenstein, built below)
+#   xawtv (old TV viewer), xfburn (disc burner), shotwell (photo manager;
+#     Pix covers this)
 #   mpv, celluloid: replaced by the Celluloid Flatpak, which has full codec
 #     support (Fedora's RPMs can't play many common formats, such as H.264)
 UNWANTED_PKGS=(
@@ -37,6 +39,9 @@ UNWANTED_PKGS=(
     gnome-calendar
     mpv
     celluloid
+    xawtv
+    xfburn
+    shotwell
 )
 EXCLUDES=()
 for pkg in "${UNWANTED_PKGS[@]}"; do EXCLUDES+=("--exclude=${pkg}"); done
@@ -80,7 +85,7 @@ done
 shopt -u nullglob
 test ${#LOCAL_RPMS[@]} -gt 0
 dnf5 -y install "${LOCAL_RPMS[@]}"
-rpm -q xviewer gufw clockenstein python3-caldav
+rpm -q xviewer gufw clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme
 
 # The rest are installed if Fedora packages them; newer XApps may not be in
 # Fedora yet. The build log lists any that were skipped.
@@ -88,12 +93,30 @@ XAPPS_OPTIONAL=(
     xviewer-plugins xapp-symbolic-icons xapp-thumbnailers python3-xapp
     sticky thingy warpinator hypnotix webapp-manager bulky blueberry
     xepub superlight unfold velocitty
-    mint-y-icons mint-x-icons mint-themes
+    mint-x-icons
 )
 dnf5 -y install --skip-unavailable "${XAPPS_OPTIONAL[@]}"
 for pkg in "${XAPPS_OPTIONAL[@]}"; do
     rpm -q "${pkg}" >/dev/null 2>&1 || echo "XApps: ${pkg} not available in Fedora, skipped"
 done
+
+# ---------------------------------------------------------------------------
+# 2c. Linux Mint's look: Mint-Y themes and icons
+# ---------------------------------------------------------------------------
+# The defaults (Mint-Y-Dark-Teal with Mint-Y-Cyan icons) are set in
+# system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override.
+# Fedora splits Linux Mint's theme source into several packages (Mint-Y is
+# in mint-y-theme); install them all and check the variant IndomitusOS uses.
+dnf5 -y install \
+    mint-themes \
+    mint-themes-gtk3 \
+    mint-themes-gtk4 \
+    mint-y-theme \
+    cinnamon-themes \
+    mint-y-icons
+test -d /usr/share/themes/Mint-Y-Dark-Teal/gtk-3.0
+test -d /usr/share/themes/Mint-Y-Dark-Teal/cinnamon
+test -f /usr/share/icons/Mint-Y-Cyan/index.theme
 
 # ---------------------------------------------------------------------------
 # 3. Included tools
@@ -151,12 +174,35 @@ text/html=${FIREFOX_DESKTOP}
 application/xhtml+xml=${FIREFOX_DESKTOP}
 EOF
 
+# Pin Firefox (under its real launcher name) to new users' window list.
+GWL_DEFAULTS=/etc/skel/.config/cinnamon/spices/grouped-window-list@cinnamon.org/2.json
+sed -i "s/@FIREFOX_DESKTOP@/${FIREFOX_DESKTOP}/" "${GWL_DEFAULTS}"
+grep -q "\"${FIREFOX_DESKTOP}\"" "${GWL_DEFAULTS}"
+
 # ---------------------------------------------------------------------------
 # 4. Make the Cinnamon Wayland session the default and boot to the desktop
 # ---------------------------------------------------------------------------
 # The LightDM defaults live in system_files/etc/lightdm/lightdm.conf.d/.
 test -f /usr/share/wayland-sessions/cinnamon-wayland.desktop
 systemctl enable lightdm.service
+
+# Login screen look: same theme as the desktop. Set key by key, so anything
+# else in Fedora's slick-greeter.conf (such as its background) is kept.
+python3 - <<'PYEOF'
+import configparser
+path = "/etc/lightdm/slick-greeter.conf"
+cfg = configparser.ConfigParser(interpolation=None)
+cfg.optionxform = str
+cfg.read(path)
+if not cfg.has_section("Greeter"):
+    cfg.add_section("Greeter")
+cfg["Greeter"]["theme-name"] = "Mint-Y-Dark-Teal"
+cfg["Greeter"]["icon-theme-name"] = "Mint-Y-Cyan"
+cfg["Greeter"]["cursor-theme-name"] = "Bibata-Modern-Classic"
+with open(path, "w") as f:
+    cfg.write(f, space_around_delimiters=False)
+PYEOF
+cat /etc/lightdm/slick-greeter.conf
 systemctl set-default graphical.target
 
 # ---------------------------------------------------------------------------
@@ -249,9 +295,24 @@ esac
 # ---------------------------------------------------------------------------
 # Clean up
 # ---------------------------------------------------------------------------
+# Fail the build if anything later in this script pulled an unwanted app
+# back in, rather than shipping it quietly.
+leftover=()
+for pkg in "${UNWANTED_PKGS[@]}"; do
+    while read -r name; do
+        [ -n "${name}" ] && leftover+=("${name}")
+    done < <(rpm -qa --qf '%{NAME}\n' "${pkg}")
+done
+if (( ${#leftover[@]} > 0 )); then
+    echo "Unwanted apps still installed: ${leftover[*]}" >&2
+    exit 1
+fi
+
 # Compile GSettings schemas so IndomitusOS's defaults
 # (/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override) take effect.
 glib-compile-schemas /usr/share/glib-2.0/schemas
+# Pick up icons added by system_files (such as the menu's shield icon).
+gtk-update-icon-cache --force /usr/share/icons/hicolor
 gsettings_default="$(XDG_DATA_DIRS=/usr/share gsettings get org.cinnamon calendar-backend 2>/dev/null || true)"
 echo "Cinnamon calendar backend default: ${gsettings_default:-unknown}"
 

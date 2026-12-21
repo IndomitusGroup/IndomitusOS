@@ -1,0 +1,65 @@
+# IndomitusOS Welcome: the window that greets new users. Its source lives in
+# this folder (no download), so it builds from the files next to this spec.
+
+Name:           indomitusos-welcome
+Version:        1.0.0
+Release:        1.indomitusos%{?dist}
+Summary:        First steps, apps and help for IndomitusOS
+License:        GPL-3.0-or-later
+URL:            https://github.com/IndomitusGroup/IndomitusOS
+Source0:        indomitusos-welcome
+Source1:        apps.json
+Source2:        com.indomitusgroup.Welcome.desktop
+Source3:        indomitusos-welcome-autostart.desktop
+Source4:        logo.png
+Source5:        icon-48.png
+Source6:        icon-128.png
+BuildArch:      noarch
+
+BuildRequires:  desktop-file-utils
+BuildRequires:  python3
+
+Requires:       python3
+Requires:       python3-gobject
+Requires:       gtk3
+Requires:       flatpak
+Requires:       polkit
+Requires:       rpm-ostree
+Requires:       bootc
+
+%description
+The IndomitusOS welcome window: checks updates, the firewall, Secure Boot,
+graphics and the fingerprint reader; offers the indiSuite apps and a few
+recommended apps from Flathub; and links to help.
+
+%prep
+# Nothing to unpack.
+
+%build
+python3 -m py_compile %{SOURCE0}
+python3 -c "import json, sys; json.load(open(sys.argv[1]))" %{SOURCE1}
+
+%install
+install -Dm0755 %{SOURCE0} %{buildroot}%{_bindir}/indomitusos-welcome
+install -Dm0644 %{SOURCE1} %{buildroot}%{_datadir}/%{name}/apps.json
+install -Dm0644 %{SOURCE4} %{buildroot}%{_datadir}/%{name}/logo.png
+install -Dm0644 %{SOURCE2} %{buildroot}%{_datadir}/applications/com.indomitusgroup.Welcome.desktop
+install -Dm0644 %{SOURCE3} %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-welcome.desktop
+install -Dm0644 %{SOURCE5} %{buildroot}%{_datadir}/icons/hicolor/48x48/apps/indomitusos-welcome.png
+install -Dm0644 %{SOURCE6} %{buildroot}%{_datadir}/icons/hicolor/128x128/apps/indomitusos-welcome.png
+
+%check
+desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.Welcome.desktop
+desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-welcome.desktop
+
+%files
+%{_bindir}/indomitusos-welcome
+%{_datadir}/%{name}/
+%{_datadir}/applications/com.indomitusgroup.Welcome.desktop
+%config(noreplace) %{_sysconfdir}/xdg/autostart/indomitusos-welcome.desktop
+%{_datadir}/icons/hicolor/48x48/apps/indomitusos-welcome.png
+%{_datadir}/icons/hicolor/128x128/apps/indomitusos-welcome.png
+
+%changelog
+* Mon Dec 21 2026 IndomitusOS <hello@indomitusgroup.com> - 1.0.0-1.indomitusos
+- First version

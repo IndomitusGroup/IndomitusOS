@@ -1,0 +1,77 @@
+{
+    "_comment": "Apps offered by IndomitusOS Welcome. Entries with an \"id\" install from Flathub; entries with only a \"url\" link to a download page.",
+    "indisuite": [
+        {
+            "id": "com.indomitusgroup.indipdf",
+            "name": "indiPDF",
+            "summary": "Edit, sign, redact and fill in PDFs. Paid, one-time purchase."
+        },
+        {
+            "id": "com.indomitusgroup.indiaccounting",
+            "name": "indiAccounting",
+            "summary": "Double-entry accounting and payroll for small business. Paid, one-time purchase."
+        },
+        {
+            "id": "com.indomitusgroup.indidatabase",
+            "name": "indiDatabase",
+            "summary": "Build your own database, no programming required. Paid, one-time purchase."
+        },
+        {
+            "name": "indiMailbox",
+            "summary": "Fast, private email, inspired by Eudora. Free and open source.",
+            "url": "https://indomitusgroup.com/indimailbox"
+        },
+        {
+            "name": "indiEdit",
+            "summary": "Text and code editor. Free and open source.",
+            "url": "https://indomitusgroup.com/indiedit"
+        },
+        {
+            "name": "indiBudget",
+            "summary": "Personal budgeting. Free and open source.",
+            "url": "https://indomitusgroup.com/indibudget"
+        }
+    ],
+    "recommended": [
+        {
+            "id": "org.libreoffice.LibreOffice",
+            "name": "LibreOffice",
+            "summary": "Office suite: documents, spreadsheets and presentations"
+        },
+        {
+            "id": "org.keepassxc.KeePassXC",
+            "name": "KeePassXC",
+            "summary": "Password manager that keeps your passwords in a file you control"
+        },
+        {
+            "id": "org.mozilla.Thunderbird",
+            "name": "Thunderbird",
+            "summary": "Email, calendar and contacts"
+        },
+        {
+            "id": "org.gimp.GIMP",
+            "name": "GIMP",
+            "summary": "Photo editing and image creation"
+        },
+        {
+            "id": "org.inkscape.Inkscape",
+            "name": "Inkscape",
+            "summary": "Vector drawing and illustration"
+        },
+        {
+            "id": "org.gnome.DejaDup",
+            "name": "Déjà Dup Backups",
+            "summary": "Simple, encrypted backups of your files"
+        },
+        {
+            "id": "org.torproject.torbrowser-launcher",
+            "name": "Tor Browser",
+            "summary": "Browse privately over the Tor network"
+        },
+        {
+            "id": "com.github.tchx84.Flatseal",
+            "name": "Flatseal",
+            "summary": "Review and change what your Flatpak apps are allowed to access"
+        }
+    ]
+}

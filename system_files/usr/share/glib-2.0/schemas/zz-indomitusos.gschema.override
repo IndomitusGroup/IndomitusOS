@@ -2,7 +2,56 @@
 # choices are kept in their dconf database and override these.
 # (The build compiles this file into the image's schemas.)
 
+[org.cinnamon]
+# Menu button: the IndomitusOS shield (a symbolic icon, so it follows the
+# panel's text color).
+app-menu-icon-name='indomitusos-symbolic'
+
 # Panel clock: read events from Mint's Calendar (clockenstein), and open it
 # when an event or date is clicked, instead of GNOME Calendar.
-[org.cinnamon]
 calendar-backend='clockenstein'
+
+# Panels: a top bar (menu at left, clock in the middle, status icons at
+# right) and a bottom dock with the window list, which hides when a window
+# needs the space. Applet numbers match the per-applet settings in
+# /etc/skel/.config/cinnamon/spices/.
+panels-enabled=['1:0:top', '2:0:bottom']
+panels-height=['1:25', '2:33']
+panels-autohide=['1:false', '2:intel']
+panels-hide-delay=['1:0', '2:0']
+panels-show-delay=['1:0', '2:0']
+panel-zone-icon-sizes='[{"panelId":1,"left":0,"center":0,"right":24},{"left":0,"center":0,"right":0,"panelId":2}]'
+panel-zone-symbolic-icon-sizes='[{"panelId": 1, "left": 28, "center": 28, "right": 16}, {"left": 28, "center": 28, "right": 28, "panelId": 2}]'
+panel-zone-text-sizes='[{"panelId":1,"left":0,"center":0,"right":0},{"left":0,"center":0,"right":0,"panelId":2}]'
+enabled-applets=['panel1:left:0:menu@cinnamon.org:0', 'panel1:left:1:separator@cinnamon.org:1', 'panel2:center:0:grouped-window-list@cinnamon.org:2', 'panel1:right:1:notification-mute@jgillula:15', 'panel1:right:2:systray@cinnamon.org:3', 'panel1:right:3:xapp-status@cinnamon.org:4', 'panel1:right:4:notifications@cinnamon.org:5', 'panel1:right:5:printers@cinnamon.org:6', 'panel1:right:6:removable-drives@cinnamon.org:7', 'panel1:right:7:keyboard@cinnamon.org:8', 'panel1:right:8:favorites@cinnamon.org:9', 'panel1:right:9:network@cinnamon.org:10', 'panel1:right:10:sound@cinnamon.org:11', 'panel1:right:11:power@cinnamon.org:12', 'panel1:center:0:calendar@cinnamon.org:13', 'panel1:right:13:cornerbar@cinnamon.org:14']
+next-applet-id=16
+# Makes the panels see-through when no window is maximized.
+enabled-extensions=['transparent-panels@germanfr']
+
+[org.cinnamon.theme]
+name='Mint-Y-Dark-Teal'
+
+# Look: Linux Mint's Mint-Y theme, dark, with the teal accent, Mint-Y-Cyan
+# icons and the Bibata cursor. The clock shows the date.
+[org.cinnamon.desktop.interface]
+gtk-theme='Mint-Y-Dark-Teal'
+icon-theme='Mint-Y-Cyan'
+cursor-theme='Bibata-Modern-Classic'
+clock-show-date=true
+
+# Window buttons on the right; four workspaces.
+[org.cinnamon.desktop.wm.preferences]
+theme='Mint-Y-Dark-Teal'
+button-layout=':minimize,maximize,close'
+num-workspaces=4
+
+# Tells apps that follow the system's light/dark choice (GTK 4, libadwaita
+# and Flatpak apps such as Bazaar) to use their dark style.
+[org.x.apps.portal]
+color-scheme='prefer-dark'
+
+[org.gnome.desktop.interface]
+gtk-theme='Mint-Y-Dark-Teal'
+icon-theme='Mint-Y-Cyan'
+cursor-theme='Bibata-Modern-Classic'
+color-scheme='prefer-dark'

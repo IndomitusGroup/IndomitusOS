@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome to IndomitusOS
+Comment=Shows the IndomitusOS welcome window at login until turned off in the window
+Exec=indomitusos-welcome --autostart
+Icon=indomitusos-welcome
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-Delay=3

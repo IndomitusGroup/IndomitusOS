@@ -25,11 +25,13 @@ LEFT=[
  row(L(3,7),L(12,1),(15,'\\'),G(16,6),(22,'\\'),G(23,2)),
  row(L(6,7),(16,'\\'),G(17,6),(23,'\\'),G(24,1)),
  row(L(9,6),(17,'\\'),G(18,6),(24,'V')),
- row(L(12,3),(18,"'.___"),(23,'#'),(24,'#')),
- row((19,'|'),G(20,2),(22,'\\'),(24,' ')),
- row((20,'\\'),G(21,2),(23,'\\'),(24,'#')),
- row((21,'\\'),G(22,2),(24,'V')),
- row((22,"'."),(24,'V')),
+ # Lower half: the outer outline keeps converging, without a break, to a
+ # single point, so the shield reads as one piece. Inside it, the chevron
+ # under the inner shield. Two columns per row here keeps the tip short.
+ row(L(12,3),(18,'\\'),G(19,3),(22,'\\'),G(23,2)),
+ row((20,'\\'),G(21,2),(23,'\\'),G(24,1)),
+ row((22,'\\'),G(23,1),(24,'V')),
+ row((23,'\\'),(24,'_')),
 ]
 M={'/':'\\','\\':'/','L':'R','R':'L','(':')',')':'('}
 rows=[]
