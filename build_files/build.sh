@@ -29,6 +29,31 @@ dnf5 -y install --exclude='dnfdragora*' \
     slick-greeter-cinnamon
 
 # ---------------------------------------------------------------------------
+# 2b. Linux Mint's XApps
+# ---------------------------------------------------------------------------
+# The core apps and the XApp portal (which Flatpak apps use for file pickers
+# and similar dialogs under Cinnamon) must be there; the build fails without them.
+dnf5 -y install \
+    xed \
+    xreader \
+    xviewer \
+    pix \
+    xdg-desktop-portal-xapp
+
+# The rest are installed if Fedora packages them; newer XApps may not be in
+# Fedora yet. The build log lists any that were skipped.
+XAPPS_OPTIONAL=(
+    xapp-symbolic-icons xapp-thumbnailers python3-xapp xviewer-plugins
+    sticky thingy warpinator hypnotix webapp-manager bulky blueberry
+    clockenstein xepub superlight unfold velocitty
+    mint-y-icons mint-x-icons mint-themes
+)
+dnf5 -y install --skip-unavailable "${XAPPS_OPTIONAL[@]}"
+for pkg in "${XAPPS_OPTIONAL[@]}"; do
+    rpm -q "${pkg}" >/dev/null 2>&1 || echo "XApps: ${pkg} not available in Fedora, skipped"
+done
+
+# ---------------------------------------------------------------------------
 # 3. Included tools
 # ---------------------------------------------------------------------------
 dnf5 -y install \
@@ -39,7 +64,29 @@ dnf5 -y install \
     clamav-freshclam \
     distrobox \
     syncthing \
+    git \
     jq
+
+# ---------------------------------------------------------------------------
+# 3b. Firefox as a regular package rather than a Flatpak. Inside Flatpak,
+#     Firefox can't use user namespaces, which weakens its own tab sandbox.
+# ---------------------------------------------------------------------------
+dnf5 -y install firefox
+
+# Make it the default browser. Fedora has used both desktop file names.
+FIREFOX_DESKTOP=""
+for name in org.mozilla.firefox.desktop firefox.desktop; do
+    if [[ -f "/usr/share/applications/${name}" ]]; then FIREFOX_DESKTOP="${name}"; break; fi
+done
+test -n "${FIREFOX_DESKTOP}"
+cat > /usr/share/applications/mimeapps.list <<EOF
+# IndomitusOS defaults; users can change them in System Settings > Preferred Applications.
+[Default Applications]
+x-scheme-handler/http=${FIREFOX_DESKTOP}
+x-scheme-handler/https=${FIREFOX_DESKTOP}
+text/html=${FIREFOX_DESKTOP}
+application/xhtml+xml=${FIREFOX_DESKTOP}
+EOF
 
 # ---------------------------------------------------------------------------
 # 4. Make the Cinnamon Wayland session the default and boot to the desktop

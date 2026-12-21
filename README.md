@@ -11,7 +11,9 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Base | Universal Blue `base-main` (Fedora Atomic with codecs, no desktop), Fedora 45 |
 | Desktop | Cinnamon 6.8, Wayland session by default, X11 session still available |
 | Login | LightDM with slick-greeter, the same login screen Linux Mint uses |
-| Tools | fastfetch, btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox |
+| Mint apps | XApps: Xed, Xreader, Xviewer and Pix always; Sticky, Library (Thingy), Warpinator, Hypnotix, Web Apps and the newer XApps whenever Fedora packages them (the build log lists any skipped) |
+| Browser | Firefox (Fedora package, not Flatpak, so its own sandbox can use user namespaces), set as the default |
+| Tools | fastfetch, btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox, Syncthing (off until a user enables it), git |
 | Apps | Flathub added on first boot |
 | Updates | Signed with cosign; installed systems reject unsigned images |
 
@@ -130,7 +132,12 @@ systemctl status clamav-freshclam           # virus signature updates running
 flatpak remotes                             # flathub listed
 sudo lynis audit system                     # baseline score to compare against later phases
 bootc status                                # image, signature policy, rollback target
+mokutil --sb-state                          # should print: SecureBoot enabled
 ```
+
+### Secure Boot
+
+IndomitusOS boots with Secure Boot on using Fedora's signed shim, bootloader and kernel. Secure Boot itself is switched on in the computer's firmware settings, not by the OS. On Dell laptops: press F2 at power-on, open **Secure Boot**, turn on **Secure Boot Enable**, and make sure **Enable Microsoft UEFI CA** is on, since Linux's shim is signed by that authority. The Dell fingerprint driver runs in user space, so it needs no extra signing. A future Nvidia variant will need its kernel modules signed and the signing key enrolled.
 
 ## Moving to a new Fedora release
 
