@@ -38,6 +38,7 @@ dnf5 -y install \
     clamav \
     clamav-freshclam \
     distrobox \
+    syncthing \
     jq
 
 # ---------------------------------------------------------------------------
