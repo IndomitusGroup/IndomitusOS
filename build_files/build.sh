@@ -36,14 +36,28 @@ dnf5 -y install --exclude='dnfdragora*' \
 dnf5 -y install \
     xed \
     xreader \
-    xviewer \
     pix \
     xdg-desktop-portal-xapp
+
+# XApps that Fedora doesn't package, built by IndomitusOS from Mint's source
+# (build_files/packages/). Development and debug packages are left out.
+shopt -s nullglob
+LOCAL_RPMS=()
+for rpmfile in /local-rpms/*.rpm; do
+    case "$(basename "${rpmfile}")" in
+        *-devel-*|*-debuginfo-*|*-debugsource-*) ;;
+        *) LOCAL_RPMS+=("${rpmfile}") ;;
+    esac
+done
+shopt -u nullglob
+test ${#LOCAL_RPMS[@]} -gt 0
+dnf5 -y install "${LOCAL_RPMS[@]}"
+rpm -q xviewer
 
 # The rest are installed if Fedora packages them; newer XApps may not be in
 # Fedora yet. The build log lists any that were skipped.
 XAPPS_OPTIONAL=(
-    xapp-symbolic-icons xapp-thumbnailers python3-xapp xviewer-plugins
+    xviewer-plugins xapp-symbolic-icons xapp-thumbnailers python3-xapp
     sticky thingy warpinator hypnotix webapp-manager bulky blueberry
     clockenstein xepub superlight unfold velocitty
     mint-y-icons mint-x-icons mint-themes

@@ -13,6 +13,12 @@ COPY system_files /system_files
 # The build fails here if it's missing, which is intentional.
 COPY cosign.pub /cosign.pub
 
+# Packages IndomitusOS builds itself because Fedora doesn't ship them
+# (one folder per package under build_files/packages/).
+FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS packages
+COPY build_files/packages /src
+RUN /src/build-rpms.sh /src /out
+
 # Dell variant only: repackage Dell's fingerprint driver .deb as an RPM.
 # Does nothing for the main image or when no .deb has been added.
 FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS dell-driver
@@ -35,6 +41,7 @@ ARG FEDORA_VERSION
 ARG IMAGE_VARIANT=main
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=bind,from=packages,source=/out,target=/local-rpms \
     --mount=type=bind,from=dell-driver,source=/out,target=/driver-rpms \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \

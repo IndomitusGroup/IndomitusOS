@@ -11,7 +11,7 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Base | Universal Blue `base-main` (Fedora Atomic with codecs, no desktop), Fedora 45 |
 | Desktop | Cinnamon 6.8, Wayland session by default, X11 session still available |
 | Login | LightDM with slick-greeter, the same login screen Linux Mint uses |
-| Mint apps | XApps: Xed, Xreader, Xviewer and Pix always; Sticky, Library (Thingy), Warpinator, Hypnotix, Web Apps and the newer XApps whenever Fedora packages them (the build log lists any skipped) |
+| Mint apps | XApps: Xed, Xreader, Pix and Xviewer always (Xviewer is built from Mint's source, since Fedora 45 doesn't package it); Sticky, Library (Thingy), Warpinator, Hypnotix, Web Apps and the newer XApps whenever Fedora packages them (the build log lists any skipped) |
 | Browser | Firefox (Fedora package, not Flatpak, so its own sandbox can use user namespaces), set as the default |
 | Tools | fastfetch, btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox, Syncthing (off until a user enables it), git |
 | Apps | Flathub added on first boot |
@@ -138,6 +138,16 @@ mokutil --sb-state                          # should print: SecureBoot enabled
 ### Secure Boot
 
 IndomitusOS boots with Secure Boot on using Fedora's signed shim, bootloader and kernel. Secure Boot itself is switched on in the computer's firmware settings, not by the OS. On Dell laptops: press F2 at power-on, open **Secure Boot**, turn on **Secure Boot Enable**, and make sure **Enable Microsoft UEFI CA** is on, since Linux's shim is signed by that authority. The Dell fingerprint driver runs in user space, so it needs no extra signing. A future Nvidia variant will need its kernel modules signed and the signing key enrolled.
+
+## Packages built by IndomitusOS
+
+Some apps aren't packaged by Fedora, so the build compiles them from source: one folder per package under `build_files/packages/`, each with an RPM spec. A separate Fedora container builds them on every image build, and the image installs the results. The source is pinned to an exact git commit in each spec.
+
+| Package | Version | Why |
+|---|---|---|
+| Xviewer | 3.4.21 | Mint's image viewer; not in Fedora 45 |
+
+To update one, change `Version` and `commit` in its spec and add a changelog entry. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
 
 ## Moving to a new Fedora release
 
