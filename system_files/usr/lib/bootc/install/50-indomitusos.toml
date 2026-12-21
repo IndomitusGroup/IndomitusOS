@@ -1,0 +1,4 @@
+# IndomitusOS install defaults, read by bootc install and bootc-image-builder
+# (disk images). The root filesystem is ext4 rather than btrfs.
+[install.filesystem.root]
+type = "ext4"

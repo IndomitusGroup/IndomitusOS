@@ -1,0 +1,14 @@
+[Unit]
+Description=Create the IndomitusOS swap file
+RequiresMountsFor=/var
+Before=var-swap-swapfile.swap
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/indomitusos-swapfile
+# SELinux only allows swapping to files labeled swapfile_t.
+ExecStart=-/usr/bin/chcon -t swapfile_t /var/swap/swapfile
+
+[Install]
+WantedBy=swap.target

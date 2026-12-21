@@ -134,6 +134,7 @@ flatpak list --app                          # Bazaar (io.github.kolunmi.Bazaar) 
 sudo lynis audit system                     # baseline score to compare against later phases
 bootc status                                # image, signature policy, rollback target
 mokutil --sb-state                          # should print: SecureBoot enabled
+swapon --show                               # /dev/zram0 (priority 100) and /var/swap/swapfile (priority 10)
 ```
 
 ### Secure Boot
@@ -149,6 +150,18 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | Xviewer | 3.4.21 | Mint's image viewer; not in Fedora 45 |
 
 To update one, change `Version` and `commit` in its spec and add a changelog entry. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
+
+## Disk layout
+
+| Part | Size | Notes |
+|---|---|---|
+| Root filesystem | Rest of the disk | ext4, not btrfs. Set in `system_files/usr/lib/bootc/install/50-indomitusos.toml`, which the installer, disk images and `bootc install` all read. System rollback doesn't depend on btrfs: bootc keeps the previous version and offers it in the boot menu. |
+| `/boot` | 2 GiB | Fedora's default since Fedora 43, pinned in `disk_config/disk.toml` for disk images. IndomitusOS keeps only the current and previous system versions (plus a downloaded update, if one is waiting), so this is several times what it uses. |
+| Swap | zram + 4 GiB file | No swap partition. zram (compressed swap in RAM, Fedora's default) is used first; `/var/swap/swapfile` is created on first boot as overflow, if the disk has room. On btrfs it gets its own subvolume. Change `SIZE_GIB` in `system_files/usr/libexec/indomitusos-swapfile` for a different size. |
+
+The installer's **Automatic** partitioning takes its default filesystem from the same bootc install config, so it should also choose ext4. Check this on the first ISO test: after installing, `findmnt -no FSTYPE /sysroot` should print `ext4`. If it prints `btrfs`, choose **Custom** partitioning and ext4 until the installer itself is customized.
+
+Hibernation isn't supported: with Secure Boot on, the kernel's lockdown mode disables it.
 
 ## Moving to a new Fedora release
 

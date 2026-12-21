@@ -1,0 +1,13 @@
+[Unit]
+Description=IndomitusOS swap file (overflow after zram)
+Requires=indomitusos-swapfile.service
+After=indomitusos-swapfile.service
+ConditionPathExists=/var/swap/swapfile
+
+[Swap]
+What=/var/swap/swapfile
+# Fedora's zram swap uses priority 100, so RAM-compressed swap is used first.
+Priority=10
+
+[Install]
+WantedBy=swap.target

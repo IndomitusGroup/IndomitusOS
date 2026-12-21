@@ -2,6 +2,11 @@
 mountpoint = "/"
 minsize = "20 GiB"
 
+# Fedora's default since Fedora 43; pinned here so it can't shrink.
+[[customizations.filesystem]]
+mountpoint = "/boot"
+minsize = "2 GiB"
+
 # For a local test VM (just build-qcow2), Cinnamon needs a user account to
 # log in with. Uncomment and fill in locally; don't commit a real password.
 # [[customizations.user]]

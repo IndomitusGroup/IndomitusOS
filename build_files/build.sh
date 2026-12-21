@@ -133,6 +133,13 @@ flatpak preinstall --help >/dev/null
 systemctl enable indomitusos-flathub.service
 
 # ---------------------------------------------------------------------------
+# 6b. Swap: zram (Fedora's default, compressed swap in RAM) plus a 4 GiB
+#     swap file at /var/swap/swapfile, created on first boot, used after zram.
+#     No swap partition.
+# ---------------------------------------------------------------------------
+systemctl enable indomitusos-swapfile.service var-swap-swapfile.swap
+
+# ---------------------------------------------------------------------------
 # 7. Only accept updates signed with our cosign key
 # ---------------------------------------------------------------------------
 install -Dm0644 /ctx/cosign.pub /etc/pki/containers/indomitusos.pub

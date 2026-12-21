@@ -1,0 +1,38 @@
+#!/bin/bash
+# Create IndomitusOS's disk swap file on first boot (/var/swap/swapfile).
+# zram (compressed swap in RAM, Fedora's default) stays the first choice;
+# this file is a lower-priority overflow for heavy memory use.
+set -euo pipefail
+
+SWAPDIR=/var/swap
+SWAPFILE="${SWAPDIR}/swapfile"
+SIZE_GIB=4
+
+if [[ -f "${SWAPFILE}" ]]; then
+    exit 0
+fi
+
+# Don't fill a small disk: need the swap size plus 10 GiB to spare.
+avail_kib="$(df --output=avail -k /var | tail -n1 | tr -d ' ')"
+if (( avail_kib < (SIZE_GIB + 10) * 1024 * 1024 )); then
+    echo "Not enough free space for a ${SIZE_GIB} GiB swap file; skipping." >&2
+    exit 0
+fi
+
+fstype="$(findmnt -no FSTYPE -T /var)"
+if [[ "${fstype}" == "btrfs" ]]; then
+    # On btrfs a swap file needs its own subvolume (so snapshots never
+    # include it) and copy-on-write turned off, which mkswapfile handles.
+    if [[ ! -d "${SWAPDIR}" ]]; then
+        btrfs subvolume create "${SWAPDIR}"
+    fi
+    chmod 700 "${SWAPDIR}"
+    btrfs filesystem mkswapfile --size "${SIZE_GIB}g" "${SWAPFILE}"
+else
+    install -d -m 700 "${SWAPDIR}"
+    fallocate -l "${SIZE_GIB}G" "${SWAPFILE}"
+    chmod 600 "${SWAPFILE}"
+    mkswap "${SWAPFILE}"
+fi
+
+echo "Created ${SIZE_GIB} GiB swap file at ${SWAPFILE}"
