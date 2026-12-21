@@ -13,6 +13,7 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Login | LightDM with slick-greeter, the same login screen Linux Mint uses |
 | Mint apps | XApps: Xed, Xreader, Pix and Xviewer always (Xviewer is built from Mint's source, since Fedora 45 doesn't package it); Sticky, Library (Thingy), Warpinator, Hypnotix, Web Apps and the newer XApps whenever Fedora packages them (the build log lists any skipped) |
 | Browser | Firefox (Fedora package, not Flatpak, so its own sandbox can use user namespaces), set as the default |
+| Firewall | ufw, on by default (incoming connections refused, outgoing allowed), with Gufw to manage it, as on Linux Mint. Replaces Fedora's firewalld. |
 | Tools | fastfetch, btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox, Syncthing (off until a user enables it), git |
 | Apps | Flathub added on first boot; Bazaar software center installed from Flathub on first boot (users can remove it) |
 | Updates | Signed with cosign; installed systems reject unsigned images |
@@ -134,6 +135,7 @@ flatpak list --app                          # Bazaar (io.github.kolunmi.Bazaar) 
 sudo lynis audit system                     # baseline score to compare against later phases
 bootc status                                # image, signature policy, rollback target
 mokutil --sb-state                          # should print: SecureBoot enabled
+sudo ufw status verbose                     # Status: active, deny (incoming), allow (outgoing)
 swapon --show                               # /dev/zram0 (priority 100) and /var/swap/swapfile (priority 10)
 ```
 
@@ -150,6 +152,15 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | Xviewer | 3.4.21 | Mint's image viewer; not in Fedora 45 |
 
 To update one, change `Version` and `commit` in its spec and add a changelog entry. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
+
+## Firewall
+
+ufw is on from the first boot and refuses all incoming connections. Apps that need to be reached from your network need a rule, added in Gufw (**Firewall Configuration** in the menu) or in a terminal. Syncthing, for example:
+
+```bash
+sudo ufw allow 22000          # Syncthing transfers (TCP and UDP)
+sudo ufw allow 21027/udp      # Syncthing local discovery
+```
 
 ## Disk layout
 

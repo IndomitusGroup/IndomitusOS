@@ -82,6 +82,25 @@ dnf5 -y install \
     jq
 
 # ---------------------------------------------------------------------------
+# 3a. Firewall: ufw with the Gufw app, as on Linux Mint, in place of
+#     Fedora's firewalld. On by default: incoming connections are refused,
+#     outgoing are allowed. Users open ports in Gufw or with "sudo ufw allow".
+# ---------------------------------------------------------------------------
+dnf5 -y install ufw gufw
+sed -i 's/^DEFAULT_INPUT_POLICY=.*/DEFAULT_INPUT_POLICY="DROP"/' /etc/default/ufw
+sed -i 's/^DEFAULT_OUTPUT_POLICY=.*/DEFAULT_OUTPUT_POLICY="ACCEPT"/' /etc/default/ufw
+sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="DROP"/' /etc/default/ufw
+sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf
+grep -q '^ENABLED=yes' /etc/ufw/ufw.conf
+systemctl enable ufw.service
+# Two firewalls managing the same rules would fight, so firewalld stays off.
+# (The preset file in system_files/usr/lib/systemd/system-preset/ keeps
+# systemd from switching it back on at first boot.)
+if systemctl list-unit-files firewalld.service >/dev/null 2>&1; then
+    systemctl disable firewalld.service
+fi
+
+# ---------------------------------------------------------------------------
 # 3b. Firefox as a regular package rather than a Flatpak. Inside Flatpak,
 #     Firefox can't use user namespaces, which weakens its own tab sandbox.
 # ---------------------------------------------------------------------------
@@ -131,6 +150,14 @@ systemctl enable clamav-freshclam.service
 # ---------------------------------------------------------------------------
 flatpak preinstall --help >/dev/null
 systemctl enable indomitusos-flathub.service
+
+# ---------------------------------------------------------------------------
+# 6a. Privacy: turn off rpm-ostree's weekly anonymous "countme" check-in,
+#     which Fedora Atomic systems use to count installs.
+# ---------------------------------------------------------------------------
+if [[ -f /usr/lib/systemd/system/rpm-ostree-countme.timer ]]; then
+    systemctl mask rpm-ostree-countme.timer
+fi
 
 # ---------------------------------------------------------------------------
 # 6b. Swap: zram (Fedora's default, compressed swap in RAM) plus a 4 GiB
