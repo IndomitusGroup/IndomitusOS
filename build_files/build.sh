@@ -125,8 +125,11 @@ echo "d /var/lib/clamav 0755 ${CLAM_OWNER} ${CLAM_OWNER} -" \
 systemctl enable clamav-freshclam.service
 
 # ---------------------------------------------------------------------------
-# 6. Flathub, added on first boot (unit file in system_files/)
+# 6. Flathub and preinstalled Flatpaks (Bazaar), set up at boot once the
+#    network is up. Unit in system_files/usr/lib/systemd/system/, app list in
+#    system_files/usr/share/flatpak/preinstall.d/.
 # ---------------------------------------------------------------------------
+flatpak preinstall --help >/dev/null
 systemctl enable indomitusos-flathub.service
 
 # ---------------------------------------------------------------------------

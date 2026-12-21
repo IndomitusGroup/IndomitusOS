@@ -1,16 +1,18 @@
 [Unit]
-Description=Add the Flathub repository
-Documentation=https://flathub.org/setup
+Description=Add Flathub and install the Flatpak apps that come with IndomitusOS
+Documentation=man:flatpak-preinstall(1)
 Wants=network-online.target
 After=network-online.target
-ConditionPathExists=!/var/lib/flatpak/.indomitusos-flathub-added
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-ExecStart=/usr/bin/touch /var/lib/flatpak/.indomitusos-flathub-added
+# Add Flathub once. If a user later removes it on purpose, it stays removed.
+ExecStart=/bin/sh -c 'test -e /var/lib/flatpak/.indomitusos-flathub-added || { /usr/bin/flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo && touch /var/lib/flatpak/.indomitusos-flathub-added; }'
+# Install anything listed in /usr/share/flatpak/preinstall.d/ that hasn't
+# been installed yet. Apps a user has uninstalled are not reinstalled.
+ExecStart=/usr/bin/flatpak preinstall --system -y
 Restart=on-failure
-RestartSec=30
+RestartSec=60
 
 [Install]
 WantedBy=multi-user.target

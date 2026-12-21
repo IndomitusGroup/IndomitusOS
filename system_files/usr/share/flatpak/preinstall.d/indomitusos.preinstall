@@ -1,0 +1,9 @@
+# Flatpaks that come with IndomitusOS. They're installed from Flathub on the
+# first boot with a network connection. Users can uninstall any of them, and
+# they won't be reinstalled. Add more apps as extra [Flatpak Preinstall ...]
+# groups; they're installed on the next boot after an image update.
+
+# Bazaar: software center for Flatpak apps (Flathub)
+[Flatpak Preinstall io.github.kolunmi.Bazaar]
+Branch=stable
+IsRuntime=false

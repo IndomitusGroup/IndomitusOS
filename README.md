@@ -14,7 +14,7 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Mint apps | XApps: Xed, Xreader, Pix and Xviewer always (Xviewer is built from Mint's source, since Fedora 45 doesn't package it); Sticky, Library (Thingy), Warpinator, Hypnotix, Web Apps and the newer XApps whenever Fedora packages them (the build log lists any skipped) |
 | Browser | Firefox (Fedora package, not Flatpak, so its own sandbox can use user namespaces), set as the default |
 | Tools | fastfetch, btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox, Syncthing (off until a user enables it), git |
-| Apps | Flathub added on first boot |
+| Apps | Flathub added on first boot; Bazaar software center installed from Flathub on first boot (users can remove it) |
 | Updates | Signed with cosign; installed systems reject unsigned images |
 
 ### Images
@@ -130,6 +130,7 @@ fastfetch                                   # should report IndomitusOS (Fedora 
 echo $XDG_SESSION_TYPE                      # should print wayland
 systemctl status clamav-freshclam           # virus signature updates running
 flatpak remotes                             # flathub listed
+flatpak list --app                          # Bazaar (io.github.kolunmi.Bazaar) installed
 sudo lynis audit system                     # baseline score to compare against later phases
 bootc status                                # image, signature policy, rollback target
 mokutil --sb-state                          # should print: SecureBoot enabled
