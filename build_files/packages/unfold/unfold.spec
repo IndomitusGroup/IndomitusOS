@@ -45,8 +45,11 @@ using 7-Zip. An XApp from the Linux Mint team.
 # find_lang) and folders other packages own.
 (
   cd %{buildroot}
-  find . \( -type f -o -type l \) ! -path './usr/share/locale/*' | sed 's|^\.||; s|^\(/etc/.*\)|%config(noreplace) \1|'
-  find . -mindepth 2 -type d -name '*%{name}*' ! -path './usr/share/locale/*' | sed 's|^\.|%dir |'
+  # Python packages are listed as whole folders: rpm adds compiled files to
+  # them after this step.
+  find ./usr/lib/python3*/site-packages -mindepth 1 -maxdepth 1 2>/dev/null | sed 's|^\.||' || :
+  find . \( -type f -o -type l \) ! -path './usr/share/locale/*' ! -path './usr/lib/python3*/site-packages/*' | sed 's|^\.||; s|^\(/etc/.*\)|%config(noreplace) \1|'
+  find . -mindepth 2 -type d -name '*%{name}*' ! -path './usr/share/locale/*' ! -path './usr/lib/python3*/site-packages/*' | sed 's|^\.|%dir |'
 ) > %{name}.files
 
 %check
