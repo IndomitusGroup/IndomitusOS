@@ -22,6 +22,7 @@ on:
       - './disk_config/disk.toml'
       - './disk_config/iso.toml'
       - './.github/workflows/build-disk.yml'
+      - './branding/installer/**'
 
 env:
   IMAGE_NAME: ${{ github.event.repository.name }} # output of build.yml, keep in sync
@@ -90,6 +91,16 @@ jobs:
           chown: ${{ env.USER_UID }}:${{ env.USER_GID }}
           types: ${{ matrix.disk-type }}
           additional-args: --use-librepo=True
+
+      - name: Brand the installer
+        if: matrix.disk-type == 'anaconda-iso'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xorriso isomd5sum cpio
+          ISO="$(find "${{ steps.build.outputs.output-directory }}" -name '*.iso' | head -1)"
+          test -n "${ISO}"
+          sudo ./branding/installer/brand-iso.sh "${ISO}"
+          sudo chown "${USER_UID}:${USER_GID}" "${ISO}"
 
       - name: Upload disk images and Checksum to Job Artifacts
         if: inputs.upload-to-s3 != true && github.event_name != 'pull_request'

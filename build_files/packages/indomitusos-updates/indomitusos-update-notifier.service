@@ -1,0 +1,6 @@
+[Unit]
+Description=Notify about IndomitusOS and Flatpak updates
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/indomitusos-update-notifier

@@ -51,3 +51,6 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
 ### LINTING
 ## Verify final image and contents are correct.
 RUN bootc container lint
+# Turn hardened_malloc back on; build.sh keeps it off while the image is built.
+RUN mv /etc/ld.so.preload.indomitusos-build /etc/ld.so.preload && \
+    grep -qx /usr/lib64/libhardened_malloc-light.so /etc/ld.so.preload

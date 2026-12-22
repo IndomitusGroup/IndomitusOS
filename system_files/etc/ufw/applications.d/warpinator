@@ -1,0 +1,7 @@
+# Lets Gufw and "ufw allow Warpinator" open Warpinator's ports. Not allowed
+# by default: incoming connections stay blocked until the user allows them.
+# Ports match Warpinator's defaults (Preferences > Network).
+[Warpinator]
+title=Warpinator
+description=Send and receive files across the local network
+ports=42000/tcp|42000/udp|42001/tcp

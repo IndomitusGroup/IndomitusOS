@@ -1,0 +1,9 @@
+[Unit]
+Description=Notify about IndomitusOS and Flatpak updates regularly
+
+[Timer]
+OnStartupSec=15min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target

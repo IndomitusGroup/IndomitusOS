@@ -1,0 +1,24 @@
+{
+    "policies": {
+        "DisableTelemetry": true,
+        "DisableFirefoxStudies": true,
+        "DisablePocket": true,
+        "HttpsOnlyMode": "enabled",
+        "FirefoxHome": {
+            "SponsoredTopSites": false,
+            "SponsoredPocket": false,
+            "Locked": false
+        },
+        "FirefoxSuggest": {
+            "SponsoredSuggestions": false,
+            "ImproveSuggest": false,
+            "Locked": false
+        },
+        "UserMessaging": {
+            "ExtensionRecommendations": false,
+            "FeatureRecommendations": false,
+            "MoreFromMozilla": false,
+            "Locked": false
+        }
+    }
+}

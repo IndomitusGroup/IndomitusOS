@@ -28,7 +28,8 @@ cp -avf /ctx/system_files/. /
 #   xawtv (old TV viewer), xfburn (disc burner), shotwell (photo manager;
 #     Pix covers this)
 #   gnome-terminal: replaced by Mint's terminal, Velocitty
-#   Fedora's wallpapers: replaced by IndomitusOS's own (system_files/usr/share/backgrounds/indomitusos/)
+#   Fedora's wallpapers: replaced by IndomitusOS's own (system_files/usr/share/backgrounds/indomitusos/);
+#     the indomitusos-backgrounds package stands in for them where other packages require them
 #   mpv, celluloid: replaced by the Celluloid Flatpak, which has full codec
 #     support (Fedora's RPMs can't play many common formats, such as H.264)
 UNWANTED_PKGS=(
@@ -52,7 +53,13 @@ UNWANTED_PKGS=(
 EXCLUDES=()
 for pkg in "${UNWANTED_PKGS[@]}"; do EXCLUDES+=("--exclude=${pkg}"); done
 
+# indomitusos-backgrounds (built in build_files/packages/) goes in the same
+# transaction: it provides the wallpaper package names Cinnamon and
+# slick-greeter require, in place of Fedora's.
+BACKGROUNDS_RPM=(/local-rpms/indomitusos-backgrounds-*.rpm)
+test -f "${BACKGROUNDS_RPM[0]}"
 dnf5 -y install "${EXCLUDES[@]}" \
+    "${BACKGROUNDS_RPM[@]}" \
     @cinnamon-desktop \
     lightdm \
     slick-greeter \
@@ -88,8 +95,9 @@ dnf5 -y install \
     xdg-desktop-portal-xapp
 
 # Apps that Fedora doesn't package, built by IndomitusOS from source
-# (build_files/packages/): Xviewer, Gufw, and Mint's Calendar (clockenstein)
-# with the three Python libraries it needs. Development and debug packages
+# (build_files/packages/): Xviewer, Gufw, Mint's Calendar (clockenstein)
+# with the three Python libraries it needs, Web Apps (webapp-manager), Bulky,
+# Thingy, Sticky, Xepub, Superlight and Unfold. Development and debug packages
 # are left out.
 shopt -s nullglob
 LOCAL_RPMS=()
@@ -102,14 +110,21 @@ done
 shopt -u nullglob
 test ${#LOCAL_RPMS[@]} -gt 0
 dnf5 -y install "${LOCAL_RPMS[@]}"
-rpm -q xviewer gufw clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme
+rpm -q xviewer gufw clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme \
+    webapp-manager bulky thingy sticky xepub superlight unfold indomitusos-backgrounds \
+    hardened_malloc indomitusos-hardening indomitusos-updates
+
+# hardened_malloc's package turns it on through /etc/ld.so.preload. Keep it
+# off while the rest of this build runs (build machines have a low
+# vm.max_map_count, which it needs raised). The Containerfile's last step
+# puts it back.
+test -s /etc/ld.so.preload
+mv /etc/ld.so.preload /etc/ld.so.preload.indomitusos-build
 
 # The rest are installed if Fedora packages them; newer XApps may not be in
 # Fedora yet. The build log lists any that were skipped.
 XAPPS_OPTIONAL=(
     xviewer-plugins xapp-symbolic-icons xapp-thumbnailers python3-xapp
-    sticky thingy warpinator hypnotix webapp-manager bulky blueberry
-    xepub superlight unfold
     mint-x-icons
 )
 dnf5 -y install --skip-unavailable "${XAPPS_OPTIONAL[@]}"
@@ -269,6 +284,48 @@ fi
 systemctl enable indomitusos-swapfile.service var-swap-swapfile.swap
 
 # ---------------------------------------------------------------------------
+# 6c. Hardening (indomitusos-hardening package; build_files/packages/)
+#     Most settings are drop-in files the package installs under /usr/lib.
+#     chrony and Firefox only read theirs from /etc, so they're copied here.
+# ---------------------------------------------------------------------------
+# Authenticated time (NTS) only.
+install -m0644 /usr/share/indomitusos/chrony.conf /etc/chrony.conf
+grep -q '^authselectmode require' /etc/chrony.conf
+# Firefox privacy policies. Firefox reads only one policies file and prefers
+# /etc, so any policies Fedora ships with Firefox are merged in.
+FF_DIST_POLICIES="$(ls /usr/lib64/firefox/distribution/policies.json 2>/dev/null || true)"
+install -d /etc/firefox/policies
+if [[ -n "${FF_DIST_POLICIES}" ]]; then
+    jq -s '{policies: (.[0].policies + .[1].policies)}' \
+        "${FF_DIST_POLICIES}" /usr/share/indomitusos/firefox-policies.json > /etc/firefox/policies/policies.json
+else
+    install -m0644 /usr/share/indomitusos/firefox-policies.json /etc/firefox/policies/policies.json
+fi
+jq -e '.policies.DisableTelemetry == true' /etc/firefox/policies/policies.json
+# USBGuard is installed for the opt-in strict level only.
+systemctl disable usbguard.service 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+# 6d. Updates: notify by default; automatic downloads are opt-in
+#     (indomitusos-updates package). Turn off every other automatic updater
+#     the base image may carry. bootc's own timer would also reboot the
+#     computer by itself, so it's masked.
+# ---------------------------------------------------------------------------
+for unit in bootc-fetch-apply-updates.timer rpm-ostreed-automatic.timer \
+            uupd.timer ublue-update.timer flatpak-system-update.timer; do
+    if systemctl cat "${unit}" >/dev/null 2>&1; then
+        systemctl disable "${unit}" || true
+        echo "Turned off ${unit}"
+    fi
+done
+systemctl mask bootc-fetch-apply-updates.timer
+if systemctl --global cat flatpak-user-update.timer >/dev/null 2>&1; then
+    systemctl --global disable flatpak-user-update.timer || true
+fi
+systemctl enable indomitusos-update-check.timer
+systemctl --global enable indomitusos-update-notifier.timer
+
+# ---------------------------------------------------------------------------
 # 7. Only accept updates signed with our cosign key
 # ---------------------------------------------------------------------------
 install -Dm0644 /ctx/cosign.pub /etc/pki/containers/indomitusos.pub
@@ -350,7 +407,8 @@ echo "Cinnamon calendar backend default: ${gsettings_default:-unknown}"
 # /usr, which never changes outside an image update.
 python3 -m compileall -q -f -j 0 --invalidation-mode unchecked-hash \
     /usr/lib/python3*/site-packages /usr/lib64/python3*/site-packages \
-    /usr/share/gufw /usr/share/clockenstein >/dev/null || true
+    /usr/share/gufw /usr/share/clockenstein \
+    /usr/lib/webapp-manager /usr/lib/bulky /usr/lib/thingy /usr/lib/sticky >/dev/null || true
 python3 - <<'PYEOF'
 import glob, importlib.util, sys
 import ufw.common
@@ -361,3 +419,5 @@ sys.exit(0 if flags == 1 else "ufw bytecode is not unchecked-hash")
 PYEOF
 
 dnf5 clean all
+# hardened_malloc is turned back on by the Containerfile's last step, after
+# bootc's checks (see section 2b).

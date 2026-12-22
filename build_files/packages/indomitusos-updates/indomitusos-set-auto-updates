@@ -1,0 +1,18 @@
+#!/bin/bash
+# Turns automatic update downloads on or off (called through pkexec by
+# Welcome to IndomitusOS). Usage: indomitusos-set-auto-updates yes|no
+set -euo pipefail
+case "${1:-}" in yes|no) ;; *) echo "use: $0 yes|no" >&2; exit 2 ;; esac
+mkdir -p /etc/indomitusos
+cat > /etc/indomitusos/updates.conf.new <<CONF
+# IndomitusOS updates. AUTO_DOWNLOAD=yes downloads system and Flatpak app
+# updates in the background (never on metered connections); the system
+# update is used at the next restart. AUTO_DOWNLOAD=no only notifies.
+AUTO_DOWNLOAD=$1
+CONF
+chmod 0644 /etc/indomitusos/updates.conf.new
+mv /etc/indomitusos/updates.conf.new /etc/indomitusos/updates.conf
+restorecon /etc/indomitusos/updates.conf 2>/dev/null || true
+if [[ "$1" == yes ]]; then
+    systemctl start --no-block indomitusos-update-check.service
+fi

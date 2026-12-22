@@ -147,6 +147,31 @@ def syncthing_enabled():
     return out.strip() == "enabled"
 
 
+UPDATES_CONF = "/etc/indomitusos/updates.conf"
+UPDATES_STATUS = "/run/indomitusos/updates.json"
+SECURITY_LEVEL_FILE = "/etc/indomitusos/security-level"
+
+
+def auto_download_on():
+    return any(line.strip() == "AUTO_DOWNLOAD=yes"
+               for line in (read_file(UPDATES_CONF) or "").splitlines())
+
+
+def update_status():
+    try:
+        return json.loads(read_file(UPDATES_STATUS) or "{}")
+    except ValueError:
+        return {}
+
+
+def security_level():
+    return (read_file(SECURITY_LEVEL_FILE) or "standard").strip()
+
+
+def hardened_malloc_on():
+    return "libhardened_malloc" in (read_file("/etc/ld.so.preload") or "")
+
+
 PREINSTALL_DIR = "/usr/share/flatpak/preinstall.d"
 FLATHUB_SERVICE = "indomitusos-flathub.service"
 
@@ -453,9 +478,24 @@ class WelcomeWindow(Gtk.ApplicationWindow):
 
         ref, version = booted_image()
         status = _("Version {}").format(version) if version else _("Version unknown")
+        state = update_status().get("system")
+        if state == "staged":
+            status += ". " + _("An update is downloaded; restart to use it.")
+        elif state == "available":
+            status += ". " + _("An update is available.")
+        else:
+            status += ". " + _("Check for a newer system image and download it.")
         lb.add(Row("software-update-available-symbolic", _("System updates"),
-                   status + ". " + _("Check for a newer system image and download it."),
-                   _("Check now"), self.on_check_updates))
+                   status, _("Check now"), self.on_check_updates))
+
+        auto_row = Row("folder-download-symbolic", _("Automatic downloads"),
+                       _("Download system and app updates in the background (never on "
+                         "metered connections). The system update is used the next time "
+                         "you restart. When off, you get a notification instead."))
+        self.auto_switch = Gtk.Switch(active=auto_download_on(), valign=Gtk.Align.CENTER)
+        self.auto_switch.connect("state-set", self.on_auto_download_set)
+        auto_row.get_child().attach(self.auto_switch, 3, 0, 1, 2)
+        lb.add(auto_row)
 
         if firewall_on():
             fw = _("On. Incoming connections are blocked; outgoing are allowed.")
@@ -463,6 +503,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             fw = _("Off. Turn it on in Firewall Configuration.")
         lb.add(Row("security-high-symbolic", _("Firewall"), fw,
                    _("Open"), lambda _r: self.launch(["gufw"])))
+
+        lb.add(self.security_row())
 
         sb = secure_boot_state()
         if sb is None:
@@ -500,6 +542,71 @@ class WelcomeWindow(Gtk.ApplicationWindow):
                        self.on_enable_syncthing)
         lb.add(sync_row)
         return scroller
+
+    def on_auto_download_set(self, switch, state):
+        """Ask for the administrator password and change the setting."""
+        if getattr(self, "_auto_reverting", False):
+            return False
+
+        def done(code, out):
+            if code != 0:
+                # Cancelled or failed: put the switch back without asking again.
+                self._auto_reverting = True
+                switch.set_active(not state)
+                switch.set_state(not state)
+                self._auto_reverting = False
+            else:
+                switch.set_state(state)
+
+        run_in_background(["pkexec", "/usr/libexec/indomitusos-set-auto-updates",
+                           "yes" if state else "no"], done)
+        return True   # the switch moves once the change is made
+
+    def security_row(self):
+        level = security_level()
+        malloc = _("hardened memory allocator on") if hardened_malloc_on() else \
+            _("hardened memory allocator off")
+        if level == "strict":
+            text = _("Strict ({}). New USB devices are blocked until you allow them.").format(malloc)
+            button = _("Turn off strict")
+        else:
+            text = _("Standard ({}). Strict adds more protection for people who need it, "
+                     "at some cost in convenience.").format(malloc)
+            button = _("Turn on strict…")
+        return Row("channel-secure-symbolic", _("Security level"), text, button,
+                   self.on_security_level)
+
+    def on_security_level(self, row):
+        turning_on = security_level() != "strict"
+        if turning_on:
+            dialog = Gtk.MessageDialog(
+                transient_for=self, modal=True, message_type=Gtk.MessageType.WARNING,
+                buttons=Gtk.ButtonsType.OK_CANCEL, text=_("Turn on strict security?"))
+            dialog.format_secondary_text(_(
+                "Strict adds: a stricter memory allocator, kernel options that stop "
+                "even administrators from reading kernel memory or loading unsigned "
+                "drivers, no kernel debugging, and USBGuard, which blocks USB devices "
+                "plugged in after this (keyboards included) until you allow them.\n\n"
+                "Some tools stop working (debuggers attached to running programs, "
+                "kernel tracing, some VPN setups). You can turn it off here any time. "
+                "A restart is needed to finish."))
+            answer = dialog.run()
+            dialog.destroy()
+            if answer != Gtk.ResponseType.OK:
+                return
+        row.busy(True)
+
+        def done(code, out):
+            row.busy(False)
+            if code == 0:
+                row.status.set_text(_("Done. Restart to finish."))
+                row.button.set_label(_("Restart"))
+                self.rebind(row, lambda _r: self.launch(["cinnamon-session-quit", "--reboot"]))
+            else:
+                row.status.set_text(_("Didn't change: {}").format(last_line(out)))
+
+        run_in_background(["pkexec", "/usr/bin/indomitusos-security", "strict",
+                           "on" if turning_on else "off"], done)
 
     def on_check_updates(self, row):
         row.busy(True)
@@ -656,6 +763,10 @@ class WelcomeApp(Gtk.Application):
         if "--autostart" in args and not load_config().get("autostart", True):
             return 0
         self.activate()
+        if "--page" in args:
+            i = args.index("--page")
+            if i + 1 < len(args) and self.window.stack.get_child_by_name(args[i + 1]):
+                self.window.stack.set_visible_child_name(args[i + 1])
         return 0
 
     def do_activate(self):

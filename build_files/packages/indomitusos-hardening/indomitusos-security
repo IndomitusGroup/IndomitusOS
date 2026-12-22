@@ -1,0 +1,172 @@
+#!/bin/bash
+# indomitusos-security: show or change IndomitusOS's security level.
+#
+#   indomitusos-security status          what's on right now
+#   indomitusos-security strict on|off   the opt-in strict level
+#   indomitusos-security malloc on|off   the hardened memory allocator
+#
+# Standard hardening is always on. Strict adds protections that can get in
+# the way of some uses (kernel debugging, new USB devices, a few apps), so
+# it's opt-in, per computer. Changes need administrator rights, and kernel
+# options take effect after a restart.
+set -euo pipefail
+
+STATE_DIR=/etc/indomitusos
+LEVEL_FILE="${STATE_DIR}/security-level"
+PRELOAD=/etc/ld.so.preload
+MALLOC_LIGHT=/usr/lib64/libhardened_malloc-light.so
+MALLOC_FULL=/usr/lib64/libhardened_malloc.so
+STRICT_SYSCTL=/etc/sysctl.d/70-indomitusos-strict.conf
+STRICT_MODPROBE=/etc/modprobe.d/70-indomitusos-strict.conf
+USBGUARD_CONF=/etc/usbguard/usbguard-daemon.conf
+USBGUARD_RULES=/etc/usbguard/rules.conf
+
+# Kernel options for strict:
+#   debugfs=off                    no kernel debug filesystem
+#   module.sig_enforce=1           only load signed kernel modules
+#   lockdown=confidentiality       kernel memory can't be read, even by root
+#   iommu.strict=1 iommu.passthrough=0
+#                                  devices can only reach memory they're given
+#   efi=disable_early_pci_dma      no device memory access during early boot
+STRICT_KARGS=(debugfs=off module.sig_enforce=1 lockdown=confidentiality
+              iommu.strict=1 iommu.passthrough=0 efi=disable_early_pci_dma)
+
+die() { echo "indomitusos-security: $*" >&2; exit 1; }
+need_root() { [[ ${EUID} -eq 0 ]] || die "run this as administrator (sudo indomitusos-security $*)"; }
+
+level() { cat "${LEVEL_FILE}" 2>/dev/null || echo standard; }
+
+malloc_state() {
+    if grep -qx "${MALLOC_FULL}" "${PRELOAD}" 2>/dev/null; then echo full
+    elif grep -qx "${MALLOC_LIGHT}" "${PRELOAD}" 2>/dev/null; then echo light
+    else echo off
+    fi
+}
+
+set_malloc() {   # light | full | off
+    local others
+    # Keep any other libraries someone put in the preload list.
+    others="$(grep -vx -e "${MALLOC_LIGHT}" -e "${MALLOC_FULL}" "${PRELOAD}" 2>/dev/null || true)"
+    {
+        case "$1" in
+            light) echo "${MALLOC_LIGHT}" ;;
+            full)  echo "${MALLOC_FULL}" ;;
+        esac
+        [[ -n "${others}" ]] && echo "${others}"
+    } > "${PRELOAD}.new"
+    chmod 0644 "${PRELOAD}.new"
+    mv "${PRELOAD}.new" "${PRELOAD}"
+}
+
+kargs_have() {   # all strict kargs present in the running kernel?
+    local k
+    for k in "${STRICT_KARGS[@]}"; do
+        grep -qw -- "${k}" /proc/cmdline || return 1
+    done
+}
+
+status() {
+    echo "Security level:     $(level)"
+    case "$(malloc_state)" in
+        light) echo "Memory allocator:   hardened (light)" ;;
+        full)  echo "Memory allocator:   hardened (full)" ;;
+        off)   echo "Memory allocator:   standard (hardened allocator off)" ;;
+    esac
+    if [[ "$(level)" == strict ]]; then
+        if kargs_have; then echo "Strict kernel options: active"
+        else echo "Strict kernel options: set; restart to activate"; fi
+        echo "USB devices:        $(systemctl is-active usbguard 2>/dev/null | sed 's/^active$/new devices blocked until allowed (usbguard)/')"
+    fi
+}
+
+strict_on() {
+    need_root strict on
+    command -v rpm-ostree >/dev/null || die "rpm-ostree not found"
+
+    cat > "${STRICT_SYSCTL}" <<'EOF'
+# IndomitusOS strict level (indomitusos-security strict on).
+# Only administrators can debug (ptrace) running programs.
+kernel.yama.ptrace_scope = 2
+# No loading a replacement kernel while running.
+kernel.kexec_load_disabled = 1
+# io_uring off: a frequent source of kernel security bugs.
+kernel.io_uring_disabled = 2
+# Strict reverse-path filtering (can disturb some multi-network VPN setups).
+net.ipv4.conf.all.rp_filter = 1
+net.ipv4.conf.default.rp_filter = 1
+# No magic SysRq key combinations.
+kernel.sysrq = 0
+EOF
+    sysctl --quiet --load="${STRICT_SYSCTL}" || true
+
+    cat > "${STRICT_MODPROBE}" <<'EOF'
+# IndomitusOS strict level: FireWire can read memory directly (DMA attacks).
+install firewire-core /usr/bin/false
+install firewire-ohci /usr/bin/false
+install firewire-sbp2 /usr/bin/false
+EOF
+
+    set_malloc full
+
+    # USB: allow the devices connected now; block new ones until allowed.
+    if command -v usbguard >/dev/null; then
+        usbguard generate-policy > "${USBGUARD_RULES}.new"
+        install -m 0600 "${USBGUARD_RULES}.new" "${USBGUARD_RULES}"
+        rm -f "${USBGUARD_RULES}.new"
+        sed -i -e 's/^ImplicitPolicyTarget=.*/ImplicitPolicyTarget=block/' \
+               -e 's/^PresentDevicePolicy=.*/PresentDevicePolicy=apply-policy/' \
+               -e 's/^IPCAllowedGroups=.*/IPCAllowedGroups=wheel/' "${USBGUARD_CONF}"
+        restorecon -F "${USBGUARD_RULES}" "${USBGUARD_CONF}" 2>/dev/null || true
+        systemctl enable --now usbguard.service
+    fi
+
+    local args=() k
+    for k in "${STRICT_KARGS[@]}"; do args+=("--append-if-missing=${k}"); done
+    rpm-ostree kargs "${args[@]}"
+
+    mkdir -p "${STATE_DIR}"
+    echo strict > "${LEVEL_FILE}"
+    echo
+    echo "Strict security is on. Restart to finish turning on the kernel options."
+    echo "New USB devices are now blocked until allowed. To allow one, plug it in and run:"
+    echo "    sudo usbguard list-devices --blocked"
+    echo "    sudo usbguard allow-device --permanent <number>"
+}
+
+strict_off() {
+    need_root strict off
+    rm -f "${STRICT_SYSCTL}" "${STRICT_MODPROBE}"
+    sysctl --quiet --system || true
+    [[ "$(malloc_state)" == full ]] && set_malloc light
+    if systemctl is-enabled --quiet usbguard.service 2>/dev/null; then
+        systemctl disable --now usbguard.service
+    fi
+    local args=() k
+    for k in "${STRICT_KARGS[@]}"; do args+=("--delete-if-present=${k}"); done
+    rpm-ostree kargs "${args[@]}"
+    mkdir -p "${STATE_DIR}"
+    echo standard > "${LEVEL_FILE}"
+    echo
+    echo "Back to the standard security level. Restart to finish removing the strict kernel options."
+}
+
+case "${1:-status}" in
+    status) status ;;
+    strict)
+        case "${2:-}" in
+            on) strict_on ;;
+            off) strict_off ;;
+            *) die "use: indomitusos-security strict on|off" ;;
+        esac ;;
+    malloc)
+        need_root malloc "${2:-}"
+        case "${2:-}" in
+            on) if [[ "$(level)" == strict ]]; then set_malloc full; else set_malloc light; fi
+                echo "Hardened memory allocator on. Programs started from now on use it." ;;
+            off) set_malloc off
+                 echo "Hardened memory allocator off. Programs started from now on use the standard one." ;;
+            *) die "use: indomitusos-security malloc on|off" ;;
+        esac ;;
+    -h|--help|help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) die "unknown command '$1' (try: indomitusos-security help)" ;;
+esac

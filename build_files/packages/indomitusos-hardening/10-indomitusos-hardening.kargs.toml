@@ -1,0 +1,9 @@
+# IndomitusOS standard kernel boot options (bootc adds these on install and
+# keeps them in step on updates).
+#   init_on_alloc / init_on_free: clear memory when it's handed out and freed,
+#     so leftover data (passwords, keys) can't leak between programs
+#   page_alloc.shuffle: randomize where memory pages are handed out
+#   randomize_kstack_offset: randomize the kernel stack on every system call
+#   slab_nomerge: keep kernel object caches separate, which makes heap
+#     exploits harder
+kargs = ["init_on_alloc=1", "init_on_free=1", "page_alloc.shuffle=1", "randomize_kstack_offset=on", "slab_nomerge"]

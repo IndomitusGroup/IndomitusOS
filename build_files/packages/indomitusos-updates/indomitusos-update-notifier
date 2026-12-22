@@ -1,0 +1,45 @@
+#!/bin/bash
+# Shows a desktop notification when indomitusos-update-check found updates
+# (run in the user's session by indomitusos-update-notifier.timer). Each
+# situation is announced once, not every time the timer runs.
+set -uo pipefail
+
+STATUS=/run/indomitusos/updates.json
+STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/indomitusos"
+LAST="${STATE_DIR}/last-update-notice"
+[[ -r "${STATUS}" ]] || exit 0
+
+system="$(jq -r '.system' "${STATUS}")"
+flatpaks="$(jq -r '.flatpak_updates' "${STATUS}")"
+key="${system}:${flatpaks}"
+mkdir -p "${STATE_DIR}"
+[[ "$(cat "${LAST}" 2>/dev/null)" == "${key}" ]] && exit 0
+echo "${key}" > "${LAST}"
+
+title="" body=""
+case "${system}" in
+    staged)
+        title="Update ready"
+        body="An IndomitusOS update has been downloaded. Restart when convenient to start using it." ;;
+    available)
+        title="IndomitusOS update available"
+        body="Download it from Welcome to IndomitusOS. You can also turn on automatic downloads there." ;;
+esac
+if [[ -z "${title}" && "${flatpaks}" -gt 0 ]]; then
+    title="App updates available"
+    body="${flatpaks} app update(s) are ready to install in Bazaar."
+fi
+[[ -n "${title}" ]] || exit 0
+
+if [[ "${system}" == available ]]; then
+    action="$(timeout 900 notify-send --app-name="IndomitusOS" --icon=software-update-available \
+        --action=open="Open" "${title}" "${body}" 2>/dev/null || true)"
+    [[ "${action}" == open ]] && setsid indomitusos-welcome --page first-steps >/dev/null 2>&1 &
+elif [[ "${flatpaks}" -gt 0 && "${system}" != staged ]]; then
+    action="$(timeout 900 notify-send --app-name="IndomitusOS" --icon=software-update-available \
+        --action=open="Open Bazaar" "${title}" "${body}" 2>/dev/null || true)"
+    [[ "${action}" == open ]] && setsid flatpak run io.github.kolunmi.Bazaar >/dev/null 2>&1 &
+else
+    notify-send --app-name="IndomitusOS" --icon=software-update-available "${title}" "${body}"
+fi
+exit 0

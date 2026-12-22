@@ -1,0 +1,4 @@
+# x86 only: turn off the legacy vsyscall page (a fixed-address code page that
+# only very old programs from before 2012 need).
+kargs = ["vsyscall=none"]
+match-architectures = ["x86_64"]

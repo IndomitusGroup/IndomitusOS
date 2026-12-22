@@ -7,3 +7,7 @@ enable clamav-freshclam.service
 enable indomitusos-flathub.service
 enable indomitusos-swapfile.service
 enable var-swap-swapfile.swap
+enable indomitusos-update-check.timer
+disable usbguard.service
+disable bootc-fetch-apply-updates.timer
+disable rpm-ostreed-automatic.timer

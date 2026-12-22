@@ -1,6 +1,6 @@
 # IndomitusOS
 
-IndomitusOS is a hardened, curated-rolling Linux distro featuring the Cinnamon desktop. It is built as a signed bootable container image on Fedora Atomic. Updates arrive as a complete, tested image and can be rolled back from the boot menu.
+IndomitusOS is a hardened, curated-rolling Cinnamon desktop built as a signed bootable container image on Fedora Atomic. Updates arrive as a complete, tested image and can be rolled back from the boot menu.
 
 This repository builds the image. It started from Universal Blue's [image-template](https://github.com/ublue-os/image-template).
 
@@ -13,11 +13,11 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Login | LightDM with slick-greeter, the same login screen Linux Mint uses, and Mint's Login Window settings app (lightdm-settings) |
 | Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Nine IndomitusOS wallpapers (`system_files/usr/share/backgrounds/indomitusos/`, IndomitusOS 1 by default, also on the login screen) replace Fedora's. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it |
 | Welcome | IndomitusOS Welcome opens at login until turned off: checks updates, the firewall, Secure Boot, graphics and the fingerprint reader; one-click installs of the indiSuite apps and recommended apps from Flathub; help links. Source in `build_files/packages/indomitusos-welcome/`; the app lists are in its `apps.json` |
-| Mint apps | XApps: Xed, Xreader, Pix, Xviewer and Calendar (with Alarms) always (Xviewer and Calendar are built from Mint's source, since Fedora 45 doesn't package them; the panel clock uses Calendar for events); Sticky, Library (Thingy), Warpinator, Hypnotix, Web Apps and the newer XApps whenever Fedora packages them (the build log lists any skipped) |
+| Mint apps | XApps: Xed, Xreader, Pix, Xviewer, Calendar (with Alarms), Velocitty (terminal), Web Apps, Bulky (file renamer), Thingy (document library), Sticky (notes), Xepub (e-books), Superlight (system monitor) and Unfold (archives); Warpinator (local file sharing) from Flathub. Fedora 45 packages few of these, so IndomitusOS builds them from Mint's source (see below) |
 | Browser | Firefox (Fedora package, not Flatpak, so its own sandbox can use user namespaces), set as the default |
 | Firewall | ufw, on by default (incoming connections refused, outgoing allowed), with Gufw to manage it, as on Linux Mint. Replaces Fedora's firewalld. |
 | Tools | fastfetch (with the IndomitusOS shield logo; see `branding/fastfetch-logo.py`), btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox, Syncthing (off until a user enables it), git |
-| Apps | Flathub added on first boot; Bazaar (software center), Celluloid (video player), Flatseal (Flatpak permissions) and Warehouse (Flatpak manager) installed from Flathub on first boot, with progress shown in the welcome app (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. |
+| Apps | Flathub added on first boot; Bazaar (software center), Celluloid (video player), Flatseal (Flatpak permissions), Warehouse (Flatpak manager) and Warpinator (local file sharing) installed from Flathub on first boot, with progress shown in the welcome app (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. |
 | Updates | Signed with cosign; installed systems reject unsigned images |
 
 ### Images
@@ -157,8 +157,19 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | python3-caldav | 1.6.0 | CalDAV library Calendar needs; not in Fedora 45. Held at 1.x, the series Mint ships, because Calendar uses an API that 2.x deprecates |
 | python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
 | python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
-| indomitusos-welcome | 1.1.0 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
+| indomitusos-welcome | 1.2.0 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
+| hardened_malloc | git d84693b | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
+| indomitusos-hardening | 1.0.0 | IndomitusOS security settings and the `indomitusos-security` command |
+| indomitusos-updates | 1.0.0 | Update checks, notifications and optional automatic downloads |
+| indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |
+| webapp-manager | 1.4.10 | Mint's Web Apps; not in Fedora 45 |
+| bulky | 4.6 | Mint's file renamer; not in Fedora 45 |
+| thingy | 1.2.10 | Mint's document library; not in Fedora 45 |
+| sticky | 1.36 | Mint's sticky notes; not in Fedora 45 |
+| xepub | 1.0.9 | XApp e-book reader; not in Fedora 45 |
+| superlight | 1.0.11 | XApp system monitor; not in Fedora 45 |
+| unfold | 1.0.8 | XApp archive manager (uses Fedora's 7zip); not in Fedora 45 |
 
 To update one, change `Version` and `commit` in its spec and add a changelog entry. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
 
@@ -191,9 +202,47 @@ Change `FEDORA_VERSION` in the `Containerfile`, push, test the build, then let i
 
 1. ✅ **Phase 1:** booting, signed Cinnamon image
 2. **Phase 2:** ✅ Mint-like defaults (theme, panel, applets), ✅ a Flatpak store front (Bazaar), ✅ welcome app, ✅ indiSuite apps as optional Flatpaks
-3. **Phase 3:** `indomitus-hardening` and `indomitus-hardening-strict` RPMs from COPR (sysctl and kernel arguments, hardened_malloc light, NTS, encrypted DNS, Flatpak lockdown)
+3. ✅ **Phase 3:** hardening (see **Security** below), update notifications with optional automatic downloads
 4. **Phase 4:** daily `:testing` and weekly `:stable` tags with a CI boot test, Nvidia variant (built the same way as the Dell variant)
 5. **Phase 5:** dogfooding, benchmarks against LMDE 7, public preview
+
+## Security
+
+**Standard level (always on)**, from the `indomitusos-hardening` and `hardened_malloc` packages
+(`build_files/packages/`):
+
+| Area | What it does |
+| --- | --- |
+| Memory | GrapheneOS's hardened_malloc (light variant) in every program, through `/etc/ld.so.preload`. Flatpak apps use their own runtime and aren't affected. Turn off with `sudo indomitusos-security malloc off` |
+| Kernel settings | Kernel addresses and log hidden from users, no unprivileged BPF, ptrace limited to child processes, legacy terminal injection off, stricter shared-folder rules, network redirect and source-route protections (`/usr/lib/sysctl.d/60-indomitusos-hardening.conf`) |
+| Kernel boot options | Memory cleared on allocation and free, page shuffling, kernel stack randomization, `slab_nomerge`, no legacy vsyscall (`/usr/lib/bootc/kargs.d/`) |
+| Kernel modules | Rare network protocols and filesystems blocked (`/usr/lib/modprobe.d/60-indomitusos-hardening.conf`) |
+| DNS | Quad9 over DNS-over-TLS when the network allows it, plain DNS otherwise; local names still use the network's DNS |
+| Time | chrony with authenticated time (NTS) only |
+| Network privacy | Random Wi-Fi MAC address per network and while scanning, IPv6 privacy addresses, computer name not sent to networks |
+| Firefox | Telemetry, studies, Pocket and sponsored content off; HTTPS-Only on (`/etc/firefox/policies/policies.json`) |
+| Crash dumps | Not stored |
+
+**Strict level (opt-in, per computer):** `sudo indomitusos-security strict on`, or the Security level
+row in Welcome to IndomitusOS. Adds the full hardened_malloc variant; kernel options `lockdown=confidentiality`,
+`module.sig_enforce=1`, `debugfs=off`, strict IOMMU and no early-boot device memory access; admin-only
+ptrace, no kexec, io_uring off, strict reverse-path filtering, no SysRq, FireWire blocked; and USBGuard
+(devices connected when strict is turned on are allowed, new ones blocked until allowed). Restart to finish.
+`indomitusos-security strict off` reverses it.
+
+**Updates:** `indomitusos-update-check.timer` checks every 6 hours and a desktop notification
+announces system and app updates. Automatic downloads are off by default; the switch in Welcome to
+IndomitusOS (or `AUTO_DOWNLOAD=yes` in `/etc/indomitusos/updates.conf`) turns them on. They skip
+metered connections and never restart the computer. bootc's own auto-update timer, which would
+reboot by itself, is masked.
+
+## Installer branding
+
+The ISO's installer (Anaconda) shows IndomitusOS's shield and colors instead of Fedora's logo. After
+bootc-image-builder makes the ISO, the **Build disk images** workflow runs
+`branding/installer/brand-iso.sh`, which adds `images/product.img` (an overlay Anaconda loads at
+start-up) with the pictures in `branding/installer/pixmaps/`. The ISO's boot setup, including Secure
+Boot, is kept as it was. The workflow rebuilds when those files change.
 
 ## Third-party Cinnamon add-ons
 

@@ -1,0 +1,2 @@
+# IndomitusOS defaults for services in users' sessions.
+enable indomitusos-update-notifier.timer

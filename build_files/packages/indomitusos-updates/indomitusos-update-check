@@ -1,0 +1,57 @@
+#!/bin/bash
+# Checks for IndomitusOS system and Flatpak updates (run by
+# indomitusos-update-check.timer). By default it only checks; the desktop
+# then shows a notification. If automatic downloads are on
+# (/etc/indomitusos/updates.conf, or the switch in Welcome to IndomitusOS),
+# it also downloads them: the system update is staged and used at the next
+# restart, and Flatpak apps are updated. Nothing ever restarts the computer.
+set -uo pipefail
+
+CONF=/etc/indomitusos/updates.conf
+OUT_DIR=/run/indomitusos
+OUT="${OUT_DIR}/updates.json"
+
+auto=no
+if [[ -r "${CONF}" ]] && grep -qx 'AUTO_DOWNLOAD=yes' "${CONF}"; then
+    auto=yes
+fi
+
+# Don't download on metered connections (phone hotspots, capped plans).
+metered=no
+m="$(busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
+       org.freedesktop.NetworkManager Metered 2>/dev/null | awk '{print $2}')"
+[[ "${m}" == 1 || "${m}" == 3 ]] && metered=yes
+download=no
+[[ "${auto}" == yes && "${metered}" == no ]] && download=yes
+
+staged() { bootc status --json 2>/dev/null | jq -e '.status.staged != null' >/dev/null; }
+
+if staged; then
+    system=staged
+elif out="$(bootc upgrade --check 2>&1)"; then
+    if grep -q 'Update available' <<<"${out}"; then
+        system=available
+        if [[ "${download}" == yes ]]; then
+            if bootc upgrade --quiet; then system=staged; else system=error; fi
+        fi
+    else
+        system=none
+    fi
+else
+    echo "${out}" >&2
+    system=error
+fi
+
+flatpak_updates="$(flatpak remote-ls --updates --system --app --columns=application 2>/dev/null | grep -c . || true)"
+if [[ "${download}" == yes && "${flatpak_updates}" -gt 0 ]]; then
+    if flatpak update --system --noninteractive -y >/dev/null; then flatpak_updates=0; fi
+fi
+
+mkdir -p "${OUT_DIR}"
+jq -n --arg system "${system}" --argjson flatpak "${flatpak_updates:-0}" \
+      --arg auto "${auto}" --arg metered "${metered}" --argjson checked "$(date +%s)" \
+      '{checked: $checked, system: $system, flatpak_updates: $flatpak,
+        auto_download: ($auto == "yes"), metered: ($metered == "yes")}' > "${OUT}.new"
+chmod 0644 "${OUT}.new"
+mv "${OUT}.new" "${OUT}"
+cat "${OUT}"

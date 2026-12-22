@@ -9,15 +9,17 @@ bootc switch --mutate-in-place --enforce-container-sigpolicy --transport registr
 
 [customizations.installer.modules]
 # Cinnamon has no first-boot setup wizard, so the installer creates the
-# user account and sets the time zone.
+# user account and sets the time zone. Network gives the installer its
+# "Network & Host Name" screen, where the computer's name is set (left
+# blank, the computer is called "indomitusos").
 enable = [
   "org.fedoraproject.Anaconda.Modules.Storage",
   "org.fedoraproject.Anaconda.Modules.Runtime",
   "org.fedoraproject.Anaconda.Modules.Users",
-  "org.fedoraproject.Anaconda.Modules.Timezone"
+  "org.fedoraproject.Anaconda.Modules.Timezone",
+  "org.fedoraproject.Anaconda.Modules.Network"
 ]
 disable = [
-  "org.fedoraproject.Anaconda.Modules.Network",
   "org.fedoraproject.Anaconda.Modules.Security",
   "org.fedoraproject.Anaconda.Modules.Services",
   "org.fedoraproject.Anaconda.Modules.Subscription"

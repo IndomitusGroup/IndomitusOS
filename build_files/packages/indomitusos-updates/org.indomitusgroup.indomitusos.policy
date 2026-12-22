@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>IndomitusOS</vendor>
+  <vendor_url>https://github.com/IndomitusGroup/IndomitusOS</vendor_url>
+
+  <action id="org.indomitusgroup.indomitusos.auto-updates">
+    <description>Change automatic update downloads</description>
+    <message>Authentication is required to change how IndomitusOS downloads updates</message>
+    <icon_name>software-update-available</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/indomitusos-set-auto-updates</annotate>
+  </action>
+
+  <action id="org.indomitusgroup.indomitusos.security">
+    <description>Change the security level</description>
+    <message>Authentication is required to change IndomitusOS's security level</message>
+    <icon_name>security-high</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/indomitusos-security</annotate>
+  </action>
+</policyconfig>
