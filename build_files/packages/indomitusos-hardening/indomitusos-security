@@ -3,7 +3,7 @@
 #
 #   indomitusos-security status          what's on right now
 #   indomitusos-security strict on|off   the opt-in strict level
-#   indomitusos-security malloc on|off   the hardened memory allocator
+#   indomitusos-security malloc on|off   hardened memory allocator (experimental)
 #
 # Standard hardening is always on. Strict adds protections that can get in
 # the way of some uses (kernel debugging, new USB devices, a few apps), so
@@ -106,8 +106,6 @@ install firewire-ohci /usr/bin/false
 install firewire-sbp2 /usr/bin/false
 EOF
 
-    set_malloc full
-
     # USB: allow the devices connected now; block new ones until allowed.
     if command -v usbguard >/dev/null; then
         usbguard generate-policy > "${USBGUARD_RULES}.new"
@@ -162,7 +160,11 @@ case "${1:-status}" in
         need_root malloc "${2:-}"
         case "${2:-}" in
             on) if [[ "$(level)" == strict ]]; then set_malloc full; else set_malloc light; fi
-                echo "Hardened memory allocator on. Programs started from now on use it." ;;
+                echo "Hardened memory allocator on. Programs started from now on use it."
+                echo
+                echo "EXPERIMENTAL: this has stopped the login screen from starting. If that happens"
+                echo "after a restart, press Ctrl+Alt+F3, log in, and run:"
+                echo "    sudo indomitusos-security malloc off && sudo reboot" ;;
             off) set_malloc off
                  echo "Hardened memory allocator off. Programs started from now on use the standard one." ;;
             *) die "use: indomitusos-security malloc on|off" ;;

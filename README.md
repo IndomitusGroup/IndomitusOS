@@ -208,12 +208,11 @@ Change `FEDORA_VERSION` in the `Containerfile`, push, test the build, then let i
 
 ## Security
 
-**Standard level (always on)**, from the `indomitusos-hardening` and `hardened_malloc` packages
+**Standard level (always on)**, from the `indomitusos-hardening` package
 (`build_files/packages/`):
 
 | Area | What it does |
 | --- | --- |
-| Memory | GrapheneOS's hardened_malloc (light variant) in every program, through `/etc/ld.so.preload`. Flatpak apps use their own runtime and aren't affected. Turn off with `sudo indomitusos-security malloc off` |
 | Kernel settings | Kernel addresses and log hidden from users, no unprivileged BPF, ptrace limited to child processes, legacy terminal injection off, stricter shared-folder rules, network redirect and source-route protections (`/usr/lib/sysctl.d/60-indomitusos-hardening.conf`) |
 | Kernel boot options | Memory cleared on allocation and free, page shuffling, kernel stack randomization, `slab_nomerge`, no legacy vsyscall (`/usr/lib/bootc/kargs.d/`) |
 | Kernel modules | Rare network protocols and filesystems blocked (`/usr/lib/modprobe.d/60-indomitusos-hardening.conf`) |
@@ -223,12 +222,19 @@ Change `FEDORA_VERSION` in the `Containerfile`, push, test the build, then let i
 | Firefox | Telemetry, studies, Pocket and sponsored content off; HTTPS-Only on (`/etc/firefox/policies/policies.json`) |
 | Crash dumps | Not stored |
 
+**No open ports:** nothing can connect in until the user allows it in Gufw or with `sudo ufw allow`.
+This includes SSH and network discovery (mDNS and UPnP), which Fedora's ufw allows. If printers or other
+devices aren't found automatically, `sudo ufw allow mDNS` turns discovery on.
+
 **Strict level (opt-in, per computer):** `sudo indomitusos-security strict on`, or the Security level
-row in Welcome to IndomitusOS. Adds the full hardened_malloc variant; kernel options `lockdown=confidentiality`,
+row in Welcome to IndomitusOS. Adds kernel options `lockdown=confidentiality`,
 `module.sig_enforce=1`, `debugfs=off`, strict IOMMU and no early-boot device memory access; admin-only
 ptrace, no kexec, io_uring off, strict reverse-path filtering, no SysRq, FireWire blocked; and USBGuard
 (devices connected when strict is turned on are allowed, new ones blocked until allowed). Restart to finish.
 `indomitusos-security strict off` reverses it.
+
+**hardened_malloc (experimental, off by default):** installed, but with it on, LightDM didn't start.
+`sudo indomitusos-security malloc on` turns it on for testing; `malloc off` turns it off again.
 
 **Updates:** `indomitusos-update-check.timer` checks every 6 hours and a desktop notification
 announces system and app updates. Automatic downloads are off by default; the switch in Welcome to

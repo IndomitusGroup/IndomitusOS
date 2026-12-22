@@ -583,7 +583,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
                 transient_for=self, modal=True, message_type=Gtk.MessageType.WARNING,
                 buttons=Gtk.ButtonsType.OK_CANCEL, text=_("Turn on strict security?"))
             dialog.format_secondary_text(_(
-                "Strict adds: a stricter memory allocator, kernel options that stop "
+                "Strict adds: kernel options that stop "
                 "even administrators from reading kernel memory or loading unsigned "
                 "drivers, no kernel debugging, and USBGuard, which blocks USB devices "
                 "plugged in after this (keyboards included) until you allow them.\n\n"

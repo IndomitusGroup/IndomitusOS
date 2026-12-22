@@ -1,8 +1,16 @@
 # Installer ISO: installs the image, then points the system at the signed
 # IndomitusOS image so future updates must carry a valid signature.
 [customizations.installer.kickstart]
+# The computer's name defaults to "indomitusos"; the "Network & Host Name"
+# screen can change it. Without this, the installer saves its own name,
+# "fedora". The check in %post catches that case too.
 contents = """
+network --hostname=indomitusos
+
 %post
+if grep -qxE 'fedora|localhost|localhost\\.localdomain' /etc/hostname 2>/dev/null; then
+    echo indomitusos > /etc/hostname
+fi
 bootc switch --mutate-in-place --enforce-container-sigpolicy --transport registry ghcr.io/indomitusgroup/indomitusos:latest
 %end
 """
@@ -10,8 +18,8 @@ bootc switch --mutate-in-place --enforce-container-sigpolicy --transport registr
 [customizations.installer.modules]
 # Cinnamon has no first-boot setup wizard, so the installer creates the
 # user account and sets the time zone. Network gives the installer its
-# "Network & Host Name" screen, where the computer's name is set (left
-# blank, the computer is called "indomitusos").
+# "Network & Host Name" screen, where the computer's name is set (it
+# starts as "indomitusos").
 enable = [
   "org.fedoraproject.Anaconda.Modules.Storage",
   "org.fedoraproject.Anaconda.Modules.Runtime",

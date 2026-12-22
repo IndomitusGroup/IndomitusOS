@@ -1,0 +1,284 @@
+{
+    "styles": [
+        {
+            "name": "Mint-Y",
+            "default": "dark",
+            "mixed": [
+                {
+                    "name": "Teal and Cyan",
+                    "gtk": "Mint-Y-Teal",
+                    "icons": "Mint-Y-Cyan",
+                    "cinnamon": "Mint-Y-Dark-Teal",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#45abb4",
+                    "color2": "#19abbe",
+                    "default": "true"
+                },
+                {
+                    "name": "Teal",
+                    "gtk": "Mint-Y-Teal",
+                    "icons": "Mint-Y-Teal",
+                    "cinnamon": "Mint-Y-Dark-Teal",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#45abb4"
+                },
+                {
+                    "name": "Green",
+                    "gtk": "Mint-Y",
+                    "icons": "Mint-Y",
+                    "cinnamon": "Mint-Y-Dark",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#5bb473"
+                },
+                {
+                    "name": "Aqua",
+                    "gtk": "Mint-Y-Aqua",
+                    "icons": "Mint-Y-Aqua",
+                    "cinnamon": "Mint-Y-Dark-Aqua",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#4aadde"
+                },
+                {
+                    "name": "Blue",
+                    "gtk": "Mint-Y-Blue",
+                    "icons": "Mint-Y-Blue",
+                    "cinnamon": "Mint-Y-Dark-Blue",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#3b8dde"
+                },
+                {
+                    "name": "Purple",
+                    "gtk": "Mint-Y-Purple",
+                    "icons": "Mint-Y-Purple",
+                    "cinnamon": "Mint-Y-Dark-Purple",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#9f7ada"
+                },
+                {
+                    "name": "Pink",
+                    "gtk": "Mint-Y-Pink",
+                    "icons": "Mint-Y-Pink",
+                    "cinnamon": "Mint-Y-Dark-Pink",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#e46b95"
+                },
+                {
+                    "name": "Red",
+                    "gtk": "Mint-Y-Red",
+                    "icons": "Mint-Y-Red",
+                    "cinnamon": "Mint-Y-Dark-Red",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#e64c50"
+                },
+                {
+                    "name": "Orange",
+                    "gtk": "Mint-Y-Orange",
+                    "icons": "Mint-Y-Orange",
+                    "cinnamon": "Mint-Y-Dark-Orange",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#f88a5e"
+                },
+                {
+                    "name": "Sand",
+                    "gtk": "Mint-Y-Sand",
+                    "icons": "Mint-Y-Sand",
+                    "cinnamon": "Mint-Y-Dark-Sand",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#cbae92"
+                },
+                {
+                    "name": "Grey",
+                    "gtk": "Mint-Y-Grey",
+                    "icons": "Mint-Y-Grey",
+                    "cinnamon": "Mint-Y-Dark-Grey",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#898b91"
+                }
+            ],
+            "dark": [
+                {
+                    "name": "Teal and Cyan",
+                    "gtk": "Mint-Y-Dark-Teal",
+                    "icons": "Mint-Y-Cyan",
+                    "cinnamon": "Mint-Y-Dark-Teal",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#45abb4",
+                    "color2": "#19abbe",
+                    "default": "true"
+                },
+                {
+                    "name": "Teal",
+                    "gtk": "Mint-Y-Dark-Teal",
+                    "icons": "Mint-Y-Teal",
+                    "cinnamon": "Mint-Y-Dark-Teal",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#45abb4"
+                },
+                {
+                    "name": "Green",
+                    "gtk": "Mint-Y-Dark",
+                    "icons": "Mint-Y",
+                    "cinnamon": "Mint-Y-Dark",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#5bb473"
+                },
+                {
+                    "name": "Aqua",
+                    "gtk": "Mint-Y-Dark-Aqua",
+                    "icons": "Mint-Y-Aqua",
+                    "cinnamon": "Mint-Y-Dark-Aqua",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#4aadde"
+                },
+                {
+                    "name": "Blue",
+                    "gtk": "Mint-Y-Dark-Blue",
+                    "icons": "Mint-Y-Blue",
+                    "cinnamon": "Mint-Y-Dark-Blue",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#3b8dde"
+                },
+                {
+                    "name": "Purple",
+                    "gtk": "Mint-Y-Dark-Purple",
+                    "icons": "Mint-Y-Purple",
+                    "cinnamon": "Mint-Y-Dark-Purple",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#9f7ada"
+                },
+                {
+                    "name": "Pink",
+                    "gtk": "Mint-Y-Dark-Pink",
+                    "icons": "Mint-Y-Pink",
+                    "cinnamon": "Mint-Y-Dark-Pink",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#e46b95"
+                },
+                {
+                    "name": "Red",
+                    "gtk": "Mint-Y-Dark-Red",
+                    "icons": "Mint-Y-Red",
+                    "cinnamon": "Mint-Y-Dark-Red",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#e64c50"
+                },
+                {
+                    "name": "Orange",
+                    "gtk": "Mint-Y-Dark-Orange",
+                    "icons": "Mint-Y-Orange",
+                    "cinnamon": "Mint-Y-Dark-Orange",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#f88a5e"
+                },
+                {
+                    "name": "Sand",
+                    "gtk": "Mint-Y-Dark-Sand",
+                    "icons": "Mint-Y-Sand",
+                    "cinnamon": "Mint-Y-Dark-Sand",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#cbae92"
+                },
+                {
+                    "name": "Grey",
+                    "gtk": "Mint-Y-Dark-Grey",
+                    "icons": "Mint-Y-Grey",
+                    "cinnamon": "Mint-Y-Dark-Grey",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#898b91"
+                }
+            ],
+            "light": [
+                {
+                    "name": "Teal and Cyan",
+                    "gtk": "Mint-Y-Teal",
+                    "icons": "Mint-Y-Cyan",
+                    "cinnamon": "Mint-Y-Teal",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#45abb4",
+                    "color2": "#19abbe",
+                    "default": "true"
+                },
+                {
+                    "name": "Teal",
+                    "gtk": "Mint-Y-Teal",
+                    "icons": "Mint-Y-Teal",
+                    "cinnamon": "Mint-Y-Teal",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#45abb4"
+                },
+                {
+                    "name": "Green",
+                    "gtk": "Mint-Y",
+                    "icons": "Mint-Y",
+                    "cinnamon": "Mint-Y",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#5bb473"
+                },
+                {
+                    "name": "Aqua",
+                    "gtk": "Mint-Y-Aqua",
+                    "icons": "Mint-Y-Aqua",
+                    "cinnamon": "Mint-Y-Aqua",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#4aadde"
+                },
+                {
+                    "name": "Blue",
+                    "gtk": "Mint-Y-Blue",
+                    "icons": "Mint-Y-Blue",
+                    "cinnamon": "Mint-Y-Blue",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#3b8dde"
+                },
+                {
+                    "name": "Purple",
+                    "gtk": "Mint-Y-Purple",
+                    "icons": "Mint-Y-Purple",
+                    "cinnamon": "Mint-Y-Purple",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#9f7ada"
+                },
+                {
+                    "name": "Pink",
+                    "gtk": "Mint-Y-Pink",
+                    "icons": "Mint-Y-Pink",
+                    "cinnamon": "Mint-Y-Pink",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#e46b95"
+                },
+                {
+                    "name": "Red",
+                    "gtk": "Mint-Y-Red",
+                    "icons": "Mint-Y-Red",
+                    "cinnamon": "Mint-Y-Red",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#e64c50"
+                },
+                {
+                    "name": "Orange",
+                    "gtk": "Mint-Y-Orange",
+                    "icons": "Mint-Y-Orange",
+                    "cinnamon": "Mint-Y-Orange",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#f88a5e"
+                },
+                {
+                    "name": "Sand",
+                    "gtk": "Mint-Y-Sand",
+                    "icons": "Mint-Y-Sand",
+                    "cinnamon": "Mint-Y-Sand",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#cbae92"
+                },
+                {
+                    "name": "Grey",
+                    "gtk": "Mint-Y-Grey",
+                    "icons": "Mint-Y-Grey",
+                    "cinnamon": "Mint-Y-Grey",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#898b91"
+                }
+            ]
+        }
+    ]
+}

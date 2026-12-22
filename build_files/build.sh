@@ -125,12 +125,13 @@ rpm -q xviewer gufw clockenstein python3-caldav indomitusos-welcome bibata-curso
     webapp-manager bulky thingy sticky xepub superlight unfold indomitusos-backgrounds \
     hardened_malloc indomitusos-hardening indomitusos-updates
 
-# hardened_malloc's package turns it on through /etc/ld.so.preload. Keep it
-# off while the rest of this build runs (build machines have a low
-# vm.max_map_count, which it needs raised). The Containerfile's last step
-# puts it back.
-test -s /etc/ld.so.preload
-mv /etc/ld.so.preload /etc/ld.so.preload.indomitusos-build
+# hardened_malloc is installed but off: with it loaded into every program,
+# LightDM didn't start and the computer never reached the login screen.
+# Don't turn it on by default again until a boot test passes with it.
+if [[ -s /etc/ld.so.preload ]]; then
+    echo "/etc/ld.so.preload must be empty" >&2
+    exit 1
+fi
 
 # The rest are installed if Fedora packages them; newer XApps may not be in
 # Fedora yet. The build log lists any that were skipped.
@@ -188,11 +189,11 @@ sed -i 's/^DEFAULT_OUTPUT_POLICY=.*/DEFAULT_OUTPUT_POLICY="ACCEPT"/' /etc/defaul
 sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="DROP"/' /etc/default/ufw
 sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf
 grep -q '^ENABLED=yes' /etc/ufw/ufw.conf
-# Fedora's ufw allows SSH in from anywhere; IndomitusOS blocks it like any
-# other incoming connection (users can allow it in Gufw).
-python3 /ctx/scripts/ufw-drop-ssh-rule.py /etc/ufw/user.rules /etc/ufw/user6.rules
-if grep -q 'dapp_SSH' /etc/ufw/user.rules /etc/ufw/user6.rules 2>/dev/null; then
-    echo "ufw still allows SSH" >&2
+# No ports open by default. Fedora's ufw lets SSH and mDNS in; this closes
+# them and stops the build if it can't.
+python3 /ctx/scripts/ufw-close-ports.py
+if grep -rq '^### tuple ###' /var/lib/ufw; then
+    echo "ufw still has ports open" >&2
     exit 1
 fi
 systemctl enable ufw.service
@@ -431,5 +432,3 @@ sys.exit(0 if flags == 1 else "ufw bytecode is not unchecked-hash")
 PYEOF
 
 dnf5 clean all
-# hardened_malloc is turned back on by the Containerfile's last step, after
-# bootc's checks (see section 2b).

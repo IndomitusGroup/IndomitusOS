@@ -1,8 +1,9 @@
-# GrapheneOS's hardened memory allocator. IndomitusOS loads the "light"
-# variant into every program through /etc/ld.so.preload, which catches many
+# GrapheneOS's hardened memory allocator. Installed but off by
+# default; "indomitusos-security malloc on" loads the "light" variant into
+# every program through /etc/ld.so.preload, which catches many
 # memory-corruption bugs (use-after-free, double free, overflows into heap
 # metadata) and makes them much harder to exploit. The full "default"
-# variant is used by the opt-in strict security level.
+# variant is included too.
 #
 # Built for generic CPUs (CONFIG_NATIVE=false): upstream's default would
 # tune it to the build machine's processor.
@@ -14,7 +15,7 @@
 Name:           hardened_malloc
 # Upstream has no version numbers; this is the commit's date and hash.
 Version:        0^20261203gitd84693b
-Release:        1.indomitusos%{?dist}
+Release:        2.indomitusos%{?dist}
 Summary:        Hardened memory allocator from GrapheneOS
 License:        MIT
 URL:            https://github.com/GrapheneOS/hardened_malloc
@@ -28,7 +29,7 @@ BuildRequires:  make
 
 %description
 hardened_malloc is a security-focused general purpose memory allocator from
-GrapheneOS. IndomitusOS loads its light variant into all programs.
+GrapheneOS. It's off by default in IndomitusOS.
 
 %prep
 %autosetup -n %{name}-%{commit}
@@ -56,10 +57,13 @@ done
 %doc README.md
 %{_libdir}/libhardened_malloc-light.so
 %{_libdir}/libhardened_malloc.so
-# A user (or "indomitusos-security malloc off") can empty this file to stop
-# preloading; updates keep their choice.
+# Empty by default; "indomitusos-security malloc on|off" changes it, and
+# updates keep that choice.
 %config(noreplace) %{_sysconfdir}/ld.so.preload
 
 %changelog
+* Mon Dec 21 2026 IndomitusOS <hello@indomitusgroup.com> - 0^20261203gitd84693b-2.indomitusos
+- Off by default: LightDM didn't start with it loaded
+
 * Mon Dec 21 2026 IndomitusOS <hello@indomitusgroup.com> - 0^20261203gitd84693b-1.indomitusos
 - First IndomitusOS build, from commit d84693b
