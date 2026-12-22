@@ -22,7 +22,7 @@ Requires:       python3-gobject
 Requires:       python3-setproctitle
 Requires:       python3-unidecode
 Requires:       python3-xapp
-Requires:       xapp
+Requires:       xapps
 
 %description
 Bulky renames many files and folders at once, with find-and-replace,

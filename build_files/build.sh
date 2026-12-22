@@ -48,6 +48,7 @@ UNWANTED_PKGS=(
     'gnome-terminal*'
     'f??-backgrounds*'
     'desktop-backgrounds*'
+    gnome-backgrounds
     'fedora-workstation-backgrounds'
 )
 EXCLUDES=()
@@ -56,6 +57,9 @@ for pkg in "${UNWANTED_PKGS[@]}"; do EXCLUDES+=("--exclude=${pkg}"); done
 # indomitusos-backgrounds (built in build_files/packages/) goes in the same
 # transaction: it provides the wallpaper package names Cinnamon and
 # slick-greeter require, in place of Fedora's.
+# (An older version of this repo put a real folder here, which stops the
+# cinnamon package from installing; see WALLPAPER_LISTS below.)
+rm -rf /usr/share/cinnamon-background-properties
 BACKGROUNDS_RPM=(/local-rpms/indomitusos-backgrounds-*.rpm)
 test -f "${BACKGROUNDS_RPM[0]}"
 dnf5 -y install "${EXCLUDES[@]}" \
@@ -65,6 +69,13 @@ dnf5 -y install "${EXCLUDES[@]}" \
     slick-greeter \
     slick-greeter-cinnamon \
     lightdm-settings
+
+# List IndomitusOS's wallpapers in System Settings > Backgrounds. In Fedora's
+# Cinnamon package this folder is a link to another one, so it can only be
+# filled after Cinnamon is installed (creating it earlier breaks the install).
+WALLPAPER_LISTS="$(readlink -m /usr/share/cinnamon-background-properties)"
+install -Dm0644 /usr/share/indomitusos/wallpapers.xml "${WALLPAPER_LISTS}/indomitusos.xml"
+test -f /usr/share/cinnamon-background-properties/indomitusos.xml
 
 # Remove any that were already in the base image. (rpm -qa expands the
 # wildcard entries into real package names.)
@@ -313,13 +324,14 @@ systemctl disable usbguard.service 2>/dev/null || true
 # ---------------------------------------------------------------------------
 for unit in bootc-fetch-apply-updates.timer rpm-ostreed-automatic.timer \
             uupd.timer ublue-update.timer flatpak-system-update.timer; do
-    if systemctl cat "${unit}" >/dev/null 2>&1; then
+    # (Checked by file: "systemctl cat" needs a running systemd.)
+    if [[ -e "/usr/lib/systemd/system/${unit}" ]]; then
         systemctl disable "${unit}" || true
         echo "Turned off ${unit}"
     fi
 done
 systemctl mask bootc-fetch-apply-updates.timer
-if systemctl --global cat flatpak-user-update.timer >/dev/null 2>&1; then
+if [[ -e /usr/lib/systemd/user/flatpak-user-update.timer ]]; then
     systemctl --global disable flatpak-user-update.timer || true
 fi
 systemctl enable indomitusos-update-check.timer

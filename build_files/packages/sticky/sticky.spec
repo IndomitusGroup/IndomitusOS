@@ -24,7 +24,7 @@ Requires:       python3-gobject
 Requires:       python3-xapp
 Requires:       gtk3
 Requires:       gspell
-Requires:       xapp
+Requires:       xapps
 
 %description
 Sticky puts notes on your desktop, with formatting, spell checking,

@@ -26,7 +26,7 @@ Requires:       python3-pillow
 Requires:       python3-setproctitle
 Requires:       python3-tldextract
 Requires:       python3-xapp
-Requires:       xapp
+Requires:       xapps
 Requires:       xapp-symbolic-icons
 
 %description

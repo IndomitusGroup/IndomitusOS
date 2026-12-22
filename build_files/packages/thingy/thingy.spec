@@ -22,7 +22,7 @@ Requires:       python3-gobject
 Requires:       python3-setproctitle
 Requires:       gnome-desktop3
 Requires:       libgsf
-Requires:       xapp
+Requires:       xapps
 Requires:       xreader
 
 %description
