@@ -27,6 +27,8 @@ cp -avf /ctx/system_files/. /
 #   gnome-calendar: replaced by Mint's Calendar (clockenstein, built below)
 #   xawtv (old TV viewer), xfburn (disc burner), shotwell (photo manager;
 #     Pix covers this)
+#   gnome-terminal: replaced by Mint's terminal, Velocitty
+#   Fedora's wallpapers: replaced by IndomitusOS's own (system_files/usr/share/backgrounds/indomitusos/)
 #   mpv, celluloid: replaced by the Celluloid Flatpak, which has full codec
 #     support (Fedora's RPMs can't play many common formats, such as H.264)
 UNWANTED_PKGS=(
@@ -42,6 +44,10 @@ UNWANTED_PKGS=(
     xawtv
     xfburn
     shotwell
+    'gnome-terminal*'
+    'f??-backgrounds*'
+    'desktop-backgrounds*'
+    'fedora-workstation-backgrounds'
 )
 EXCLUDES=()
 for pkg in "${UNWANTED_PKGS[@]}"; do EXCLUDES+=("--exclude=${pkg}"); done
@@ -50,13 +56,23 @@ dnf5 -y install "${EXCLUDES[@]}" \
     @cinnamon-desktop \
     lightdm \
     slick-greeter \
-    slick-greeter-cinnamon
+    slick-greeter-cinnamon \
+    lightdm-settings
 
-# Remove any that were already in the base image.
+# Remove any that were already in the base image. (rpm -qa expands the
+# wildcard entries into real package names.)
+# A removal must never take anything else with it (dnf would silently remove
+# whatever depends on the package), so each is checked with rpm first and
+# the build stops if something still needs it.
 for pkg in "${UNWANTED_PKGS[@]}"; do
-    if rpm -q "${pkg}" >/dev/null 2>&1; then
-        dnf5 -y remove "${pkg}"
-    fi
+    while read -r name; do
+        [ -n "${name}" ] || continue
+        if ! rpm -e --test "${name}"; then
+            echo "Can't remove ${name}: other packages need it (see above)." >&2
+            exit 1
+        fi
+        dnf5 -y remove "${name}"
+    done < <(rpm -qa --qf '%{NAME}\n' "${pkg}")
 done
 
 # ---------------------------------------------------------------------------
@@ -68,6 +84,7 @@ dnf5 -y install \
     xed \
     xreader \
     pix \
+    velocitty \
     xdg-desktop-portal-xapp
 
 # Apps that Fedora doesn't package, built by IndomitusOS from source
@@ -92,7 +109,7 @@ rpm -q xviewer gufw clockenstein python3-caldav indomitusos-welcome bibata-curso
 XAPPS_OPTIONAL=(
     xviewer-plugins xapp-symbolic-icons xapp-thumbnailers python3-xapp
     sticky thingy warpinator hypnotix webapp-manager bulky blueberry
-    xepub superlight unfold velocitty
+    xepub superlight unfold
     mint-x-icons
 )
 dnf5 -y install --skip-unavailable "${XAPPS_OPTIONAL[@]}"
@@ -145,6 +162,13 @@ sed -i 's/^DEFAULT_OUTPUT_POLICY=.*/DEFAULT_OUTPUT_POLICY="ACCEPT"/' /etc/defaul
 sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="DROP"/' /etc/default/ufw
 sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf
 grep -q '^ENABLED=yes' /etc/ufw/ufw.conf
+# Fedora's ufw allows SSH in from anywhere; IndomitusOS blocks it like any
+# other incoming connection (users can allow it in Gufw).
+python3 /ctx/scripts/ufw-drop-ssh-rule.py /etc/ufw/user.rules /etc/ufw/user6.rules
+if grep -q 'dapp_SSH' /etc/ufw/user.rules /etc/ufw/user6.rules 2>/dev/null; then
+    echo "ufw still allows SSH" >&2
+    exit 1
+fi
 systemctl enable ufw.service
 # Two firewalls managing the same rules would fight, so firewalld stays off.
 # (The preset file in system_files/usr/lib/systemd/system-preset/ keeps
@@ -199,10 +223,12 @@ if not cfg.has_section("Greeter"):
 cfg["Greeter"]["theme-name"] = "Mint-Y-Dark-Teal"
 cfg["Greeter"]["icon-theme-name"] = "Mint-Y-Cyan"
 cfg["Greeter"]["cursor-theme-name"] = "Bibata-Modern-Classic"
+cfg["Greeter"]["background"] = "/usr/share/backgrounds/indomitusos/IndomitusOS_1.jpg"
 with open(path, "w") as f:
     cfg.write(f, space_around_delimiters=False)
 PYEOF
 cat /etc/lightdm/slick-greeter.conf
+test -f /usr/share/backgrounds/indomitusos/IndomitusOS_1.jpg
 systemctl set-default graphical.target
 
 # ---------------------------------------------------------------------------
@@ -315,5 +341,23 @@ glib-compile-schemas /usr/share/glib-2.0/schemas
 gtk-update-icon-cache --force /usr/share/icons/hicolor
 gsettings_default="$(XDG_DATA_DIRS=/usr/share gsettings get org.cinnamon calendar-backend 2>/dev/null || true)"
 echo "Cinnamon calendar backend default: ${gsettings_default:-unknown}"
+
+# Python bytecode that stays valid on the installed system. The deployed
+# image gives every file in /usr the same fixed timestamp, which makes
+# Python's usual timestamp-checked bytecode look out of date, so Python
+# recompiles on every run (slower, and it prints warnings, such as ufw's,
+# that confuse Gufw). Hash-based bytecode that isn't rechecked is right for
+# /usr, which never changes outside an image update.
+python3 -m compileall -q -f -j 0 --invalidation-mode unchecked-hash \
+    /usr/lib/python3*/site-packages /usr/lib64/python3*/site-packages \
+    /usr/share/gufw /usr/share/clockenstein >/dev/null || true
+python3 - <<'PYEOF'
+import glob, importlib.util, sys
+import ufw.common
+pyc = importlib.util.cache_from_source(ufw.common.__file__)
+flags = int.from_bytes(open(pyc, "rb").read()[4:8], "little")
+print(f"{pyc}: flags={flags}")
+sys.exit(0 if flags == 1 else "ufw bytecode is not unchecked-hash")
+PYEOF
 
 dnf5 clean all

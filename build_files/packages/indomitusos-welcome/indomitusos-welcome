@@ -147,6 +147,47 @@ def syncthing_enabled():
     return out.strip() == "enabled"
 
 
+PREINSTALL_DIR = "/usr/share/flatpak/preinstall.d"
+FLATHUB_SERVICE = "indomitusos-flathub.service"
+
+
+def preinstall_apps():
+    """App IDs IndomitusOS installs on first boot, in file order (runtimes left out)."""
+    apps = []
+    for path in sorted(glob.glob(os.path.join(PREINSTALL_DIR, "*.preinstall"))):
+        current, is_runtime = None, False
+        for line in (read_file(path) or "").splitlines() + ["[end]"]:
+            line = line.strip()
+            if line.startswith("["):
+                if current and not is_runtime:
+                    apps.append(current)
+                current, is_runtime = None, False
+                if line.startswith("[Flatpak Preinstall "):
+                    current = line[len("[Flatpak Preinstall "):-1].strip()
+            elif line.replace(" ", "").lower() == "isruntime=true":
+                is_runtime = True
+    return apps
+
+
+def app_display_name(app_id):
+    """The app's name from its launcher, or the last part of its ID."""
+    for base in ("/var/lib/flatpak/exports/share/applications",
+                 os.path.expanduser("~/.local/share/flatpak/exports/share/applications")):
+        info = read_file(os.path.join(base, app_id + ".desktop")) or ""
+        for line in info.splitlines():
+            if line.startswith("Name="):
+                return line[5:]
+    return app_id.rsplit(".", 1)[-1]
+
+
+def setup_status():
+    """(installed app IDs, service state) for the first-boot app installer."""
+    _code, out, _err = run(["flatpak", "list", "--app", "--columns=application"])
+    installed = set(out.split())
+    _code, state, _err = run(["systemctl", "is-active", FLATHUB_SERVICE])
+    return installed, state.strip()
+
+
 def flatpak_installed(app_id):
     code, _out, _err = run(["flatpak", "info", app_id])
     return code == 0
@@ -309,6 +350,10 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         go.connect("clicked", lambda _b: self.stack.set_visible_child_name("first-steps"))
         box.pack_start(go, False, False, 6)
 
+        self.setup_box = self.setup_panel()
+        if self.setup_box:
+            box.pack_start(self.setup_box, False, False, 12)
+
         startup = Gtk.Box(spacing=12, valign=Gtk.Align.END, vexpand=True)
         switch = Gtk.Switch(active=self.cfg.get("autostart", True), valign=Gtk.Align.CENTER)
         switch.connect("notify::active", self.on_autostart_toggled)
@@ -316,6 +361,84 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         startup.pack_start(Gtk.Label(label=_("Show this window when I log in")), False, False, 0)
         box.pack_end(startup, False, False, 0)
         return scroller
+
+    # -- First-boot app setup progress --------------------------------------
+    def setup_panel(self):
+        """Progress of the apps IndomitusOS installs from Flathub on first boot."""
+        self.setup_apps = preinstall_apps()
+        # Shown until the apps have been ready once; after that, an app the
+        # user removed on purpose shouldn't bring the panel back.
+        if not self.setup_apps or self.cfg.get("apps-ready-shown"):
+            return None
+        frame = Gtk.Frame()
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        inner.set_border_width(12)
+        frame.add(inner)
+        self.setup_title = Gtk.Label(xalign=0)
+        inner.pack_start(self.setup_title, False, False, 0)
+        self.setup_bar = Gtk.ProgressBar(show_text=True)
+        inner.pack_start(self.setup_bar, False, False, 0)
+        self.setup_detail = wrapped("", dim=True)
+        inner.pack_start(self.setup_detail, False, False, 0)
+        self.setup_done = False
+        self.setup_busy = False
+        self.refresh_setup()
+        GLib.timeout_add_seconds(3, self.refresh_setup)
+        return frame
+
+    def refresh_setup(self):
+        if self.setup_done:
+            return False
+        if self.setup_busy:
+            return True
+        self.setup_busy = True
+
+        def worker():
+            result = setup_status()
+            GLib.idle_add(self.show_setup, *result)
+
+        threading.Thread(target=worker, daemon=True).start()
+        return True
+
+    def show_setup(self, installed, state):
+        self.setup_busy = False
+        total = len(self.setup_apps)
+        done = [a for a in self.setup_apps if a in installed]
+        waiting = [a for a in self.setup_apps if a not in installed]
+        self.setup_bar.set_fraction(len(done) / total)
+        self.setup_bar.set_text(_("{} of {} apps").format(len(done), total))
+        names_done = ", ".join(app_display_name(a) for a in done)
+
+        if not waiting:
+            self.setup_title.set_markup("<b>%s</b>" % GLib.markup_escape_text(
+                _("Your apps are ready")))
+            self.setup_detail.set_text(_("Installed: {}.").format(names_done))
+            self.setup_done = True
+            if not self.cfg.get("apps-ready-shown"):
+                self.cfg["apps-ready-shown"] = True
+                save_config(self.cfg)
+                n = Gio.Notification.new(_("Your apps are ready"))
+                n.set_body(_("Bazaar, Celluloid and the other included apps are installed."))
+                self.get_application().send_notification("apps-ready", n)
+            return False
+
+        nxt = app_display_name(waiting[0])
+        if state in ("active", "activating", "reloading"):
+            title = _("Setting up your apps…")
+            detail = _("Installing {} from Flathub. You can keep using your computer "
+                       "while this finishes.").format(nxt)
+        elif state == "failed":
+            title = _("Some apps didn't install")
+            detail = _("IndomitusOS will try again at the next restart. You can also "
+                       "install them from Bazaar.")
+        else:
+            title = _("Waiting to set up your apps")
+            detail = _("They'll install once your computer is connected to the internet.")
+        if done:
+            detail += " " + _("Done: {}.").format(names_done)
+        self.setup_title.set_markup("<b>%s</b>" % GLib.markup_escape_text(title))
+        self.setup_detail.set_text(detail)
+        return False
 
     def on_autostart_toggled(self, switch, _pspec):
         self.cfg["autostart"] = switch.get_active()

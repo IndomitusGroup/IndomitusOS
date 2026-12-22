@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE wallpapers SYSTEM "gnome-wp-list.dtd">
+<!-- IndomitusOS wallpapers, listed in Cinnamon's System Settings > Backgrounds. -->
+<wallpapers>
+  <wallpaper deleted="false">
+    <name>IndomitusOS 1</name>
+    <filename>/usr/share/backgrounds/indomitusos/IndomitusOS_1.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>IndomitusOS 2</name>
+    <filename>/usr/share/backgrounds/indomitusos/IndomitusOS_2.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>IndomitusOS 3</name>
+    <filename>/usr/share/backgrounds/indomitusos/IndomitusOS_3.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>IndomitusOS 4</name>
+    <filename>/usr/share/backgrounds/indomitusos/IndomitusOS_4.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>IndomitusOS 5</name>
+    <filename>/usr/share/backgrounds/indomitusos/IndomitusOS_5.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>IndomitusOS 6</name>
+    <filename>/usr/share/backgrounds/indomitusos/IndomitusOS_6.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>IndomitusOS 7</name>
+    <filename>/usr/share/backgrounds/indomitusos/IndomitusOS_7.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>IndomitusOS 8</name>
+    <filename>/usr/share/backgrounds/indomitusos/IndomitusOS_8.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>IndomitusOS 9</name>
+    <filename>/usr/share/backgrounds/indomitusos/IndomitusOS_9.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+</wallpapers>

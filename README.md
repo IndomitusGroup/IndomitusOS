@@ -10,14 +10,14 @@ This repository builds the image. It started from Universal Blue's [image-templa
 |---|---|
 | Base | Universal Blue `base-main` (Fedora Atomic with codecs, no desktop), Fedora 45 |
 | Desktop | Cinnamon 6.8, Wayland session by default, X11 session still available |
-| Login | LightDM with slick-greeter, the same login screen Linux Mint uses |
-| Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it |
+| Login | LightDM with slick-greeter, the same login screen Linux Mint uses, and Mint's Login Window settings app (lightdm-settings) |
+| Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Nine IndomitusOS wallpapers (`system_files/usr/share/backgrounds/indomitusos/`, IndomitusOS 1 by default, also on the login screen) replace Fedora's. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it |
 | Welcome | IndomitusOS Welcome opens at login until turned off: checks updates, the firewall, Secure Boot, graphics and the fingerprint reader; one-click installs of the indiSuite apps and recommended apps from Flathub; help links. Source in `build_files/packages/indomitusos-welcome/`; the app lists are in its `apps.json` |
 | Mint apps | XApps: Xed, Xreader, Pix, Xviewer and Calendar (with Alarms) always (Xviewer and Calendar are built from Mint's source, since Fedora 45 doesn't package them; the panel clock uses Calendar for events); Sticky, Library (Thingy), Warpinator, Hypnotix, Web Apps and the newer XApps whenever Fedora packages them (the build log lists any skipped) |
 | Browser | Firefox (Fedora package, not Flatpak, so its own sandbox can use user namespaces), set as the default |
 | Firewall | ufw, on by default (incoming connections refused, outgoing allowed), with Gufw to manage it, as on Linux Mint. Replaces Fedora's firewalld. |
 | Tools | fastfetch (with the IndomitusOS shield logo; see `branding/fastfetch-logo.py`), btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox, Syncthing (off until a user enables it), git |
-| Apps | Flathub added on first boot; the Bazaar software center and the Celluloid video player installed from Flathub on first boot (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. |
+| Apps | Flathub added on first boot; Bazaar (software center), Celluloid (video player), Flatseal (Flatpak permissions) and Warehouse (Flatpak manager) installed from Flathub on first boot, with progress shown in the welcome app (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. |
 | Updates | Signed with cosign; installed systems reject unsigned images |
 
 ### Images
@@ -157,7 +157,7 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | python3-caldav | 1.6.0 | CalDAV library Calendar needs; not in Fedora 45. Held at 1.x, the series Mint ships, because Calendar uses an API that 2.x deprecates |
 | python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
 | python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
-| indomitusos-welcome | 1.0.0 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
+| indomitusos-welcome | 1.1.0 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |
 
 To update one, change `Version` and `commit` in its spec and add a changelog entry. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.

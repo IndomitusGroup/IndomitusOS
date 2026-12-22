@@ -67,11 +67,6 @@
             "id": "org.torproject.torbrowser-launcher",
             "name": "Tor Browser",
             "summary": "Browse privately over the Tor network"
-        },
-        {
-            "id": "com.github.tchx84.Flatseal",
-            "name": "Flatseal",
-            "summary": "Review and change what your Flatpak apps are allowed to access"
         }
     ]
 }

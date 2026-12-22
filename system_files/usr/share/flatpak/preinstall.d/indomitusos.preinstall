@@ -13,3 +13,13 @@ IsRuntime=false
 [Flatpak Preinstall io.github.celluloid_player.Celluloid]
 Branch=stable
 IsRuntime=false
+
+# Flatseal: review and change what each Flatpak app is allowed to access.
+[Flatpak Preinstall com.github.tchx84.Flatseal]
+Branch=stable
+IsRuntime=false
+
+# Warehouse: manage Flatpak apps, their data, and older versions.
+[Flatpak Preinstall io.github.flattool.Warehouse]
+Branch=stable
+IsRuntime=false

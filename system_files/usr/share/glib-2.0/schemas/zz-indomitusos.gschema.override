@@ -28,6 +28,12 @@ next-applet-id=16
 # Makes the panels see-through when no window is maximized.
 enabled-extensions=['transparent-panels@germanfr']
 
+# Desktop and lock screen wallpaper. All nine are in System Settings >
+# Backgrounds (listed by /usr/share/cinnamon-background-properties/indomitusos.xml).
+[org.cinnamon.desktop.background]
+picture-uri='file:///usr/share/backgrounds/indomitusos/IndomitusOS_1.jpg'
+picture-options='zoom'
+
 [org.cinnamon.theme]
 name='Mint-Y-Dark-Teal'
 
@@ -44,6 +50,12 @@ clock-show-date=true
 theme='Mint-Y-Dark-Teal'
 button-layout=':minimize,maximize,close'
 num-workspaces=4
+
+# Default terminal: Mint's Velocitty (used by Ctrl+Alt+T and "Open in
+# Terminal"). Velocitty runs whatever follows "--" as a command.
+[org.cinnamon.desktop.default-applications.terminal]
+exec='velocitty'
+exec-arg='--'
 
 # Tells apps that follow the system's light/dark choice (GTK 4, libadwaita
 # and Flatpak apps such as Bazaar) to use their dark style.
