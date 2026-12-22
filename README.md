@@ -1,6 +1,6 @@
 # IndomitusOS
 
-IndomitusOS is a hardened, curated-rolling Cinnamon desktop built as a signed bootable container image on Fedora Atomic. Updates arrive as a complete, tested image and can be rolled back from the boot menu.
+IndomitusOS is a hardened, curated-rolling Linux distro featuring the Cinnamon desktop. It is built as a signed bootable container image on Fedora Atomic. Updates arrive as a complete, tested image and can be rolled back from the boot menu.
 
 This repository builds the image. It started from Universal Blue's [image-template](https://github.com/ublue-os/image-template).
 
