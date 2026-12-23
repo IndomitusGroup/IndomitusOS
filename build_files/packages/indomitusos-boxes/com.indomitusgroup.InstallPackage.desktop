@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Install Package
+Comment=Install a .deb or .rpm package in an app box
+Exec=indomitusos-install-package %F
+Icon=system-software-install
+Terminal=false
+Categories=System;PackageManager;
+Keywords=deb;rpm;package;install;software;box;
+MimeType=application/vnd.debian.binary-package;application/x-deb;application/x-debian-package;application/x-rpm;application/x-redhat-package-manager;
+StartupNotify=true

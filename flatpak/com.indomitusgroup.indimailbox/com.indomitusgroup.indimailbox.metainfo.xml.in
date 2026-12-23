@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- publish.sh fills in the version and date. Like the manifest, this is for
+     Indomitus Group's own repository, not for a Flathub submission. -->
+<component type="desktop-application">
+  <id>com.indomitusgroup.indimailbox</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>indiMailbox</name>
+  <summary>Email in the spirit of Eudora</summary>
+  <developer id="com.indomitusgroup">
+    <name>Indomitus Group</name>
+  </developer>
+  <description>
+    <p>indiMailbox is a desktop email client inspired by Eudora. It works with IMAP, POP3 and Exchange accounts, and keeps your mail on your computer in the standard mbox format.</p>
+    <ul>
+      <li>A modern three-pane layout, or Classic Mode with separate mailbox and message windows</li>
+      <li>Instant search of every message you've downloaded</li>
+      <li>OpenPGP signing and encryption built in</li>
+      <li>Filters, labels, stationery and scheduled sending</li>
+      <li>Remote content blocked until you allow it, with no tracking</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.indomitusgroup.indimailbox.desktop</launchable>
+  <url type="homepage">https://indomitusgroup.com/indimailbox</url>
+  <url type="help">https://indomitusgroup.com/indimailbox/indimailbox-help</url>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

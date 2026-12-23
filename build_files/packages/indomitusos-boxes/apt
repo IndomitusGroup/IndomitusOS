@@ -1,0 +1,5 @@
+#!/bin/sh
+# IndomitusOS updates as a whole and has no apt of its own. This runs apt in
+# your Ubuntu box and makes what you install available everywhere. "sudo apt"
+# works too; it carries on as you, because boxes need no administrator rights.
+exec /usr/bin/indomitusos-box apt "$@"

@@ -20,12 +20,15 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, GLib, Gtk, Gio  # noqa: E402
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.environ.get("INDOMITUSOS_BOXES_DATA", "/usr/share/indomitusos-boxes"))
+import boxes  # noqa: E402  (from the indomitusos-boxes package)
+
 APP_ID = "com.indomitusgroup.Welcome"
 DATA_DIR = os.environ.get("INDOMITUSOS_WELCOME_DATA", "/usr/share/indomitusos-welcome")
 CONFIG_DIR = os.path.join(GLib.get_user_config_dir(), "indomitusos")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "welcome.json")
 
-DELL_IMAGE = "ghcr.io/indomitusgroup/indomitusos-dell:latest"
 # Broadcom ControlVault 3 Plus fingerprint reader (Dell Latitude and others)
 DELL_FPRINT_USB = ("0a5c", "5865")
 
@@ -339,6 +342,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
               "Flathub as Flatpaks, which run separated from the rest of the system. "
               "Bazaar, in the menu, has thousands more."),
             self.apps.get("recommended", [])), "recommended", _("Recommended apps"))
+        self.stack.add_titled(self.boxes_page(), "boxes", _("App boxes"))
         self.stack.add_titled(self.help_page(), "help", _("Help & links"))
 
     def load_apps(self):
@@ -389,7 +393,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
 
     # -- First-boot app setup progress --------------------------------------
     def setup_panel(self):
-        """Progress of the apps IndomitusOS installs from Flathub on first boot."""
+        """Progress of the apps IndomitusOS installs on first boot."""
         self.setup_apps = preinstall_apps()
         # Shown until the apps have been ready once; after that, an app the
         # user removed on purpose shouldn't bring the panel back.
@@ -450,12 +454,17 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         nxt = app_display_name(waiting[0])
         if state in ("active", "activating", "reloading"):
             title = _("Setting up your apps…")
-            detail = _("Installing {} from Flathub. You can keep using your computer "
+            detail = _("Installing {}. You can keep using your computer "
                        "while this finishes.").format(nxt)
         elif state == "failed":
             title = _("Some apps didn't install")
             detail = _("IndomitusOS will try again at the next restart. You can also "
                        "install them from Bazaar.")
+        elif done:
+            # The installer finished, but an app's repository couldn't be reached.
+            title = _("Some apps aren't installed yet")
+            detail = _("IndomitusOS will try again at the next restart. Waiting for: {}.").format(
+                ", ".join(app_display_name(a) for a in waiting))
         else:
             title = _("Waiting to set up your apps")
             detail = _("They'll install once your computer is connected to the internet.")
@@ -525,14 +534,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         lb.add(Row("video-display-symbolic", _("Graphics drivers"), gpu))
 
         if has_usb_device(*DELL_FPRINT_USB):
-            if ref and ref.startswith(DELL_IMAGE.rsplit(":", 1)[0]):
-                lb.add(Row("fingerprint-symbolic", _("Fingerprint reader"),
-                           _("Supported. Add your fingerprint in Users and Groups.")))
-            else:
-                lb.add(Row("fingerprint-symbolic", _("Fingerprint reader"),
-                           _("This computer has a Broadcom fingerprint reader. The IndomitusOS "
-                             "Dell edition includes its driver."),
-                           _("Switch edition"), self.on_switch_dell))
+            lb.add(Row("fingerprint-symbolic", _("Fingerprint reader"),
+                       _("Supported. Add your fingerprint in Users and Groups.")))
 
         sync_row = Row("emblem-synchronizing-symbolic", _("Syncthing file sync"),
                        _("On.") if syncthing_enabled() else
@@ -642,34 +645,6 @@ class WelcomeWindow(Gtk.ApplicationWindow):
 
         run_in_background(["pkexec", "bootc", "upgrade"], done)
 
-    def on_switch_dell(self, row):
-        dialog = Gtk.MessageDialog(
-            transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
-            buttons=Gtk.ButtonsType.OK_CANCEL,
-            text=_("Switch to the IndomitusOS Dell edition?"))
-        dialog.format_secondary_text(_(
-            "Your computer will download the Dell edition, which is IndomitusOS plus the "
-            "fingerprint driver, and use it after the next restart. Your files and apps "
-            "stay as they are."))
-        answer = dialog.run()
-        dialog.destroy()
-        if answer != Gtk.ResponseType.OK:
-            return
-        row.busy(True)
-        row.status.set_text(_("Downloading the Dell edition…"))
-
-        def done(code, out):
-            row.busy(False)
-            if code == 0:
-                row.status.set_text(_("Done. Restart to start using the Dell edition."))
-                row.button.set_label(_("Restart"))
-                self.rebind(row, lambda _r: self.launch(["cinnamon-session-quit", "--reboot"]))
-            else:
-                row.status.set_text(_("The switch didn't finish: {}").format(last_line(out)))
-
-        run_in_background(["pkexec", "bootc", "switch", "--enforce-container-sigpolicy",
-                           DELL_IMAGE], done)
-
     def on_enable_syncthing(self, row):
         row.busy(True)
 
@@ -702,6 +677,9 @@ class WelcomeWindow(Gtk.ApplicationWindow):
                 row.app = app
                 row.installed = installed
                 self.rebind(row, self.on_app_button)
+            elif "desktop" in app:
+                row = Row("application-x-addon-symbolic", app["name"], app.get("summary", ""),
+                          _("Open"), lambda _r, d=app["desktop"]: self.launch(["gtk-launch", d]))
             else:
                 row = Row("web-browser-symbolic", app["name"], app.get("summary", ""),
                           _("Website"), lambda _r, url=app["url"]: self.open_url(url))
@@ -727,7 +705,144 @@ class WelcomeWindow(Gtk.ApplicationWindow):
                 row.status.set_text(_("Didn't install: {}").format(last_line(out)))
 
         run_in_background(["flatpak", "install", "--system", "--noninteractive", "-y",
-                           "flathub", app_id], done)
+                           row.app.get("remote", "flathub"), app_id], done)
+
+    # -- App boxes ----------------------------------------------------------
+    def boxes_page(self):
+        scroller, box = page_box(_("App boxes"), _(
+            "Most apps are best installed from Bazaar. For everything else there are app boxes: "
+            "small Linux systems that run alongside this one, where .deb and .rpm packages, apt "
+            "and dnf work as usual. Double-click a package to install it, or type apt install "
+            "in the terminal. What you install shows up in the menu like any other app."))
+        lb = new_listbox()
+        box.pack_start(lb, False, False, 0)
+        self.box_rows = {}
+        for name, recipe in boxes.recipes().items():
+            row = Row(recipe["icon"], recipe["title"], recipe["summary"], _("Set up"), None)
+            row.summary = recipe["summary"]
+            self.rebind(row, lambda r, n=name: self.on_set_up_box(r, n))
+            self.box_rows[name] = row
+            lb.add(row)
+
+        lb = new_listbox()
+        box.pack_start(lb, False, False, 6)
+        self.box_updates = Row("software-update-available", _("Box updates"),
+                               _("You're told when there are any."), _("Update now"), self.on_update_boxes)
+        lb.add(self.box_updates)
+        self.box_auto = Row("system-software-update", _("Automatic box updates"), "", _("Turn on"),
+                            self.on_box_auto)
+        lb.add(self.box_auto)
+        self.docker_row = Row("network-server", _("Docker tools"), "", _("Turn on"), self.on_docker)
+        lb.add(self.docker_row)
+
+        self.box_apps_title = wrapped(_("Installed from packages:"))
+        self.box_apps_title.set_no_show_all(True)
+        box.pack_start(self.box_apps_title, False, False, 0)
+        self.box_apps = new_listbox()
+        self.box_apps.set_no_show_all(True)
+        box.pack_start(self.box_apps, False, False, 0)
+        # Look again whenever the page is opened: boxes change outside this window too.
+        scroller.connect("map", lambda _w: self.refresh_boxes())
+        self.show_box_settings()
+        return scroller
+
+    def refresh_boxes(self):
+        def worker():
+            result = ({b["name"] for b in boxes.list_boxes()}, boxes.installed_apps(),
+                      boxes.update_status())
+            GLib.idle_add(self.show_boxes, *result)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_boxes(self, present, apps, updates):
+        for name, row in self.box_rows.items():
+            if name in present:
+                row.status.set_text(_("Ready."))
+                row.button.set_label(_("Open terminal"))
+                self.rebind(row, lambda _r, n=name: self.launch(["indomitusos-box", "terminal", n]))
+            elif not row.spinner.get_property("active"):
+                row.status.set_text(row.summary)
+                row.button.set_label(_("Set up"))
+                self.rebind(row, lambda r, n=name: self.on_set_up_box(r, n))
+        waiting = sum(n for name, n in updates["counts"].items() if name in present)
+        failed = [boxes.title(name) for name in updates["failed"] if name in present]
+        self.box_updates.button.set_sensitive(bool(present))
+        if waiting:
+            self.box_updates.status.set_text(_("{} updates are available.").format(waiting))
+        if failed:
+            self.box_updates.status.set_text(
+                _("The last check didn't work for: {}.").format(", ".join(failed)))
+        for child in self.box_apps.get_children():
+            self.box_apps.remove(child)
+        for where, app in apps:
+            row = Row("package-x-generic", app["name"],
+                      _("Version {} in {}").format(app["version"], boxes.title(where)), _("Remove"),
+                      lambda r, w=where, p=app["package"]: self.on_remove_box_app(r, w, p))
+            self.box_apps.add(row)
+            row.show_all()
+        self.box_apps.set_visible(bool(apps))
+        self.box_apps_title.set_visible(bool(apps))
+        return False
+
+    def box_work(self, row, text, work, finished):
+        """Run work() in the background; show what it reports in the row."""
+        row.busy(True)
+        row.status.set_text(text)
+
+        def done(error):
+            row.busy(False)
+            row.status.set_text(error or finished)
+            if not error:
+                self.refresh_boxes()
+
+        def worker():
+            try:
+                work(lambda _line: None)
+                error = None
+            except boxes.BoxError as e:
+                error = str(e)
+            GLib.idle_add(done, error)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def on_set_up_box(self, row, name):
+        self.box_work(row, _("Setting up… This takes a few minutes, and you can keep using your computer."),
+                      lambda log: boxes.ensure_box(name, log), _("Ready."))
+
+    def on_update_boxes(self, row):
+        self.box_work(row, _("Updating…"), lambda log: boxes.update_boxes(None, log),
+                      _("Everything in your boxes is up to date."))
+
+    def on_remove_box_app(self, row, where, package):
+        self.box_work(row, _("Removing…"), lambda log: boxes.remove_app(where, package, log), _("Removed."))
+
+    def show_box_settings(self):
+        auto = boxes.config().get("auto_update", False)
+        self.box_auto.status.set_text(
+            _("On. Your boxes update themselves daily, but not on metered connections.") if auto
+            else _("Off. You're told when there are updates."))
+        self.box_auto.button.set_label(_("Turn off") if auto else _("Turn on"))
+        code, _out, _err = run(["systemctl", "--user", "is-enabled", "--quiet", "podman.socket"])
+        self.docker_on = code == 0
+        self.docker_row.status.set_text(
+            _("On. Tools that look for Docker find Podman instead. New terminals pick it up.")
+            if self.docker_on else
+            _("The docker command already works, using Podman. Turn this on if a tool needs to "
+              "connect to Docker itself, such as an editor or a test suite."))
+        self.docker_row.button.set_label(_("Turn off") if self.docker_on else _("Turn on"))
+
+    def on_box_auto(self, _row):
+        boxes.set_config(auto_update=not boxes.config().get("auto_update", False))
+        self.show_box_settings()
+
+    def on_docker(self, row):
+        row.busy(True)
+
+        def done(code, out):
+            row.busy(False)
+            self.show_box_settings()
+            if code != 0:
+                row.status.set_text(_("Didn't change: {}").format(last_line(out)))
+        run_in_background(["systemctl", "--user", "disable" if self.docker_on else "enable", "--now",
+                           "podman.socket"], done)
 
     # -- Help ---------------------------------------------------------------
     def help_page(self):

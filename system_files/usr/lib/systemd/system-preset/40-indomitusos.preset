@@ -8,6 +8,9 @@ enable indomitusos-flathub.service
 enable indomitusos-swapfile.service
 enable var-swap-swapfile.swap
 enable indomitusos-update-check.timer
+enable indomitusos-fprint-fw.service
+enable indomitusos-dell-wifi.service
+disable smartd.service
 disable usbguard.service
 disable bootc-fetch-apply-updates.timer
 disable rpm-ostreed-automatic.timer

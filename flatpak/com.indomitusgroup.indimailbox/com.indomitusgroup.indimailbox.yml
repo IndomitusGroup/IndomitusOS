@@ -1,0 +1,54 @@
+# indiMailbox as a Flatpak, for Indomitus Group's own repository.
+#
+# Don't submit this file to Flathub. It was written with an AI assistant, and
+# Flathub doesn't accept AI-written manifests. A Flathub submission needs one
+# you've written yourself.
+app-id: com.indomitusgroup.indimailbox
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: indimailbox
+
+finish-args:
+  # Display (Tauri / WebKitGTK), graphics acceleration and printing
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --socket=cups
+  # Mail servers
+  - --share=network
+  # New-mail notifications
+  - --talk-name=org.freedesktop.Notifications
+  # Account passwords in the system keyring
+  - --talk-name=org.freedesktop.secrets
+  # The system address book (Evolution Data Server)
+  - --talk-name=org.gnome.evolution.dataserver.AddressBook10
+  - --talk-name=org.gnome.evolution.dataserver.Sources5
+  - --talk-name=org.gnome.evolution.dataserver.Subprocess.Backend.*
+  # Saving attachments
+  - --filesystem=xdg-download
+  # GnuPG's keyring, read-only
+  - --filesystem=~/.gnupg:ro
+  # Mail to import from Thunderbird (RPM and Flatpak) and Evolution, read-only
+  - --filesystem=~/.thunderbird:ro
+  - --filesystem=~/.var/app/org.mozilla.Thunderbird/.thunderbird:ro
+  - --filesystem=xdg-data/evolution:ro
+
+modules:
+  - name: indimailbox
+    buildsystem: simple
+    build-options:
+      # The program is already a finished release build; ship it unchanged.
+      no-debuginfo: true
+      strip: false
+    build-commands:
+      - bash install.sh indimailbox.deb
+    sources:
+      # publish.sh puts the .deb and the finished metainfo file here.
+      - type: file
+        path: build/indimailbox.deb
+      - type: file
+        path: build/com.indomitusgroup.indimailbox.metainfo.xml
+      - type: file
+        path: install.sh

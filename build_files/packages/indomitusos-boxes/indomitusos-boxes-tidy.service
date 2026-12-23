@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep the system's own commands ahead of app box ones
+ConditionPathExists=%h/.local/share/indomitusos-boxes/apps.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/indomitusos-box tidy
+
+[Install]
+WantedBy=default.target

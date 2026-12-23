@@ -1,0 +1,9 @@
+[Unit]
+Description=Look for updates in app boxes
+ConditionPathExistsGlob=%h/.local/share/containers/storage/overlay-containers/*/userdata
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/indomitusos-box check --notify
+Nice=10
+IOSchedulingClass=idle

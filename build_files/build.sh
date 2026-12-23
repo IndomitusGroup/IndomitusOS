@@ -6,7 +6,7 @@ set -ouex pipefail
 # Settings. SIGNING_SCOPE must match where CI publishes the images:
 # ghcr.io/<REPO_ORGANIZATION> from image-template.env, all lowercase
 # (the build lowercases the address, and this must match it exactly). It covers every image
-# in the organization (indomitusos and variants such as indomitusos-dell).
+# in the organization (indomitusos and any variants, such as a future Nvidia one).
 # ---------------------------------------------------------------------------
 SIGNING_SCOPE="ghcr.io/indomitusgroup"
 FEDORA_VERSION="${FEDORA_VERSION:-45}"
@@ -76,6 +76,7 @@ dnf5 -y install "${EXCLUDES[@]}" \
 WALLPAPER_LISTS="$(readlink -m /usr/share/cinnamon-background-properties)"
 install -Dm0644 /usr/share/indomitusos/wallpapers.xml "${WALLPAPER_LISTS}/indomitusos.xml"
 test -f /usr/share/cinnamon-background-properties/indomitusos.xml
+python3 /ctx/scripts/name-wallpaper-collection.py
 
 # Remove any that were already in the base image. (rpm -qa expands the
 # wildcard entries into real package names.)
@@ -123,7 +124,17 @@ test ${#LOCAL_RPMS[@]} -gt 0
 dnf5 -y install "${LOCAL_RPMS[@]}"
 rpm -q xviewer gufw clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme \
     webapp-manager bulky thingy sticky xepub superlight unfold indomitusos-backgrounds \
-    hardened_malloc indomitusos-hardening indomitusos-updates
+    hardened_malloc indomitusos-hardening indomitusos-updates indomitusos-boxes
+
+# Superlight replaces GNOME System Monitor, as in Linux Mint 27. Only removed
+# if nothing else needs it.
+if rpm -q gnome-system-monitor >/dev/null 2>&1; then
+    if rpm -e --test gnome-system-monitor; then
+        dnf5 -y remove gnome-system-monitor
+    else
+        echo "Keeping gnome-system-monitor: other packages need it (see above)"
+    fi
+fi
 
 # hardened_malloc is installed but off: with it loaded into every program,
 # LightDM didn't start and the computer never reached the login screen.
@@ -175,6 +186,50 @@ dnf5 -y install \
     syncthing \
     git \
     jq
+
+# Command-line tools people expect to find. More can be added with
+# "apt install" or "dnf install" (see App boxes), except login shells, which
+# have to be part of the system.
+CLI_PKGS=(
+    # Editors: Vim, Micro (the default, see /etc/profile.d/) and Nano
+    vim-enhanced micro nano wl-clipboard xclip
+    # Everyday
+    tmux htop tree less file which bc pv bash-completion man-db man-pages
+    ripgrep fd-find fzf bat
+    # Downloads, copying and archives
+    curl wget rsync zip unzip 7zip
+    # Network
+    bind-utils traceroute whois
+    # Hardware, disks and troubleshooting
+    inxi lshw pciutils usbutils lsof strace smartmontools nvme-cli
+    exfatprogs ntfsprogs
+    # Other shells (change with: chsh -s /usr/bin/zsh)
+    zsh fish
+)
+dnf5 -y install "${CLI_PKGS[@]}"
+for command in vim micro nano tmux htop tree rg fd fzf bat curl wget rsync zip unzip 7z \
+        dig traceroute whois inxi lshw lspci lsusb lsof strace smartctl nvme zsh fish; do
+    command -v "${command}" >/dev/null || { echo "Missing command: ${command}" >&2; exit 1; }
+done
+# Disk health checks on request (smartctl), without the background service.
+systemctl disable smartd.service || true
+# They belong in the terminal, not in the menu.
+for entry in vim micro htop fish; do
+    file="/usr/share/applications/${entry}.desktop"
+    [[ -f "${file}" ]] || continue
+    sed -i '/^NoDisplay=/d; s/^\[Desktop Entry\]$/&\nNoDisplay=true/' "${file}"
+done
+
+# App boxes (the indomitusos-boxes package, installed with the other local
+# packages above): .deb and .rpm packages, apt and dnf, in Distrobox
+# containers run by rootless Podman. podman-docker makes "docker" and
+# "docker compose" work with Podman; the empty file silences its reminder.
+dnf5 -y install podman podman-docker podman-compose
+touch /etc/containers/nodocker
+docker --version
+systemctl --global enable indomitusos-boxes-check.timer indomitusos-boxes-tidy.service
+# Distrobox needs to find its commands from the exported menu entries.
+test -x /usr/bin/distrobox-enter
 
 # ---------------------------------------------------------------------------
 # 3a. Firewall: ufw with the Gufw app, as on Linux Mint, in place of
@@ -231,6 +286,54 @@ sed -i "s/@FIREFOX_DESKTOP@/${FIREFOX_DESKTOP}/" "${GWL_DEFAULTS}"
 grep -q "\"${FIREFOX_DESKTOP}\"" "${GWL_DEFAULTS}"
 
 # ---------------------------------------------------------------------------
+# 3c. indiEdit, from Indomitus Group's own DNF repository. A regular package
+#     rather than a Flatpak: its terminal, Git, builds, language servers and
+#     debugger run the system's programs, which a Flatpak can't see.
+#     Each image build picks up the newest version in the repository.
+# ---------------------------------------------------------------------------
+INDOMITUS_KEY=/tmp/indomitus-signing-key.asc
+/ctx/scripts/fetch-indomitus-key.sh "${INDOMITUS_KEY}" --armor
+# Both the package and the repository index must be signed with that key, and
+# indiedit is the only package this repository may supply.
+cat > /etc/yum.repos.d/indomitus-build.repo <<EOF
+[indomitus-build]
+name=Indomitus Group Packages
+baseurl=https://downloads.indomitusgroup.com/rpm/packages
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file://${INDOMITUS_KEY}
+includepkgs=indiedit
+EOF
+dnf5 -y install indiedit
+# Installed systems get new versions with system updates, so they don't need it.
+rm -f /etc/yum.repos.d/indomitus-build.repo
+rpm -q indiedit
+test -f /usr/share/applications/com.indomitusgroup.indiedit.desktop
+if ldd /usr/bin/indiedit | grep 'not found'; then
+    echo "indiEdit is missing libraries (see above)" >&2
+    exit 1
+fi
+
+# Double-clicking plain text and logs opens Xed, as on Linux Mint; source code
+# and markup opens indiEdit. (Web pages stay with Firefox, set above.)
+XED_DESKTOP="$(rpm -ql xed | grep '^/usr/share/applications/.*\.desktop$' | head -n 1)"
+test -n "${XED_DESKTOP}"
+INDIEDIT_DESKTOP=/usr/share/applications/com.indomitusgroup.indiedit.desktop
+{
+    echo "text/plain=$(basename "${XED_DESKTOP}")"
+    echo "text/x-log=$(basename "${XED_DESKTOP}")"
+    sed -n 's/^MimeType=//p' "${INDIEDIT_DESKTOP}" | tr ';' '\n' | sort -u \
+        | grep -vxE '|text/plain|text/x-log|text/html|application/x-desktop' \
+        | sed "s/\$/=$(basename "${INDIEDIT_DESKTOP}")/"
+    # Packages open in the app box installer, not in an archive manager.
+    for type in application/vnd.debian.binary-package application/x-deb application/x-debian-package \
+            application/x-rpm application/x-redhat-package-manager; do
+        echo "${type}=com.indomitusgroup.InstallPackage.desktop"
+    done
+} >> /usr/share/applications/mimeapps.list
+
+# ---------------------------------------------------------------------------
 # 4. Make the Cinnamon Wayland session the default and boot to the desktop
 # ---------------------------------------------------------------------------
 # The LightDM defaults live in system_files/etc/lightdm/lightdm.conf.d/.
@@ -273,11 +376,27 @@ echo "d /var/lib/clamav 0755 ${CLAM_OWNER} ${CLAM_OWNER} -" \
 systemctl enable clamav-freshclam.service
 
 # ---------------------------------------------------------------------------
-# 6. Flathub and preinstalled Flatpaks (Bazaar), set up at boot once the
-#    network is up. Unit in system_files/usr/lib/systemd/system/, app list in
+# 6. Flathub and preinstalled Flatpaks, set up at boot once the network is
+#    up. Unit in system_files/usr/lib/systemd/system/, app list in
 #    system_files/usr/share/flatpak/preinstall.d/.
 # ---------------------------------------------------------------------------
 flatpak preinstall --help >/dev/null
+
+# Indomitus Group's own Flatpak repository (indiMailbox; see flatpak/ in this
+# repository). Flatpak adds remotes listed in remotes.d by itself, once: if a
+# user removes it, it stays removed. The signing key is built in, so apps from
+# it are only accepted if they're signed with that key.
+mkdir -p /usr/share/flatpak/remotes.d
+cat > /usr/share/flatpak/remotes.d/indomitus.flatpakrepo <<EOF
+[Flatpak Repo]
+Title=Indomitus Group
+Comment=Apps from Indomitus Group
+Homepage=https://indomitusgroup.com
+Url=https://downloads.indomitusgroup.com/flatpak/repo/
+DefaultBranch=stable
+GPGKey=$(gpg --dearmor < "${INDOMITUS_KEY}" | base64 -w0)
+EOF
+grep -Eq '^GPGKey=[A-Za-z0-9+/=]{200,}$' /usr/share/flatpak/remotes.d/indomitus.flatpakrepo
 systemctl enable indomitusos-flathub.service
 
 # ---------------------------------------------------------------------------
@@ -380,11 +499,14 @@ set_os_release HOME_URL "https://indomitusgroup.com"
 set_os_release DEFAULT_HOSTNAME "indomitusos"
 
 # ---------------------------------------------------------------------------
-# 9. Hardware variants
+# 9. Hardware support
 # ---------------------------------------------------------------------------
+# Dell laptops: in every image. It only acts on the hardware it's for.
+/ctx/variants/dell.sh
+# IMAGE_VARIANT is for support that can't be in the image everyone uses, such
+# as Nvidia's own driver (planned).
 case "${IMAGE_VARIANT}" in
     main) ;;
-    dell) /ctx/variants/dell.sh ;;
     *) echo "Unknown IMAGE_VARIANT: ${IMAGE_VARIANT}" >&2; exit 1 ;;
 esac
 

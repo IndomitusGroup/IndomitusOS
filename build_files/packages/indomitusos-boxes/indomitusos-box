@@ -1,0 +1,278 @@
+#!/usr/bin/python3
+# indomitusos-box: app boxes from the command line. The apt command on
+# IndomitusOS and the dnf shell function lead here too.
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Usage:
+  indomitusos-box list                   your boxes, and the ones you can add
+  indomitusos-box create BOX             set up a box
+  indomitusos-box terminal [BOX] [DIR]   open a terminal in a box
+  indomitusos-box run BOX COMMAND ...    run one command in a box
+  indomitusos-box install FILE           install a .deb or .rpm file
+  indomitusos-box apps                   what's installed in your boxes
+  indomitusos-box remove-app NAME        remove one of them
+  indomitusos-box update [BOX...]        update boxes (all, if none is named)
+  indomitusos-box check [--notify]       look for updates
+  indomitusos-box delete BOX             delete a box and everything in it
+  indomitusos-box apt ... | dnf ...      run apt or dnf in its box"""
+
+import os
+import pwd
+import subprocess
+import sys
+
+
+def become_the_user():
+    """After "sudo apt install", carry on as the person who typed it: boxes
+    belong to users and never need administrator rights."""
+    if os.geteuid() != 0:
+        return
+    uid = int(os.environ.get("SUDO_UID", "0"))
+    if uid == 0:
+        sys.exit("App boxes belong to a user. Run this from your own account, without root.")
+    user = pwd.getpwuid(uid)
+    folder = os.getcwd()
+    os.initgroups(user.pw_name, user.pw_gid)
+    os.setgid(user.pw_gid)
+    os.setuid(uid)
+    for name in [n for n in os.environ if n.startswith("SUDO_")]:
+        del os.environ[name]
+    runtime = f"/run/user/{uid}"
+    os.environ.update(HOME=user.pw_dir, USER=user.pw_name, LOGNAME=user.pw_name,
+                      SHELL=user.pw_shell or "/bin/bash", XDG_RUNTIME_DIR=runtime,
+                      DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus")
+    if not os.access(folder, os.X_OK):
+        os.chdir(user.pw_dir)
+
+
+become_the_user()
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.environ.get("INDOMITUSOS_BOXES_DATA", "/usr/share/indomitusos-boxes"))
+import boxes  # noqa: E402  (after the user is settled: it uses the home folder)
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def ask(question):
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return True
+    try:
+        return input(f"{question} [Y/n] ").strip().lower() in ("", "y", "yes")
+    except EOFError:
+        return False
+
+
+def package_manager(tool, args):
+    """apt/dnf: run it in its box, then add new programs to the system."""
+    kind = {"apt": "deb", "dnf": "rpm"}[tool]
+    box = boxes.box_for(kind)
+    action = next((a for a in args if not a.startswith("-")), "")
+    if not args or args == ["--help"]:
+        say(f"IndomitusOS updates as a whole, so {tool} doesn't change the system itself.\n"
+            f"Here it works in your {boxes.title(box)} box, and what you install becomes\n"
+            f"available everywhere. Try: {tool} install NAME, {tool} search WORD, {tool} remove NAME\n"
+            "To update the system: open Welcome, or run: sudo bootc upgrade")
+        return 0
+    if not boxes.exists(box):
+        say(f"{tool} works in an app box on IndomitusOS, because the system itself is read-only.")
+        if not ask(f"Set up the {boxes.title(box)} box now? It takes a few minutes."):
+            return 1
+        boxes.ensure_box(box, say)
+    if action in ("upgrade", "update", "full-upgrade", "dist-upgrade"):
+        say(f"(This is for your {boxes.title(box)} box. The system itself updates from Welcome,"
+            " or with: sudo bootc upgrade)")
+
+    def names():
+        seen = False
+        for arg in args:
+            if seen and not arg.startswith("-"):
+                yield arg
+            seen = seen or arg == action
+
+    if action in ("remove", "purge", "autoremove", "erase", "rm"):
+        for name in list(names()):
+            boxes.forget_app(box, name)
+    # Files are named by where they are in the box, which shares the home folder.
+    full = [os.path.abspath(a) if a.endswith((".deb", ".rpm")) and os.path.exists(a) else a for a in args]
+    tty = sys.stdin.isatty() and sys.stdout.isatty()
+    if tool == "apt" and action == "install":
+        subprocess.run(boxes.enter(box, "sudo", "apt-get", "update", "-qq", tty=tty))
+    code = subprocess.run(boxes.enter(box, "sudo", tool, *full, tty=tty)).returncode
+    if code == 0 and action in ("install", "in"):
+        for name in names():
+            if name.endswith((".deb", ".rpm")):
+                name = boxes.read_package(name)["package"]
+            boxes.export_package(box, kind, name.split("=")[0].split("/")[0].split(":")[0], say)
+    return code
+
+
+def choose_box():
+    """The box to open: the only one, or the one picked in a small window."""
+    names = [b["name"] for b in boxes.list_boxes()]
+    if len(names) < 2:
+        return names[0] if names else None
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    dialog = Gtk.Dialog(title="Open in a box", modal=True)
+    dialog.set_default_size(320, -1)
+    area = dialog.get_content_area()
+    area.set_border_width(12)
+    area.set_spacing(6)
+    for i, name in enumerate(names):
+        button = Gtk.Button(label=boxes.title(name))
+        button.connect("clicked", lambda _b, n=i: dialog.response(n + 1))
+        area.add(button)
+    dialog.show_all()
+    answer = dialog.run()
+    dialog.destroy()
+    return names[answer - 1] if answer > 0 else None
+
+
+def metered():
+    out = boxes.capture(["busctl", "get-property", "org.freedesktop.NetworkManager",
+                         "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager",
+                         "Metered"], timeout=10)[1].split()
+    return len(out) == 2 and out[1] in ("1", "3")
+
+
+def online():
+    """False only if NetworkManager is sure there's no internet connection."""
+    out = boxes.capture(["nmcli", "--terse", "networking", "connectivity"], timeout=10)[1].strip()
+    return out not in ("none", "limited", "portal")
+
+
+def notification(title, text, *options):
+    return boxes.capture(["notify-send", "--app-name=IndomitusOS", "--icon=software-update-available",
+                          *options, title, text], timeout=900)[1].strip()
+
+
+# A server can be down for a day; tell people once it looks like a real problem.
+FAILURES_BEFORE_TELLING = 3
+
+
+def check(notify):
+    boxes.tidy_exports()
+    if notify and (metered() or not online()):
+        return 0
+    before = boxes.update_status()
+    status = boxes.check_updates()
+    counts = {name: n for name, n in status["counts"].items() if n and name not in status["failed"]}
+    failed = [boxes.title(name) for name in status["failed"]]
+
+    if not notify:
+        for name, n in counts.items():
+            say(f"{boxes.title(name)}: {n} update(s)")
+        for name in failed:
+            say(f"{name}: couldn't check for updates")
+        if counts:
+            say("Update them with: indomitusos-box update")
+        elif not failed:
+            say("Your boxes are up to date.")
+        return 1 if failed else 0
+
+    stuck = [boxes.title(name) for name, n in status["failed"].items() if n == FAILURES_BEFORE_TELLING]
+    if stuck:
+        notification("App boxes can't be checked for updates",
+                     f"Checking has failed {FAILURES_BEFORE_TELLING} times in a row for: "
+                     f"{', '.join(stuck)}. They may be missing security fixes. For details, run: "
+                     "indomitusos-box update")
+    if not counts:
+        return 0
+    automatic = boxes.config().get("auto_update")
+    if not automatic:
+        if all(before["counts"].get(name) == n for name, n in counts.items()):
+            return 0    # already announced
+        answer = notification("App box updates available",
+                              f"{sum(counts.values())} update(s) for: "
+                              f"{', '.join(boxes.title(n) for n in counts)}.",
+                              "--action=update=Update now")
+        if answer != "update":
+            return 0
+    try:
+        boxes.update_boxes(list(counts), say)
+        boxes.set_config(auto_update_failed=False)
+        if not automatic:
+            notification("App boxes", "Your app boxes are up to date.")
+    except boxes.BoxError as e:
+        # Automatic updates try again every day; say so the first time only.
+        if not automatic or not boxes.config().get("auto_update_failed"):
+            notification("App boxes didn't update",
+                         f"{e}." + (" IndomitusOS will try again every day." if automatic else "")
+                         + " For details, run: indomitusos-box update")
+        if automatic:
+            boxes.set_config(auto_update_failed=True)
+        return 1
+    return 0
+
+
+def main(args):
+    command, rest = (args[0], args[1:]) if args else ("", [])
+    if command in ("apt", "dnf"):
+        return package_manager(command, rest)
+    if command == "list":
+        there = {b["name"]: b for b in boxes.list_boxes()}
+        for name, box in there.items():
+            say(f"{name:16} {boxes.title(name)} ({box['state']})")
+        for name, recipe in boxes.recipes().items():
+            if name not in there:
+                say(f"{name:16} {recipe['title']} (not set up; {recipe['summary']})")
+        return 0
+    if command == "create" and len(rest) == 1:
+        if boxes.exists(rest[0]):
+            say(f"{boxes.title(rest[0])} is already set up.")
+        else:
+            boxes.ensure_box(rest[0], say)
+            say(f"{boxes.title(rest[0])} is ready. Open it with: indomitusos-box terminal {rest[0]}")
+        return 0
+    if command == "terminal":
+        chosen = choose_box() if not rest or rest[0] == "--choose" else rest[0]
+        folder = rest[1] if len(rest) > 1 else os.getcwd()
+        if not chosen:
+            return 1
+        os.execvp("velocitty", boxes.terminal_command(chosen, folder))
+    if command == "run" and len(rest) >= 2:
+        if not boxes.exists(rest[0]):
+            raise boxes.BoxError(f"There's no box called {rest[0]}. See: indomitusos-box list")
+        tty = sys.stdin.isatty() and sys.stdout.isatty()
+        os.execvp("distrobox", ["distrobox", "enter", *([] if tty else ["--no-tty"]),
+                                "--name", rest[0], "--", *rest[1:]])
+    if command == "tidy" and not rest:   # run at login; see indomitusos-boxes-tidy.service
+        for name in boxes.tidy_exports():
+            say(f"The system now has its own {name}, so the box's is put aside.")
+        return 0
+    if command == "install" and len(rest) == 1:
+        boxes.install_file(boxes.read_package(rest[0]), say)
+        return 0
+    if command == "apps":
+        for box, app in boxes.installed_apps():
+            say(f"{app['package']:28} {app['version']:20} {boxes.title(box)}")
+        return 0
+    if command == "remove-app" and len(rest) == 1:
+        for box, app in boxes.installed_apps():
+            if app["package"] == rest[0]:
+                boxes.remove_app(box, rest[0], say)
+                return 0
+        raise boxes.BoxError(f"{rest[0]} isn't in your boxes. See: indomitusos-box apps")
+    if command == "update":
+        boxes.update_boxes(rest, say)
+        return 0
+    if command == "check":
+        return check("--notify" in rest)
+    if command == "delete" and len(rest) == 1:
+        if ask(f"Delete {boxes.title(rest[0])} and everything installed in it? "
+               "Your own files stay."):
+            boxes.delete_box(rest[0], say)
+        return 0
+    print(__doc__)
+    return 0 if command in ("", "help", "--help", "-h") else 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except boxes.BoxError as e:
+        sys.exit(str(e))
+    except KeyboardInterrupt:
+        sys.exit(130)

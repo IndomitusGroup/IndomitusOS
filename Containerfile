@@ -19,13 +19,12 @@ FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS packages
 COPY build_files/packages /src
 RUN /src/build-rpms.sh /src /out
 
-# Dell variant only: repackage Dell's fingerprint driver .deb as an RPM.
-# Does nothing for the main image or when no .deb has been added.
+# Repackage Dell's fingerprint driver .deb as an RPM. Does nothing when no
+# .deb has been added.
 FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS dell-driver
-ARG IMAGE_VARIANT=main
 COPY build_files/variants/dell-driver /src
 RUN mkdir -p /out && \
-    if [ "${IMAGE_VARIANT}" = "dell" ] && ls /src/*.deb >/dev/null 2>&1; then \
+    if ls /src/*.deb >/dev/null 2>&1; then \
         dnf -y install rpm-build binutils tar xz zstd && \
         /src/deb2rpm.sh /src /out; \
     fi
@@ -37,7 +36,8 @@ RUN mkdir -p /out && \
 FROM ghcr.io/ublue-os/base-main:${FEDORA_VERSION}
 
 ARG FEDORA_VERSION
-# "main" for the standard image; "dell" adds the Broadcom fingerprint driver.
+# "main" is the image everyone uses. Reserved for hardware support that can't
+# be in it, such as Nvidia's own driver.
 ARG IMAGE_VARIANT=main
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \

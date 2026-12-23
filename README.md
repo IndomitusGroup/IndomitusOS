@@ -14,25 +14,22 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Nine IndomitusOS wallpapers (`system_files/usr/share/backgrounds/indomitusos/`, IndomitusOS 1 by default, also on the login screen) replace Fedora's. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it |
 | Welcome | IndomitusOS Welcome opens at login until turned off: checks updates, the firewall, Secure Boot, graphics and the fingerprint reader; one-click installs of the indiSuite apps and recommended apps from Flathub; help links. Source in `build_files/packages/indomitusos-welcome/`; the app lists are in its `apps.json` |
 | Mint apps | XApps: Xed, Xreader, Pix, Xviewer, Calendar (with Alarms), Velocitty (terminal), Web Apps, Bulky (file renamer), Thingy (document library), Sticky (notes), Xepub (e-books), Superlight (system monitor) and Unfold (archives); Warpinator (local file sharing) from Flathub. Fedora 45 packages few of these, so IndomitusOS builds them from Mint's source (see below) |
+| indiSuite | indiEdit (code editor) is part of the image, from Indomitus Group's signed DNF repository; each image build picks up the newest version. It isn't a Flatpak because its terminal, Git, builds and debugger need the system's programs. indiMailbox (email) installs on first boot from Indomitus Group's own Flatpak repository (see `flatpak/`). Both are checked against a signing key pinned by fingerprint in `build_files/scripts/fetch-indomitus-key.sh` |
 | Browser | Firefox (Fedora package, not Flatpak, so its own sandbox can use user namespaces), set as the default |
 | Firewall | ufw, on by default (incoming connections refused, outgoing allowed), with Gufw to manage it, as on Linux Mint. Replaces Fedora's firewalld. |
-| Tools | fastfetch (with the IndomitusOS shield logo; see `branding/fastfetch-logo.py`), btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox, Syncthing (off until a user enables it), git |
-| Apps | Flathub added on first boot; Bazaar (software center), Celluloid (video player), Flatseal (Flatpak permissions), Warehouse (Flatpak manager) and Warpinator (local file sharing) installed from Flathub on first boot, with progress shown in the welcome app (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. |
+| Tools | fastfetch (with the IndomitusOS shield logo; see `branding/fastfetch-logo.py`), btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox and Podman (see App boxes; `docker` runs Podman), Syncthing (off until a user enables it), git |
+| Command line | Vim, Micro (the default editor) and Nano; tmux, htop, ripgrep, fd, fzf, bat, wget, rsync, 7zip, dig, inxi, strace, smartctl and more; zsh and fish. The full list is `CLI_PKGS` in `build_files/build.sh` |
+| Apps | Flathub added on first boot; Bazaar (software center), Celluloid (video player), Flatseal (Flatpak permissions), Warehouse (Flatpak manager), DistroShelf (box manager) and Warpinator (local file sharing) installed from Flathub on first boot, along with indiMailbox, with progress shown in the welcome app (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. |
 | Updates | Signed with cosign; installed systems reject unsigned images |
 
 ### Images
 
-| Image | For |
-|---|---|
-| `ghcr.io/indomitusgroup/indomitusos` | Everyone |
-| `ghcr.io/indomitusgroup/indomitusos-dell` | Dell laptops with the Broadcom ControlVault 3 Plus fingerprint reader (`lsusb` shows `0a5c:5865 Broadcom Corp. 58200`), such as the Latitude 7350 |
+There is one image for every computer: `ghcr.io/indomitusgroup/indomitusos`.
 
-The Dell image is the main image plus two fingerprint pieces, kept out of the main image:
+It includes support for Dell laptops (`build_files/variants/dell.sh`), which only acts on the hardware it's for:
 
-- **libfprint-tod**, Fedora's open-source fingerprint library with support for vendor drivers, from the [grahamwhiteuk/libfprint-tod](https://copr.fedorainfracloud.org/coprs/grahamwhiteuk/libfprint-tod) COPR.
-- **Broadcom's proprietary driver.** If Dell's `.deb` is in `build_files/variants/dell-driver/`, the build repackages it as an RPM (see below). If not, the COPR's own copy of the driver is used.
-
-Both images build from the same commit.
+- **Fingerprint reader:** Broadcom ControlVault 3 Plus (`lsusb` shows `0a5c:5865 Broadcom Corp. 58200`), as on the Latitude 7350. The open-source part is libfprint-tod from the [grahamwhiteuk/libfprint-tod](https://copr.fedorainfracloud.org/coprs/grahamwhiteuk/libfprint-tod) COPR, which replaces Fedora's libfprint and supports the same readers plus vendor drivers. The driver is Broadcom's proprietary one, from Dell's `.deb` (see below) or, without it, the COPR's copy. If the COPR is ever unavailable, the image is built with Fedora's libfprint and without this driver, and the boot test reports it.
+- **Wi-Fi:** power saving is turned off for the Intel BE200 card, in Dell computers only, because it's unreliable with it on.
 
 #### Using Dell's driver .deb
 
@@ -42,7 +39,7 @@ Both images build from the same commit.
 
 `deb2rpm.sh` copies Dell's files unchanged, only moving them to Fedora's locations: the driver to `/usr/lib64/libfprint-2/tod-1/`, udev rules to `/usr/lib/udev/rules.d/`, and the sensor firmware to `/usr/share/indomitusos/fprint-fw/`, which is copied to `/var/lib/fprint/fw` at each boot. The build stops if libfprint-tod looks for drivers somewhere else.
 
-Committing the `.deb` puts a proprietary file in the repository. If the repository is public, check the driver's license first, or make the repository private: GitHub Actions can still publish a public image from a private repository.
+Committing the `.deb` puts a proprietary file in the repository. Broadcom's license allows sharing the driver complete, unmodified and with the license text included, for use with Broadcom's own chips; read the copy in the `.deb` before you rely on that. The build stops if the `.deb` has no license text.
 
 Hardening packages, Mint-style defaults and the `:stable` channel come in later phases (see Roadmap).
 
@@ -73,7 +70,7 @@ Hardening packages, Mint-style defaults and the `:stable` channel come in later 
    git commit -m "IndomitusOS: initial image"
    git push -u origin main
    ```
-6. **Make the images public.** After the first successful run under the repo's **Actions** tab, open the organization's **Packages** page and, for both `indomitusos` and `indomitusos-dell`, choose **Package settings → Change visibility → Public**. Organization packages start private, and machines can't pull a private image.
+6. **Make the image public.** After the first successful run under the repo's **Actions** tab, open the organization's **Packages** page and, for `indomitusos`, choose **Package settings → Change visibility → Public**. Organization packages start private, and machines can't pull a private image.
 
 The image rebuilds every day at 10:05 UTC and on every push to `main`.
 
@@ -93,17 +90,11 @@ The image rebuilds every day at 10:05 UTC and on every push to `main`.
    sudo systemctl reboot
    ```
 
-For the Dell image, use `ghcr.io/indomitusgroup/indomitusos-dell:latest` in both commands.
-
 ### From an installer ISO
 
-Go to **Actions → Build disk images → Run workflow**. The ISO is attached to the run as an artifact. The installer creates the user account and turns on signature checking. The ISO installs the main image; on a Dell, switch afterward:
+Go to **Actions → Build disk images → Run workflow**. The ISO is attached to the run as an artifact. The installer creates the user account and turns on signature checking.
 
-```bash
-sudo bootc switch --enforce-container-sigpolicy ghcr.io/indomitusgroup/indomitusos-dell:latest
-```
-
-### Fingerprint reader (Dell image)
+### Fingerprint reader (Dell laptops)
 
 ```bash
 fprintd-enroll                     # enroll a finger
@@ -121,7 +112,6 @@ Requires `podman` and `just`:
 
 ```bash
 just build                         # build the main image
-IMAGE_VARIANT=dell just build      # build the Dell variant
 just build-qcow2        # build a VM disk (set a test user in disk_config/disk.toml first)
 just run-vm-qcow2       # boot it in a browser-based VM viewer
 ```
@@ -132,7 +122,9 @@ just run-vm-qcow2       # boot it in a browser-based VM viewer
 fastfetch                                   # should report IndomitusOS (Fedora 45)
 echo $XDG_SESSION_TYPE                      # should print wayland
 systemctl status clamav-freshclam           # virus signature updates running
-flatpak remotes                             # flathub listed
+flatpak remotes                             # flathub and indomitus listed
+rpm -q indiedit                             # part of the image
+flatpak info com.indomitusgroup.indimailbox # installed on first boot
 flatpak list --app                          # Bazaar (io.github.kolunmi.Bazaar) installed
 sudo lynis audit system                     # baseline score to compare against later phases
 bootc status                                # image, signature policy, rollback target
@@ -144,6 +136,19 @@ swapon --show                               # /dev/zram0 (priority 100) and /var
 ### Secure Boot
 
 IndomitusOS boots with Secure Boot on using Fedora's signed shim, bootloader and kernel. Secure Boot itself is switched on in the computer's firmware settings, not by the OS. On Dell laptops: press F2 at power-on, open **Secure Boot**, turn on **Secure Boot Enable**, and make sure **Enable Microsoft UEFI CA** is on, since Linux's shim is signed by that authority. The Dell fingerprint driver runs in user space, so it needs no extra signing. A future Nvidia variant will need its kernel modules signed and the signing key enrolled.
+
+## Boot test
+
+Every build is installed to a virtual disk and started in a VM before it's published (`tests/boot/`). If any of these fail, nothing is published and everyone keeps the last working version:
+
+- the login screen appears and stays up
+- LightDM, NetworkManager and the firewall are running, with no ports open
+- SELinux is enforcing
+- `bootc status` works
+
+It also signs in as a throwaway user to see whether the Cinnamon desktop starts and app boxes work, and lists failed services and SELinux denials. Those are only reported. Once the desktop check has passed reliably for a while, make it required by changing its `warn` to `fail` in `guest-check.sh`.
+
+Results are on the run's summary page; screenshots and logs are under **Artifacts** as `boot-test-main`. The VM can't test real hardware: Wi-Fi, suspend, graphics drivers and the fingerprint reader still need a real computer. If the test itself ever breaks, **Run workflow** has a box to publish without it.
 
 ## Packages built by IndomitusOS
 
@@ -172,6 +177,25 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | unfold | 1.0.8 | XApp archive manager (uses Fedora's 7zip); not in Fedora 45 |
 
 To update one, change `Version` and `commit` in its spec and add a changelog entry. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
+
+## App boxes
+
+Software that isn't on Flathub runs in app boxes: Distrobox containers, run by Podman without administrator rights. The `indomitusos-boxes` package (`build_files/packages/indomitusos-boxes/`) hides the container part:
+
+- **Double-click a `.deb` or `.rpm`** to install it in the Ubuntu or Fedora box and add it to the menu. The window suggests the Flatpak when there is one (`flatpaks.json`), and warns about packages with drivers or background services, which can't work from a box.
+- **`apt install NAME`** and **`dnf install NAME`** work in the terminal, with or without `sudo` for apt. Programs they add can be run from the system directly. A command the system, another box or the user already has is never replaced; `indomitusos-box run BOX COMMAND` runs the box's own copy. If an image update later adds a command a box provides, the box's is put aside at the next login, and comes back if the system loses it again (after a rollback, say).
+- **Ready-made boxes** are in Welcome > App boxes and in `boxes.json`: Ubuntu apps, Fedora apps, and Development tools (Rust, Node.js 24, Python, C/C++, GTK and Tauri libraries on Debian 13).
+- **Updates:** boxes are checked daily, with a notification, or updated automatically if the user turns that on. Not on metered connections. A box that can't be checked is reported as such, with a notification after three failed days or the first failed automatic update.
+- **Terminals:** each box has a menu entry, and right-clicking in a folder offers Open in Box.
+- **Docker:** `docker` and `docker compose` run Podman. Welcome has a switch for tools that connect to Docker's socket.
+
+Boxes are ordinary Distrobox containers, so DistroShelf, `distrobox` and `podman` manage the same ones. `indomitusos-box` without arguments lists every command.
+
+Node.js in the Development box comes from nodejs.org, because Debian 13's version is out of support; `install-node.sh` installs it and updates it along with the box. When Node 24 goes out of support, change `MAJOR` there.
+
+A box is not a sandbox. Apps in it can open and change everything in the user's home folder, even if the box is given a separate home. Flatpak is the safer choice whenever there is one.
+
+When IndomitusOS moves to a new Fedora release, change the Fedora image in `boxes.json` too. Boxes people already have keep their old release until they delete and set them up again.
 
 ## Firewall
 
@@ -203,7 +227,7 @@ Change `FEDORA_VERSION` in the `Containerfile`, push, test the build, then let i
 1. ✅ **Phase 1:** booting, signed Cinnamon image
 2. **Phase 2:** ✅ Mint-like defaults (theme, panel, applets), ✅ a Flatpak store front (Bazaar), ✅ welcome app, ✅ indiSuite apps as optional Flatpaks
 3. ✅ **Phase 3:** hardening (see **Security** below), update notifications with optional automatic downloads
-4. **Phase 4:** daily `:testing` and weekly `:stable` tags with a CI boot test, Nvidia variant (built the same way as the Dell variant)
+4. **Phase 4:** ✅ automatic boot test before publishing, daily `:testing` and weekly `:stable` tags, Nvidia image (its driver can't be in the image everyone uses)
 5. **Phase 5:** dogfooding, benchmarks against LMDE 7, public preview
 
 ## Security
@@ -264,4 +288,4 @@ Their translations are compiled into `system_files/usr/share/locale/`.
 
 ## License
 
-Build files are Apache-2.0, inherited from Universal Blue's image-template. Packages in the image keep their own licenses. The Broadcom fingerprint driver in the Dell image is proprietary: check its license terms before publishing that image publicly.
+Build files are Apache-2.0, inherited from Universal Blue's image-template. Packages in the image keep their own licenses. The Broadcom fingerprint driver is proprietary; its license is in the image at `/usr/share/licenses/libfprint-2-tod1-broadcom-cv3plus/`.

@@ -1,0 +1,36 @@
+{
+    "_comment": "App boxes IndomitusOS can set up (Distrobox containers, run by rootless Podman). images: tried in order. packages: installed during setup. setup: run as the user once, afterwards. extra: a script in this folder that installs something as root, and updates it whenever the box is updated.",
+    "boxes": {
+        "ubuntu-apps": {
+            "title": "Ubuntu apps",
+            "summary": "For apps that only come as a .deb package, and for the apt command.",
+            "icon": "package-x-generic",
+            "kind": "deb",
+            "images": ["quay.io/toolbx/ubuntu-toolbox:26.04", "docker.io/library/ubuntu:26.04"],
+            "packages": []
+        },
+        "fedora-apps": {
+            "title": "Fedora apps",
+            "summary": "For apps that only come as an .rpm package, and for the dnf command.",
+            "icon": "package-x-generic",
+            "kind": "rpm",
+            "images": ["quay.io/fedora/fedora-toolbox:45", "registry.fedoraproject.org/fedora-toolbox:45"],
+            "packages": []
+        },
+        "development": {
+            "title": "Development tools",
+            "summary": "Rust, Node.js 24, Python and C/C++, with the libraries for GTK and Tauri apps, on Debian 13 (the same base as LMDE 7).",
+            "icon": "applications-development",
+            "kind": "deb",
+            "images": ["quay.io/toolbx-images/debian-toolbox:13", "docker.io/library/debian:13"],
+            "packages": [
+                "build-essential", "pkg-config", "git", "curl", "wget", "file", "gdb", "cmake", "meson", "gettext",
+                "desktop-file-utils", "xz-utils", "ca-certificates", "rustup", "python3-venv", "python3-pip", "libssl-dev",
+                "libsqlite3-dev", "libgtk-3-dev", "libwebkit2gtk-4.1-dev", "libayatana-appindicator3-dev",
+                "librsvg2-dev", "libxdo-dev", "libgtk-4-dev", "libgtksourceview-5-dev", "libvte-2.91-gtk4-dev", "rpm"
+            ],
+            "extra": "install-node.sh",
+            "setup": "rustup show active-toolchain >/dev/null 2>&1 || rustup default stable"
+        }
+    }
+}

@@ -1,2 +1,4 @@
 # IndomitusOS defaults for services in users' sessions.
 enable indomitusos-update-notifier.timer
+enable indomitusos-boxes-check.timer
+enable indomitusos-boxes-tidy.service

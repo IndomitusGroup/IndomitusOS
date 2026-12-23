@@ -1,5 +1,5 @@
 {
-    "_comment": "Apps offered by IndomitusOS Welcome. Entries with an \"id\" install from Flathub; entries with only a \"url\" link to a download page.",
+    "_comment": "Apps offered by IndomitusOS Welcome. Entries with an \"id\" install as Flatpaks, from Flathub unless \"remote\" names another repository; entries with a \"desktop\" are part of the system and open; entries with only a \"url\" link to a download page.",
     "indisuite": [
         {
             "id": "com.indomitusgroup.indipdf",
@@ -17,14 +17,15 @@
             "summary": "Build your own database, no programming required. Paid, one-time purchase."
         },
         {
+            "id": "com.indomitusgroup.indimailbox",
+            "remote": "indomitus",
             "name": "indiMailbox",
-            "summary": "Fast, private email, inspired by Eudora. Free and open source.",
-            "url": "https://indomitusgroup.com/indimailbox"
+            "summary": "Fast, private email, inspired by Eudora. Free and open source."
         },
         {
+            "desktop": "com.indomitusgroup.indiedit.desktop",
             "name": "indiEdit",
-            "summary": "Text and code editor. Free and open source.",
-            "url": "https://indomitusgroup.com/indiedit"
+            "summary": "Text and code editor. Free and open source. Included with IndomitusOS."
         },
         {
             "name": "indiBudget",

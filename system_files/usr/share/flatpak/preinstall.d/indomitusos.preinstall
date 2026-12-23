@@ -1,5 +1,5 @@
-# Flatpaks that come with IndomitusOS. They're installed from Flathub on the
-# first boot with a network connection. Users can uninstall any of them, and
+# Flatpaks that come with IndomitusOS. They're installed on the first boot
+# with a network connection, from Flathub unless noted. Users can uninstall any of them, and
 # they won't be reinstalled. Add more apps as extra [Flatpak Preinstall ...]
 # groups; they're installed on the next boot after an image update.
 
@@ -24,9 +24,20 @@ IsRuntime=false
 Branch=stable
 IsRuntime=false
 
+# DistroShelf: manage app boxes (Distrobox containers) in full detail.
+[Flatpak Preinstall com.ranfdev.DistroShelf]
+Branch=stable
+IsRuntime=false
+
 # Warpinator: send and receive files across the local network. Linux Mint
 # publishes it on Flathub; Fedora doesn't package it. To receive files, allow
 # the "Warpinator" profile in Gufw (/etc/ufw/applications.d/warpinator).
 [Flatpak Preinstall org.x.Warpinator]
+Branch=stable
+IsRuntime=false
+
+# indiMailbox: email. Comes from Indomitus Group's own Flatpak repository
+# (/usr/share/flatpak/remotes.d/indomitus.flatpakrepo), not Flathub.
+[Flatpak Preinstall com.indomitusgroup.indimailbox]
 Branch=stable
 IsRuntime=false

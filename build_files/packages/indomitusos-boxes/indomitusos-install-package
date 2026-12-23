@@ -1,0 +1,318 @@
+#!/usr/bin/python3
+# Install Package: opens when a .deb or .rpm file is double-clicked. Installs
+# it in an app box and adds it to the menu. Never asks for a password: nothing
+# on the system itself changes.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import gettext
+import os
+import subprocess
+import sys
+import threading
+import urllib.parse
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.environ.get("INDOMITUSOS_BOXES_DATA", "/usr/share/indomitusos-boxes"))
+import boxes  # noqa: E402
+
+gettext.textdomain("indomitusos-boxes")
+_ = gettext.gettext
+
+
+def size_text(kb):
+    return GLib.format_size(kb * 1024) if kb else ""
+
+
+class Installer(Gtk.ApplicationWindow):
+    def __init__(self, app, path):
+        super().__init__(application=app, title=_("Install Package"), resizable=False)
+        self.set_icon_name("system-software-install")
+        self.set_default_size(520, -1)
+        self.set_titlebar(Gtk.HeaderBar(show_close_button=True, title=_("Install Package")))
+        self.busy = False
+        self.info = self.app = None
+        self.connect("delete-event", self.on_close)
+
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        self.box.set_border_width(24)
+        self.add(self.box)
+
+        head = Gtk.Box(spacing=16)
+        self.icon = Gtk.Image(icon_name="package-x-generic", pixel_size=64)
+        head.pack_start(self.icon, False, False, 0)
+        names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
+        self.name = self.label("", wrap=False)
+        self.summary = self.label("")
+        self.facts = self.label("", dim=True)
+        for widget in (self.name, self.summary, self.facts):
+            names.pack_start(widget, False, False, 0)
+        head.pack_start(names, True, True, 0)
+        self.box.pack_start(head, False, False, 0)
+
+        self.suggestion = Gtk.Frame(no_show_all=True)
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        inner.set_border_width(14)
+        self.suggestion_text = self.label("")
+        self.suggestion_button = Gtk.Button(halign=Gtk.Align.START)
+        self.suggestion_button.get_style_context().add_class("suggested-action")
+        inner.pack_start(self.suggestion_text, False, False, 0)
+        inner.pack_start(self.suggestion_button, False, False, 0)
+        self.suggestion.add(inner)
+        self.box.pack_start(self.suggestion, False, False, 0)
+
+        self.notes = self.label("")
+        self.box.pack_start(self.notes, False, False, 0)
+
+        self.progress = Gtk.ProgressBar(no_show_all=True)
+        self.box.pack_start(self.progress, False, False, 0)
+        self.details = Gtk.Expander(label=_("Details"), no_show_all=True)
+        self.log_view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True,
+                                     wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        scroller = Gtk.ScrolledWindow(min_content_height=180, shadow_type=Gtk.ShadowType.IN)
+        scroller.add(self.log_view)
+        self.details.add(scroller)
+        self.box.pack_start(self.details, True, True, 0)
+
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        self.remove = Gtk.Button(label=_("Remove"), no_show_all=True)
+        self.remove.connect("clicked", self.on_remove)
+        self.close_button = Gtk.Button(label=_("Cancel"))
+        self.close_button.connect("clicked", lambda _b: self.close())
+        self.action = Gtk.Button(label=_("Install"), sensitive=False)
+        self.action_handler = self.action.connect("clicked", self.on_install)
+        for button in (self.remove, self.close_button, self.action):
+            buttons.pack_start(button, False, False, 0)
+        self.box.pack_end(buttons, False, False, 0)
+
+        self.set_name_text(os.path.basename(path))
+        self.in_background(lambda: self.inspect(path), self.show_package)
+
+    # -- Helpers ------------------------------------------------------------
+    @staticmethod
+    def label(text, wrap=True, dim=False):
+        widget = Gtk.Label(label=text, xalign=0, wrap=wrap, max_width_chars=56)
+        if not wrap:
+            widget.set_ellipsize(Pango.EllipsizeMode.END)
+        if dim:
+            widget.get_style_context().add_class("dim-label")
+        return widget
+
+    def set_name_text(self, text):
+        self.name.set_markup(f"<span size='x-large' weight='bold'>{GLib.markup_escape_text(text)}</span>")
+
+    def in_background(self, work, done):
+        """Run work() in a thread, then done(result, error) on the GTK thread."""
+        def worker():
+            try:
+                result, error = work(), None
+            except boxes.BoxError as e:
+                result, error = None, str(e)
+            except Exception as e:   # shown rather than leaving the window stuck
+                result, error = None, _("Something unexpected went wrong: {}").format(e)
+            GLib.idle_add(done, result, error)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def log(self, line):
+        GLib.idle_add(self.show_log, line)
+
+    def show_log(self, line):
+        text = self.log_view.get_buffer()
+        text.insert(text.get_end_iter(), line + "\n")
+        self.log_view.scroll_to_mark(text.create_mark(None, text.get_end_iter(), False), 0, False, 0, 0)
+        return False
+
+    def set_action(self, text, handler, emphasized=True):
+        self.action.disconnect(self.action_handler)
+        self.action_handler = self.action.connect("clicked", handler)
+        self.action.set_label(text)
+        self.action.set_sensitive(True)
+        style = self.action.get_style_context()
+        style.add_class("suggested-action") if emphasized else style.remove_class("suggested-action")
+
+    # -- Looking at the package ---------------------------------------------
+    @staticmethod
+    def inspect(path):
+        info = boxes.read_package(path)
+        known = boxes.load_json(boxes.APPS_FILE, {}).get(boxes.box_for(info["kind"]), {})
+        info["installed"] = known.get(info["package"])
+        return info, boxes.alternative(info["package"])
+
+    def show_package(self, result, error):
+        if error:
+            self.icon.set_from_icon_name("dialog-error", Gtk.IconSize.DIALOG)
+            self.notes.set_text(error)
+            self.close_button.set_label(_("Close"))
+            self.action.hide()
+            return
+        self.info, better = result
+        info, box = self.info, boxes.title(boxes.box_for(self.info["kind"]))
+        self.set_name_text(info["package"])
+        self.summary.set_text(info["summary"])
+        facts = [_("Version {}").format(info["version"]), size_text(info["installed_kb"])]
+        maker = info["maker"].split("<")[0].strip()
+        self.facts.set_text(" · ".join(f for f in facts if f)
+                            + ("\n" + _("Says it's from {}").format(maker) if maker else ""))
+
+        notes = [_("It will be installed in your {} box and added to the menu.").format(box),
+                 _("IndomitusOS can't verify who made this file. Installing it runs the package's own "
+                   "code, which can open and change your files, as can the app itself. Only continue "
+                   "if you trust where you got it.")]
+        if info["system_parts"]:
+            parts = info["system_parts"]
+            listed = ", ".join(parts[:-1]) + _(" and ") + parts[-1] if len(parts) > 1 else parts[0]
+            notes.append(_("This package also contains {}. Those only work on the system itself, not "
+                           "in a box, so all or part of it won't work.").format(listed))
+        self.notes.set_text("\n\n".join(notes))
+
+        installed = info["installed"]
+        if installed:
+            self.app = installed
+            self.remove.show()
+            same = installed["version"] == info["version"]
+            self.set_action(_("Reinstall") if same else _("Install this version"), self.on_install)
+        else:
+            self.set_action(_("Install"), self.on_install, emphasized=better is None)
+        if better:
+            self.suggest(better)
+
+    def suggest(self, better):
+        app_id, remote = better
+        if app_id == "included":
+            self.suggestion_text.set_text(_("This app is already part of IndomitusOS, which keeps it up to "
+                                            "date. You don't need this package."))
+            self.suggestion_button.hide()
+            self.suggestion_text.show()
+            self.suggestion.get_child().show()
+            self.suggestion.show()
+            self.set_action(_("Install anyway"), self.on_install, emphasized=False)
+            return
+        if remote == "installed":
+            text, button = _("You already have this app as a Flatpak."), _("Open it")
+        else:
+            text = _("There's a better way to get this app: as a Flatpak. It's updated along with your "
+                     "other apps, and has limits on what it can open on your computer.")
+            button = _("Install the Flatpak instead")
+        self.suggestion_text.set_text(text)
+        self.suggestion_button.set_label(button)
+        self.suggestion_button.connect("clicked", self.on_flatpak, app_id, remote)
+        self.suggestion.get_child().show_all()
+        self.suggestion.show()
+
+    # -- Doing it -----------------------------------------------------------
+    def start(self, text):
+        self.busy = True
+        self.suggestion.hide()
+        self.notes.set_text(text)
+        for button in (self.action, self.close_button, self.remove):
+            button.set_sensitive(False)
+        self.progress.show()
+        self.details.get_child().show_all()
+        self.details.show()
+        GLib.timeout_add(120, lambda: self.busy and (self.progress.pulse() or True))
+
+    def finish(self, text, error=None):
+        self.busy = False
+        self.progress.hide()
+        self.notes.set_text(error or text)
+        self.close_button.set_label(_("Close"))
+        self.close_button.set_sensitive(True)
+        self.remove.set_sensitive(True)
+        if error:
+            self.details.set_expanded(True)
+
+    def on_install(self, _button):
+        box = boxes.box_for(self.info["kind"])
+        first = "" if boxes.exists(box) else " " + _(
+            "This is your first one, so the {} box is being set up too. That takes a few minutes and only "
+            "happens once.").format(boxes.title(box))
+        self.start(_("Installing {}…").format(self.info["package"]) + first)
+        self.in_background(lambda: boxes.install_file(self.info, self.log), self.installed)
+
+    def installed(self, app, error):
+        if error:
+            self.finish("", error)
+            self.set_action(_("Try again"), self.on_install)
+            return
+        self.app = app
+        self.remove.show()
+        if app["launchers"]:
+            self.finish(_("{} is installed. It's in the menu.").format(app["name"]))
+            self.set_action(_("Open"), self.on_open)
+        elif app["commands"]:
+            self.finish(_("Installed. In the terminal, use: {}").format(", ".join(app["commands"])))
+            self.action.hide()
+        else:
+            self.finish(_("Installed in your {} box. It has nothing to show in the menu.").format(
+                boxes.title(boxes.box_for(self.info["kind"]))))
+            self.action.hide()
+
+    def on_open(self, _button):
+        subprocess.Popen(["gtk-launch", self.app["launchers"][0]], start_new_session=True)
+        self.close()
+
+    def on_remove(self, _button):
+        self.start(_("Removing {}…").format(self.info["package"]))
+        self.in_background(lambda: boxes.remove_app(boxes.box_for(self.info["kind"]), self.info["package"],
+                                                    self.log), self.removed)
+
+    def removed(self, _result, error):
+        self.finish(_("Removed."), error)
+        if not error:
+            self.remove.hide()
+            self.action.show()
+            self.set_action(_("Install"), self.on_install, emphasized=False)
+
+    def on_flatpak(self, _button, app_id, remote):
+        if remote == "installed":
+            subprocess.Popen(["flatpak", "run", app_id], start_new_session=True)
+            self.close()
+            return
+        self.start(_("Installing the Flatpak…"))
+
+        def work():
+            if boxes.stream(["flatpak", "install", "--system", "--noninteractive", "-y", remote, app_id],
+                            self.log) != 0:
+                raise boxes.BoxError(_("The Flatpak didn't install. The details show what went wrong."))
+
+        def done(_result, error):
+            self.finish(_("Installed. It's in the menu, and you can delete the package file."), error)
+            if not error:
+                self.set_action(_("Open"), lambda _b: self.on_flatpak(_b, app_id, "installed"))
+            else:
+                self.set_action(_("Install the package"), self.on_install)
+        self.in_background(work, done)
+
+    def on_close(self, *_args):
+        return self.busy   # don't close half-way through
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="com.indomitusgroup.InstallPackage",
+                         flags=Gio.ApplicationFlags.HANDLES_OPEN)
+
+    def do_open(self, files, _count, _hint):
+        for file in files:
+            path = file.get_path()
+            if path is None:   # a network location without a local path
+                path = urllib.parse.unquote(file.get_uri())
+            Installer(self, path).show_all()
+
+    def do_activate(self):
+        chooser = Gtk.FileChooserNative(title=_("Choose a package"), action=Gtk.FileChooserAction.OPEN)
+        kinds = Gtk.FileFilter()
+        kinds.set_name(_("Packages (.deb, .rpm)"))
+        kinds.add_pattern("*.deb")
+        kinds.add_pattern("*.rpm")
+        chooser.add_filter(kinds)
+        if chooser.run() == Gtk.ResponseType.ACCEPT:
+            Installer(self, chooser.get_filename()).show_all()
+
+
+if __name__ == "__main__":
+    sys.exit(App().run(sys.argv))

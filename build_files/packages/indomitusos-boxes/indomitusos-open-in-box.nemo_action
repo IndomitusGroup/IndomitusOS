@@ -1,0 +1,10 @@
+[Nemo Action]
+Name=Open in Box
+Comment=Open a terminal in one of your app boxes, in this folder
+Exec=indomitusos-box terminal --choose %P
+Icon-Name=utilities-terminal-symbolic
+Selection=none
+Extensions=any;
+UriScheme=file
+Dependencies=velocitty;distrobox;
+Conditions=exec /usr/libexec/indomitusos-have-box;

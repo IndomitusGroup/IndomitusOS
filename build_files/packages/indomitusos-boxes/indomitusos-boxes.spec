@@ -1,0 +1,92 @@
+# App boxes: .deb and .rpm packages, apt and dnf, and development tools on a
+# read-only system, using Distrobox and rootless Podman. Every file lives next
+# to this spec.
+
+Name:           indomitusos-boxes
+Version:        1.0.0
+Release:        1.indomitusos%{?dist}
+Summary:        Install .deb and .rpm packages and development tools in app boxes
+License:        GPL-3.0-or-later
+URL:            https://github.com/IndomitusGroup/IndomitusOS
+Source0:        boxes.py
+Source1:        boxes.json
+Source2:        flatpaks.json
+Source3:        indomitusos-box
+Source4:        indomitusos-install-package
+Source5:        com.indomitusgroup.InstallPackage.desktop
+Source6:        apt
+Source7:        zz-indomitusos-boxes.sh
+Source8:        indomitusos-open-in-box.nemo_action
+Source9:        indomitusos-open-folder-in-box.nemo_action
+Source10:       indomitusos-have-box
+Source11:       indomitusos-boxes-check.service
+Source12:       indomitusos-boxes-check.timer
+Source13:       indomitusos-boxes-tidy.service
+Source14:       install-node.sh
+BuildArch:      noarch
+
+BuildRequires:  desktop-file-utils
+BuildRequires:  python3
+BuildRequires:  systemd-rpm-macros
+
+Requires:       distrobox
+Requires:       podman
+Requires:       python3
+Requires:       python3-gobject
+Requires:       gtk3
+Requires:       flatpak
+Requires:       libnotify
+Requires:       velocitty
+Requires:       zstd
+
+%description
+App boxes let IndomitusOS run software that isn't available as a Flatpak:
+double-click a .deb or .rpm package to install it, use apt and dnf in the
+terminal, or set up a box with development tools. Boxes are ordinary
+Distrobox containers, run by Podman without administrator rights.
+
+%prep
+# Nothing to unpack.
+
+%build
+python3 -m json.tool %{SOURCE1} >/dev/null
+python3 -m json.tool %{SOURCE2} >/dev/null
+
+%install
+install -Dpm0644 %{SOURCE0} %{buildroot}%{_datadir}/indomitusos-boxes/boxes.py
+install -Dpm0644 %{SOURCE1} %{buildroot}%{_datadir}/indomitusos-boxes/boxes.json
+install -Dpm0644 %{SOURCE2} %{buildroot}%{_datadir}/indomitusos-boxes/flatpaks.json
+install -Dpm0755 %{SOURCE3} %{buildroot}%{_bindir}/indomitusos-box
+install -Dpm0755 %{SOURCE4} %{buildroot}%{_bindir}/indomitusos-install-package
+install -Dpm0644 %{SOURCE5} %{buildroot}%{_datadir}/applications/com.indomitusgroup.InstallPackage.desktop
+install -Dpm0755 %{SOURCE6} %{buildroot}%{_bindir}/apt
+install -Dpm0644 %{SOURCE7} %{buildroot}%{_sysconfdir}/profile.d/zz-indomitusos-boxes.sh
+install -Dpm0644 %{SOURCE8} %{buildroot}%{_datadir}/nemo/actions/indomitusos-open-in-box.nemo_action
+install -Dpm0644 %{SOURCE9} %{buildroot}%{_datadir}/nemo/actions/indomitusos-open-folder-in-box.nemo_action
+install -Dpm0755 %{SOURCE10} %{buildroot}%{_libexecdir}/indomitusos-have-box
+install -Dpm0644 %{SOURCE11} %{buildroot}%{_userunitdir}/indomitusos-boxes-check.service
+install -Dpm0644 %{SOURCE12} %{buildroot}%{_userunitdir}/indomitusos-boxes-check.timer
+install -Dpm0644 %{SOURCE13} %{buildroot}%{_userunitdir}/indomitusos-boxes-tidy.service
+install -Dpm0644 %{SOURCE14} %{buildroot}%{_datadir}/indomitusos-boxes/install-node.sh
+
+%check
+desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.InstallPackage.desktop
+
+%files
+%dir %{_datadir}/indomitusos-boxes
+%{_datadir}/indomitusos-boxes/*
+%{_bindir}/indomitusos-box
+%{_bindir}/indomitusos-install-package
+%{_bindir}/apt
+%{_datadir}/applications/com.indomitusgroup.InstallPackage.desktop
+%config(noreplace) %{_sysconfdir}/profile.d/zz-indomitusos-boxes.sh
+%{_datadir}/nemo/actions/indomitusos-open-in-box.nemo_action
+%{_datadir}/nemo/actions/indomitusos-open-folder-in-box.nemo_action
+%{_libexecdir}/indomitusos-have-box
+%{_userunitdir}/indomitusos-boxes-check.service
+%{_userunitdir}/indomitusos-boxes-check.timer
+%{_userunitdir}/indomitusos-boxes-tidy.service
+
+%changelog
+* Tue Dec 22 2026 IndomitusOS <hello@indomitusgroup.com> - 1.0.0-1.indomitusos
+- First version

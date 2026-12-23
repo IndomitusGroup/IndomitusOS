@@ -80,7 +80,9 @@ copyright="$(find data -path '*/doc/*/copyright' -type f | head -n1)"
 if [[ -n "${copyright}" ]]; then
     cp "${copyright}" stage/license/COPYRIGHT
 else
-    echo "No copyright file in the .deb" > stage/license/COPYRIGHT
+    # Broadcom's license only allows sharing the driver with its text included.
+    echo "No license (doc/*/copyright) found in the .deb." >&2
+    exit 1
 fi
 
 # Report anything in the .deb this script doesn't carry over, so nothing is

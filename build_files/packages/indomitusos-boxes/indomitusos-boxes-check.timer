@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for updates in app boxes every day
+
+[Timer]
+OnStartupSec=25min
+OnUnitActiveSec=1d
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

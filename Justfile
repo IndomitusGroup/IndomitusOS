@@ -99,7 +99,7 @@ build $target_image=image_name $tag=default_tag:
     set -euox pipefail
 
     BUILD_ARGS=()
-    # IndomitusOS: build a hardware variant when IMAGE_VARIANT is set (e.g. "dell")
+    # IndomitusOS: build a hardware variant when IMAGE_VARIANT is set (none exist yet; "nvidia" is planned)
     BUILD_ARGS+=("--build-arg" "IMAGE_VARIANT=${IMAGE_VARIANT:-main}")
     LABELS=()
     if [[ -z "$(git status -s)" ]]; then

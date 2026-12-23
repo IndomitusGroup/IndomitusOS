@@ -12,6 +12,11 @@ on:
     paths-ignore:
       - '**/README.md'
   workflow_dispatch:
+    inputs:
+      skip_boot_test:
+        description: Publish without the boot test (only if the test itself is broken)
+        type: boolean
+        default: false
 
 env:
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
@@ -28,8 +33,8 @@ jobs:
       fail-fast: false
       matrix:
         # main = ghcr.io/<org>/indomitusos
-        # dell = ghcr.io/<org>/indomitusos-dell (adds the Broadcom fingerprint driver)
-        variant: [main, dell]
+        # Others are published as indomitusos-<variant>; an Nvidia one is planned.
+        variant: [main]
 
     permissions:
       contents: read
@@ -113,6 +118,35 @@ jobs:
             "${IMAGE_NAME}" \
             "${DEFAULT_TAG}" \
             "${ALIAS_TAGS}"
+
+      # Install the finished image to a virtual disk and boot it. If it doesn't
+      # reach the login screen, the job stops here and nothing is published:
+      # everyone keeps the last working version. See tests/boot/.
+      - name: Boot test
+        if: ${{ !inputs.skip_boot_test }}
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf
+          sudo chmod 0666 /dev/kvm
+          tests/boot/make-disk.sh "${IMAGE_NAME}:${DEFAULT_TAG}" "${RUNNER_TEMP}/disk/disk.raw"
+          python3 tests/boot/boot-test.py "${RUNNER_TEMP}/disk/disk.raw" "${RUNNER_TEMP}/boot-test"
+
+      - name: Save boot test screenshots and logs
+        if: ${{ !cancelled() && !inputs.skip_boot_test }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boot-test-${{ matrix.variant }}
+          path: ${{ runner.temp }}/boot-test
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Remove the test disk
+        if: ${{ !cancelled() }}
+        run: rm -rf "${RUNNER_TEMP}/disk"
 
       # These `if` statements are so that pull requests for your custom images do not make it publish any packages under your name without you knowing
       # They also check if the runner is on the default branch so that things like the merge queue (if you enable it), are going to work

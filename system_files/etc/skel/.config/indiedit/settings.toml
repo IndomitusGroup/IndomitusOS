@@ -1,0 +1,4 @@
+# IndomitusOS updates indiEdit with the rest of the system, so its own daily
+# check for a newer version is off. indiEdit fills in its other settings here
+# when they're changed.
+check_for_updates = false
