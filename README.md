@@ -14,10 +14,10 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Nine IndomitusOS wallpapers (`system_files/usr/share/backgrounds/indomitusos/`, IndomitusOS 1 by default, also on the login screen) replace Fedora's. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it |
 | Welcome | IndomitusOS Welcome opens at login until turned off: checks updates, the firewall, Secure Boot, graphics and the fingerprint reader; one-click installs of the indiSuite apps and recommended apps from Flathub; help links. Source in `build_files/packages/indomitusos-welcome/`; the app lists are in its `apps.json` |
 | Mint apps | XApps: Xed, Xreader, Pix, Xviewer, Calendar (with Alarms), Velocitty (terminal), Web Apps, Bulky (file renamer), Thingy (document library), Sticky (notes), Xepub (e-books), Superlight (system monitor) and Unfold (archives); Warpinator (local file sharing) from Flathub. Fedora 45 packages few of these, so IndomitusOS builds them from Mint's source (see below) |
-| indiSuite | indiEdit (code editor) is part of the image, from Indomitus Group's signed DNF repository; each image build picks up the newest version. It isn't a Flatpak because its terminal, Git, builds and debugger need the system's programs. indiMailbox (email) installs on first boot from Indomitus Group's own Flatpak repository (see `flatpak/`). Both are checked against a signing key pinned by fingerprint in `build_files/scripts/fetch-indomitus-key.sh` |
+| indiSuite | indiEdit (code editor) is part of the image, from Indomitus Group's signed DNF repository; each image build picks up the newest version. It isn't a Flatpak because its terminal, Git, builds and debugger need the system's programs. indiMailbox (email) installs on first boot from Indomitus Group's own Flatpak repository, `https://downloads.indomitusgroup.com/flatpak/`, where indiBudget is also available. Apps must be published there on the `stable` branch. Both are checked against a signing key pinned by fingerprint in `build_files/scripts/fetch-indomitus-key.sh` |
 | Browser | Firefox (Fedora package, not Flatpak, so its own sandbox can use user namespaces), set as the default |
 | Firewall | ufw, on by default (incoming connections refused, outgoing allowed), with Gufw to manage it, as on Linux Mint. Replaces Fedora's firewalld. |
-| Tools | fastfetch (with the IndomitusOS shield logo; see `branding/fastfetch-logo.py`), btop, Lynis, ClamAV (signature updates on, on-demand scans), Distrobox and Podman (see App boxes; `docker` runs Podman), Syncthing (off until a user enables it), git |
+| Tools | fastfetch (with the IndomitusOS shield logo; see `branding/fastfetch-logo.py`), btop, Lynis, ClamAV (signature updates on; scans only on request, see Virus scanning), Distrobox and Podman (see App boxes; `docker` runs Podman), Syncthing (off until a user enables it), git |
 | Command line | Vim, Micro (the default editor) and Nano; tmux, htop, ripgrep, fd, fzf, bat, wget, rsync, 7zip, dig, inxi, strace, smartctl and more; zsh and fish. The full list is `CLI_PKGS` in `build_files/build.sh` |
 | Apps | Flathub added on first boot; Bazaar (software center), Celluloid (video player), Flatseal (Flatpak permissions), Warehouse (Flatpak manager), DistroShelf (box manager) and Warpinator (local file sharing) installed from Flathub on first boot, along with indiMailbox, with progress shown in the welcome app (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. |
 | Updates | Signed with cosign; installed systems reject unsigned images |
@@ -93,6 +93,12 @@ The image rebuilds every day at 10:05 UTC and on every push to `main`.
 ### From an installer ISO
 
 Go to **Actions → Build disk images → Run workflow**. The ISO is attached to the run as an artifact. The installer creates the user account and turns on signature checking.
+
+### Virus scanning
+
+Nothing is scanned in the background. `clamscan FILE` scans a file in a terminal, and apps can ask for a scan: `indomitusos-scan.socket` listens at `/run/clamd.scan/clamd.sock`, where apps look for ClamAV's background service, and starts `clamscan` only when a file arrives. This also works for Flatpaks that are allowed to see `/run/clamd.scan`. The scan runs as a temporary user with no network and no access to anyone's files. Files can be up to 100 MB. Each scan loads all the virus definitions first, so expect it to take a while.
+
+Errors are in `journalctl -t indomitusos-scan`. If you install and start ClamAV's own service (`clamd@scan`), it takes over the address.
 
 ### Fingerprint reader (Dell laptops)
 

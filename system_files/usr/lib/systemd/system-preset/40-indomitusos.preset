@@ -4,6 +4,7 @@ enable ufw.service
 disable firewalld.service
 enable lightdm.service
 enable clamav-freshclam.service
+enable indomitusos-scan.socket
 enable indomitusos-flathub.service
 enable indomitusos-swapfile.service
 enable var-swap-swapfile.swap

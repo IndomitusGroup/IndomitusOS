@@ -28,9 +28,10 @@
             "summary": "Text and code editor. Free and open source. Included with IndomitusOS."
         },
         {
+            "id": "com.indomitusgroup.indibudget",
+            "remote": "indomitus",
             "name": "indiBudget",
-            "summary": "Personal budgeting. Free and open source.",
-            "url": "https://indomitusgroup.com/indibudget"
+            "summary": "Personal budgeting. Free and open source."
         }
     ],
     "recommended": [

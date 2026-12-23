@@ -1,0 +1,17 @@
+[Unit]
+Description=Virus scanning on request (clamscan)
+Documentation=https://github.com/IndomitusGroup/IndomitusOS
+# If someone installs and runs ClamAV's own background service, let it have
+# the address.
+Conflicts=clamd@scan.service
+
+[Socket]
+# Where apps look for ClamAV on Fedora.
+ListenStream=/run/clamd.scan/clamd.sock
+DirectoryMode=0755
+SocketMode=0666
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target

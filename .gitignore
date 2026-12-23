@@ -5,5 +5,3 @@ _build-*/**
 *_chunkah_*
 *_rpm-ostree_*
 
-# Flatpak build input (flatpak/publish.sh)
-flatpak/*/build/

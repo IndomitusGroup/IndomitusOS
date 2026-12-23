@@ -62,6 +62,13 @@ else
     fail "bootc status doesn't work: $(bootc status 2>&1 | tail -n 1)"
 fi
 
+LOOPS="$(journalctl -b --no-pager -o cat 2>/dev/null | grep 'deleted to break ordering cycle')"
+if [[ -z "${LOOPS}" ]]; then
+    pass "no services wait for each other in a loop"
+else
+    fail "services wait for each other in a loop: $(head -n 3 <<< "${LOOPS}" | tr '\n' ' ')"
+fi
+
 # --- Reported, but doesn't stop publishing --------------------------------
 # Signs in as a throwaway user to see the desktop itself.
 if useradd -m tester && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpasswd; then
@@ -102,6 +109,27 @@ if compgen -G '/usr/lib64/libfprint-2/tod-1/*cv3plus*.so*' >/dev/null \
     pass "the Dell fingerprint driver and its firmware are included"
 else
     warn "the Dell fingerprint driver or its firmware is missing (its COPR may be down; see the build log)"
+fi
+
+# Asks for a virus scan the way an app does, with a definition for a harmless
+# test text so it doesn't depend on the real ones being downloaded yet.
+SAMPLE="IndomitusOS boot test sample"
+printf '%s:%s:BootTest\n' "$(printf %s "${SAMPLE}" | md5sum | cut -d' ' -f1)" "${#SAMPLE}" \
+    > /var/lib/clamav/boot-test.hdb
+chmod 0644 /var/lib/clamav/boot-test.hdb
+SCAN="$(timeout 180 runuser -u nobody -- python3 -c '
+import socket, struct, sys
+data = sys.argv[1].encode()
+s = socket.socket(socket.AF_UNIX)
+s.connect("/run/clamd.scan/clamd.sock")
+s.sendall(b"nINSTREAM\n" + struct.pack("!L", len(data)) + data + bytes(4))
+print(s.makefile().read().strip())' "${SAMPLE}" 2>&1 | tail -n 1)"
+SCAN="${SCAN:-$(journalctl -b -t indomitusos-scan -o cat | tail -n 1)}"
+rm -f /var/lib/clamav/boot-test.hdb
+if grep -q 'BootTest.* FOUND' <<< "${SCAN}"; then
+    pass "apps can ask for a virus scan"
+else
+    warn "apps can't ask for a virus scan: ${SCAN:-no answer}"
 fi
 
 while read -r unit _; do

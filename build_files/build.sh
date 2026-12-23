@@ -362,8 +362,10 @@ test -f /usr/share/backgrounds/indomitusos/IndomitusOS_1.jpg
 systemctl set-default graphical.target
 
 # ---------------------------------------------------------------------------
-# 5. ClamAV: keep virus signatures up to date (on-demand scanning only;
-#    no always-on clamd scanner by default, to keep the desktop light)
+# 5. ClamAV: keep virus signatures up to date and scan on request.
+#    There's no clamd, ClamAV's always-on scanner. Instead,
+#    indomitusos-scan.socket (in system_files/) listens where apps look for it
+#    and runs clamscan when an app, such as indiMailbox, sends it a file.
 # ---------------------------------------------------------------------------
 if grep -q '^Example' /etc/freshclam.conf 2>/dev/null; then
     sed -i 's/^Example/#Example/' /etc/freshclam.conf
@@ -373,7 +375,8 @@ fi
 CLAM_OWNER="$(stat -c %U /var/lib/clamav 2>/dev/null || echo root)"
 echo "d /var/lib/clamav 0755 ${CLAM_OWNER} ${CLAM_OWNER} -" \
     > /usr/lib/tmpfiles.d/indomitusos-clamav.conf
-systemctl enable clamav-freshclam.service
+systemctl enable clamav-freshclam.service indomitusos-scan.socket
+test -x /usr/bin/clamscan
 
 # ---------------------------------------------------------------------------
 # 6. Flathub and preinstalled Flatpaks, set up at boot once the network is
@@ -382,8 +385,8 @@ systemctl enable clamav-freshclam.service
 # ---------------------------------------------------------------------------
 flatpak preinstall --help >/dev/null
 
-# Indomitus Group's own Flatpak repository (indiMailbox; see flatpak/ in this
-# repository). Flatpak adds remotes listed in remotes.d by itself, once: if a
+# Indomitus Group's own Flatpak repository (indiMailbox and
+# indiBudget; built from their own source repositories). Flatpak adds remotes listed in remotes.d by itself, once: if a
 # user removes it, it stays removed. The signing key is built in, so apps from
 # it are only accepted if they're signed with that key.
 mkdir -p /usr/share/flatpak/remotes.d
@@ -392,7 +395,7 @@ cat > /usr/share/flatpak/remotes.d/indomitus.flatpakrepo <<EOF
 Title=Indomitus Group
 Comment=Apps from Indomitus Group
 Homepage=https://indomitusgroup.com
-Url=https://downloads.indomitusgroup.com/flatpak/repo/
+Url=https://downloads.indomitusgroup.com/flatpak/
 DefaultBranch=stable
 GPGKey=$(gpg --dearmor < "${INDOMITUS_KEY}" | base64 -w0)
 EOF
@@ -552,5 +555,15 @@ flags = int.from_bytes(open(pyc, "rb").read()[4:8], "little")
 print(f"{pyc}: flags={flags}")
 sys.exit(0 if flags == 1 else "ufw bytecode is not unchecked-hash")
 PYEOF
+
+# Startup loops: services that wait for each other. systemd breaks one by
+# dropping a service at random, so an image with a loop can start fine one day
+# and without a login screen the next.
+loops="$(systemd-analyze verify --man=no graphical.target 2>&1 | grep -i 'ordering cycle' || true)"
+if [[ -n "${loops}" ]]; then
+    echo "Services wait for each other in a loop:" >&2
+    echo "${loops}" >&2
+    exit 1
+fi
 
 dnf5 clean all

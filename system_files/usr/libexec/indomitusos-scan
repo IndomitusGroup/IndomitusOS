@@ -1,0 +1,150 @@
+#!/usr/bin/python3 -I
+"""Scans one file for viruses with clamscan, on request.
+
+systemd starts this for each connection to /run/clamd.scan/clamd.sock
+(indomitusos-scan.socket), the address where apps look for ClamAV's background
+service, clamd. It understands the part of clamd's protocol that apps use to
+scan a file, so they can scan on request without clamd running all the time
+and, for Flatpaks, without being able to run programs outside their sandbox.
+
+Commands: PING, VERSION, INSTREAM (the file's contents) and FILDES (an open
+file). See clamd(8). Apps can't name a file by its path: this runs as a user
+that can't read anyone's files.
+"""
+import fcntl
+import os
+import re
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+
+DATABASE = "/var/lib/clamav"
+CLAMSCAN = "/usr/bin/clamscan"
+MAX_SIZE = 100 * 1024 * 1024      # clamd's and clamscan's own default
+IDLE = 60                         # seconds an app may go quiet while sending
+
+
+class Refused(Exception):
+    """Something to report to the app as an error."""
+
+
+def receive(sock, size):
+    data = b""
+    while len(data) < size:
+        part = sock.recv(size - len(data))
+        if not part:
+            raise Refused("The file wasn't sent completely")
+        data += part
+    return data
+
+
+def read_command(sock):
+    """The command and the byte that ends replies: zCOMMAND\\0, nCOMMAND\\n or COMMAND\\n."""
+    first = sock.recv(1)
+    if not first:
+        return "", b"\n"
+    end = b"\0" if first == b"z" else b"\n"
+    text = b"" if first in (b"z", b"n") else first
+    while len(text) < 1024:
+        # One byte at a time: what follows can be the file or a passed descriptor.
+        char = sock.recv(1)
+        if not char or char == end:
+            break
+        text += char
+    return text.decode("ascii", "replace").strip(), end
+
+
+def save_stream(sock, out):
+    """INSTREAM: chunks of <4-byte length><data>, ended by a zero length."""
+    total = 0
+    while True:
+        (size,) = struct.unpack("!L", receive(sock, 4))
+        if size == 0:
+            return
+        total += size
+        if total > MAX_SIZE:
+            raise Refused("INSTREAM size limit exceeded.")
+        while size:
+            data = receive(sock, min(size, 1 << 20))
+            out.write(data)
+            size -= len(data)
+
+
+def save_descriptor(sock, out):
+    """FILDES: an open file, passed over the socket."""
+    _, fds, _, _ = socket.recv_fds(sock, 1, 1)
+    if not fds:
+        raise Refused("No file descriptor received.")
+    total = 0
+    with os.fdopen(fds[0], "rb") as source:
+        while data := source.read(1 << 20):
+            total += len(data)
+            if total > MAX_SIZE:
+                raise Refused("Size limit exceeded.")
+            out.write(data)
+
+
+def scan(path):
+    """clamscan's verdict: "OK" or "<name> FOUND"."""
+    if not any(name.endswith((".cvd", ".cld", ".cud", ".hdb", ".ndb", ".hsb"))
+               for name in os.listdir(DATABASE)):
+        raise Refused("The virus definitions haven't been downloaded yet.")
+    # clamscan loads every definition into memory, so run one at a time.
+    with open(__file__, "rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        run = subprocess.run(
+            [CLAMSCAN, "--no-summary", "--stdout", f"--database={DATABASE}", path],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, errors="replace")
+    verdict = next((line[len(path) + 2:] for line in run.stdout.splitlines()
+                    if line.startswith(path + ": ")), "")
+    if run.returncode == 1 and (found := re.fullmatch(r"(\S+) FOUND", verdict)):
+        return f"{found[1]} FOUND"
+    if run.returncode == 0 and verdict in ("OK", "Empty file"):
+        return "OK"
+    print(f"clamscan ended with {run.returncode}: {run.stdout[-2000:]}", file=sys.stderr)
+    raise Refused("The scan failed; see the log of indomitusos-scan.")
+
+
+def answer(sock, command):
+    if command == "PING":
+        return "PONG"
+    if command == "VERSION":
+        return subprocess.run([CLAMSCAN, "--version", f"--database={DATABASE}"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout.strip()
+    save = {"INSTREAM": save_stream, "FILDES": save_descriptor}.get(command)
+    if not save:
+        return "UNKNOWN COMMAND"
+    label = "stream" if command == "INSTREAM" else "fd"
+    try:
+        with tempfile.NamedTemporaryFile(prefix="scan-") as out:
+            save(sock, out)
+            out.flush()
+            # Waiting for the scan isn't the app being quiet.
+            sock.settimeout(None)
+            return f"{label}: {scan(out.name)}"
+    except Refused as problem:
+        # "INSTREAM size limit exceeded. ERROR" has no label in clamd either.
+        text = str(problem)
+        return f"{text} ERROR" if text.startswith("INSTREAM") else f"{label}: {text} ERROR"
+
+
+def main():
+    sock = socket.socket(fileno=os.dup(0))
+    sock.settimeout(IDLE)
+    try:
+        command, end = read_command(sock)
+        if command:
+            sock.sendall(answer(sock, command).encode() + end)
+            # Closing with unread data would make the app lose the reply.
+            sock.shutdown(socket.SHUT_WR)
+            sock.settimeout(5)
+            while sock.recv(1 << 16):
+                pass
+    except (TimeoutError, ConnectionError):
+        pass
+
+
+if __name__ == "__main__":
+    main()

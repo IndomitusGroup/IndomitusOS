@@ -3,6 +3,7 @@
     "indiedit": "included",
     "firefox": "included",
     "indi-mailbox": ["com.indomitusgroup.indimailbox", "indomitus"],
+    "indi-budget": ["com.indomitusgroup.indibudget", "indomitus"],
     "indi-pdf": ["com.indomitusgroup.indipdf", "flathub"],
     "indi-accounting": ["com.indomitusgroup.indiaccounting", "flathub"],
     "indi-database": ["com.indomitusgroup.indidatabase", "flathub"],

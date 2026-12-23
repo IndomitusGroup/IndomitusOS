@@ -1,7 +1,14 @@
 [Unit]
 Description=Create the IndomitusOS swap file
+# Swap is set up early, before basic.target. Without this line the service would
+# wait for basic.target while basic.target waits for it, and systemd breaks
+# such a loop by dropping something at random (D-Bus, for example).
+# For the same reason, don't order it after local-fs.target: /tmp waits for swap.
+DefaultDependencies=no
 RequiresMountsFor=/var
-Before=var-swap-swapfile.swap
+After=systemd-remount-fs.service
+Before=var-swap-swapfile.swap swap.target shutdown.target
+Conflicts=shutdown.target
 
 [Service]
 Type=oneshot
