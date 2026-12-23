@@ -11,10 +11,11 @@
 #     vendor drivers. It has all of Fedora's own drivers too, so other
 #     readers work as before. Built for Fedora in the COPR
 #     https://copr.fedorainfracloud.org/coprs/grahamwhiteuk/libfprint-tod
-#  2. Broadcom's proprietary driver, from one of:
-#     - Dell's .deb placed in build_files/variants/dell-driver/, repackaged as
-#       an RPM by deb2rpm.sh in a separate build stage (preferred), or
-#     - the COPR's own repackaged driver, if no .deb is supplied.
+#  2. Broadcom's proprietary driver and reader firmware, from the same COPR
+#     (libfprint-2-tod1-broadcom-cv3plus; the package without "cv3plus" is for
+#     older readers, 0a5c:5842 to 5845). To use a different version, put
+#     Dell's .deb in build_files/variants/dell-driver/: deb2rpm.sh repackages
+#     it as an RPM in a separate build stage, and it's used instead.
 set -ouex pipefail
 
 COPR=grahamwhiteuk/libfprint-tod
@@ -25,8 +26,8 @@ if (( ${#driver_rpms[@]} > 0 )); then
     echo "Using Dell's driver, repackaged from the .deb in build_files/variants/dell-driver/"
     DRIVER=("${driver_rpms[@]}")
 else
-    echo "No Dell .deb supplied; using the COPR's Broadcom driver"
-    DRIVER=(libfprint-2-tod1-broadcom)
+    echo "Using the COPR's Broadcom driver"
+    DRIVER=(libfprint-2-tod1-broadcom-cv3plus)
 fi
 
 # In one transaction, replacing Fedora's libfprint. The COPR is one person's
@@ -57,40 +58,100 @@ if [[ "${FINGERPRINT}" == yes ]]; then
     ls -l /usr/lib64/libfprint-2/tod-1/
 fi
 
-# The driver loads sensor firmware from /var/lib/fprint/fw. Image updates
-# never touch /var, so keep the firmware in /usr (updated with every image)
-# and refresh /var/lib/fprint/fw from it at each boot, on Dell computers only.
-# (The repackaged Dell driver already installs its firmware in /usr; the
-# COPR driver installs it in /var, so move it.)
-if [[ -d /var/lib/fprint/fw ]]; then
-    mkdir -p /usr/share/indomitusos/fprint-fw
-    cp -a /var/lib/fprint/fw/. /usr/share/indomitusos/fprint-fw/
-    rm -rf /var/lib/fprint/fw
+# The driver updates the reader from the firmware in
+# /var/lib/fprint/.broadcomCv3plusFW. Image updates never touch /var, so keep
+# the firmware in /usr (updated with every image) and refresh the copy in
+# /var from it at each boot, on Dell computers only. Enrolled fingerprints are
+# left alone. (The repackaged Dell driver already has its firmware in /usr;
+# the COPR's installs it in /var, so move it.)
+FW=/usr/share/indomitusos/fprint-fw
+if [[ -d /var/lib/fprint && -n "$(ls -A /var/lib/fprint)" ]]; then
+    mkdir -p "${FW}"
+    cp -a /var/lib/fprint/. "${FW}/"
+    rm -rf /var/lib/fprint
 fi
-if [[ -d /usr/share/indomitusos/fprint-fw ]]; then
-    cat > /usr/lib/systemd/system/indomitusos-fprint-fw.service <<'UNIT'
+if [[ "${FINGERPRINT}" == yes && ! -d "${FW}/.broadcomCv3plusFW" ]]; then
+    echo "::warning::The Broadcom driver has no firmware (.broadcomCv3plusFW), so the reader won't work."
+fi
+#
+# The driver also writes status files to /run and /var/log, which fprintd isn't
+# normally allowed to do, and fprintd has to stay running while the reader
+# updates. The override for that loosens fprintd's restrictions, so the same
+# boot step adds it in /run, and other computers never get it.
+FPRINTD=/usr/libexec/fprintd
+if [[ ! -x "${FPRINTD}" ]]; then
+    echo "fprintd isn't at ${FPRINTD}; update the override in $0" >&2
+    exit 1
+fi
+install -d /usr/share/indomitusos
+cat > /usr/share/indomitusos/fprintd-broadcom.conf <<CONF
+[Service]
+ExecStart=
+ExecStart=${FPRINTD} --no-timeout
+ReadWritePaths=/run /var/log
+CONF
+cat > /usr/libexec/indomitusos-fprint-fw <<'SCRIPT'
+#!/bin/bash
+# Prepares fprintd for the Broadcom fingerprint reader in Dell laptops: adds
+# its override and refreshes the reader firmware in /var from the OS image.
+# See build_files/variants/dell.sh in the IndomitusOS repository.
+set -euo pipefail
+
+DROPIN=/run/systemd/system/fprintd.service.d
+mkdir -p "${DROPIN}"
+cp /usr/share/indomitusos/fprintd-broadcom.conf "${DROPIN}/20-indomitusos-broadcom.conf"
+restorecon -R /run/systemd/system
+systemctl daemon-reload
+
+FROM=/usr/share/indomitusos/fprint-fw
+TO=/var/lib/fprint
+shopt -s nullglob dotglob
+mkdir -p "${TO}"
+for item in "${FROM}"/*; do
+    copy="${TO}/${item##*/}"
+    if ! diff -rq "${item}" "${copy}" >/dev/null 2>&1; then
+        rm -rf "${copy}"
+        cp -a "${item}" "${copy}"
+        echo "Updated ${copy}"
+    fi
+done
+restorecon -RF "${TO}"
+SCRIPT
+chmod 0755 /usr/libexec/indomitusos-fprint-fw
+cat > /usr/lib/systemd/system/indomitusos-fprint-fw.service <<'UNIT'
 [Unit]
-Description=Refresh Broadcom fingerprint firmware from the OS image
+Description=Prepare fprintd for the Broadcom fingerprint reader in Dell laptops
 Before=fprintd.service
 ConditionPathIsDirectory=/usr/share/indomitusos/fprint-fw
 ConditionFirmware=smbios-field(sys_vendor $= "Dell*")
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/mkdir -p /var/lib/fprint
-ExecStart=/usr/bin/rm -rf /var/lib/fprint/fw
-ExecStart=/usr/bin/cp -a /usr/share/indomitusos/fprint-fw /var/lib/fprint/fw
-ExecStart=/usr/sbin/restorecon -RF /var/lib/fprint
+ExecStart=/usr/libexec/indomitusos-fprint-fw
 
 [Install]
 WantedBy=multi-user.target
 UNIT
-    systemctl enable indomitusos-fprint-fw.service
-fi
+systemctl enable indomitusos-fprint-fw.service
+
+# The first start with newer firmware updates the reader before fprintd
+# reports that it's ready, which can take minutes. systemd would stop it after
+# 90 seconds, in the middle of the update; give it time instead. Has no effect
+# otherwise.
+install -d /usr/lib/systemd/system/fprintd.service.d
+cat > /usr/lib/systemd/system/fprintd.service.d/10-indomitusos-firmware-update.conf <<'CONF'
+[Service]
+TimeoutStartSec=20min
+CONF
+
+# The driver's udev rules give this group access to the reader.
+cat > /usr/lib/sysusers.d/indomitusos-controlvault.conf <<'CONF'
+u broadcom-controlvault - "Broadcom ControlVault" - -
+CONF
 
 # Optional fprintd overrides: *.conf files in
-# build_files/variants/dell-driver/fprintd.service.d/. These apply on every
-# computer, so only add one if the reader doesn't work without it.
+# build_files/variants/dell-driver/fprintd.service.d/. The one the Broadcom
+# driver needs is already added above. These apply on every computer.
 dropins=(/ctx/variants/dell-driver/fprintd.service.d/*.conf)
 if (( ${#dropins[@]} > 0 )); then
     install -d /usr/lib/systemd/system/fprintd.service.d

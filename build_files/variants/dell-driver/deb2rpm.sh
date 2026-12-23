@@ -11,9 +11,9 @@
 # Layout changes from the .deb:
 #   driver library  /usr/lib/x86_64-linux-gnu/libfprint-2/tod-1/  ->  /usr/lib64/libfprint-2/tod-1/
 #   udev rules      /lib/udev/rules.d/ or /usr/lib/udev/rules.d/  ->  /usr/lib/udev/rules.d/
-#   sensor firmware /var/lib/fprint/fw/                           ->  /usr/share/indomitusos/fprint-fw/
-#                   (copied into /var/lib/fprint/fw at every boot, because
-#                    image updates never change /var)
+#   reader firmware /var/lib/fprint/ (.broadcomCv3plusFW/)        ->  /usr/share/indomitusos/fprint-fw/
+#                   (copied into /var/lib/fprint at boot, because image
+#                    updates never change /var)
 set -euo pipefail
 
 SRC="$1"
@@ -69,10 +69,13 @@ if (( ${#rules[@]} > 0 )); then
 fi
 
 # --- Sensor firmware ------------------------------------------------------
-if [[ -d data/var/lib/fprint/fw ]]; then
-    mkdir -p stage/usr/share/indomitusos/fprint-fw
-    cp -a data/var/lib/fprint/fw/. stage/usr/share/indomitusos/fprint-fw/
+if [[ ! -d data/var/lib/fprint ]]; then
+    echo "No firmware (/var/lib/fprint) found in the .deb; the reader needs it." >&2
+    find data -type f >&2
+    exit 1
 fi
+mkdir -p stage/usr/share/indomitusos/fprint-fw
+cp -a data/var/lib/fprint/. stage/usr/share/indomitusos/fprint-fw/
 
 # --- License text ---------------------------------------------------------
 mkdir -p stage/license
@@ -91,7 +94,7 @@ echo "Files in the .deb not repackaged:"
 find data \( -type f -o -type l \) \
     ! -path '*/libfprint-2/tod-1/*' \
     ! -path '*/udev/rules.d/*' \
-    ! -path 'data/var/lib/fprint/fw/*' \
+    ! -path 'data/var/lib/fprint/*' \
     ! -path '*/doc/*' -print | sed 's|^data||' || true
 
 # --- Build the RPM --------------------------------------------------------

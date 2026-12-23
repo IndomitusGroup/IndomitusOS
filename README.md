@@ -28,18 +28,18 @@ There is one image for every computer: `ghcr.io/indomitusgroup/indomitusos`.
 
 It includes support for Dell laptops (`build_files/variants/dell.sh`), which only acts on the hardware it's for:
 
-- **Fingerprint reader:** Broadcom ControlVault 3 Plus (`lsusb` shows `0a5c:5865 Broadcom Corp. 58200`), as on the Latitude 7350. The open-source part is libfprint-tod from the [grahamwhiteuk/libfprint-tod](https://copr.fedorainfracloud.org/coprs/grahamwhiteuk/libfprint-tod) COPR, which replaces Fedora's libfprint and supports the same readers plus vendor drivers. The driver is Broadcom's proprietary one, from Dell's `.deb` (see below) or, without it, the COPR's copy. If the COPR is ever unavailable, the image is built with Fedora's libfprint and without this driver, and the boot test reports it.
+- **Fingerprint reader:** Broadcom ControlVault 3 Plus (`lsusb` shows `0a5c:5865 Broadcom Corp. 58200`), as on the Latitude 7350. The open-source part is libfprint-tod from the [grahamwhiteuk/libfprint-tod](https://copr.fedorainfracloud.org/coprs/grahamwhiteuk/libfprint-tod) COPR, which replaces Fedora's libfprint and supports the same readers plus vendor drivers. The driver and reader firmware are Broadcom's proprietary ones, from the same COPR (`libfprint-2-tod1-broadcom-cv3plus`). Older readers (`0a5c:5842` to `5845`) need a different driver, which isn't included. If the COPR is ever unavailable, the image is built with Fedora's libfprint and without this driver, and the boot test reports it.
 - **Wi-Fi:** power saving is turned off for the Intel BE200 card, in Dell computers only, because it's unreliable with it on.
 
-#### Using Dell's driver .deb
+The first time the driver starts, it may update the reader's own firmware. That can take several minutes and shouldn't be interrupted, so leave the computer on. fprintd is given 20 minutes for it instead of the usual 90 seconds.
 
-1. Copy Dell's driver package, `libfprint-2-tod1-broadcom-cv3plus_<version>_amd64.deb`, into `build_files/variants/dell-driver/`. Use the same version that works on your laptop today, and keep exactly one `.deb` there. Only the driver package is needed: the open-source library comes from the COPR, built for Fedora.
-2. If your LMDE setup needed an fprintd systemd drop-in, copy its `.conf` file into `build_files/variants/dell-driver/fprintd.service.d/`.
-3. Commit and push. The build log shows the converted RPM's file list, the libraries it needs, and anything in the `.deb` that wasn't carried over.
+On Dell computers, a boot service (`indomitusos-fprint-fw`) also lets fprintd write the driver's status files to `/run` and `/var/log`, and keeps it running instead of stopping when idle. Other computers keep fprintd's normal restrictions.
 
-`deb2rpm.sh` copies Dell's files unchanged, only moving them to Fedora's locations: the driver to `/usr/lib64/libfprint-2/tod-1/`, udev rules to `/usr/lib/udev/rules.d/`, and the sensor firmware to `/usr/share/indomitusos/fprint-fw/`, which is copied to `/var/lib/fprint/fw` at each boot. The build stops if libfprint-tod looks for drivers somewhere else.
+#### Using a different driver version
 
-Committing the `.deb` puts a proprietary file in the repository. Broadcom's license allows sharing the driver complete, unmodified and with the license text included, for use with Broadcom's own chips; read the copy in the `.deb` before you rely on that. The build stops if the `.deb` has no license text.
+Normally nothing is needed. If the COPR's driver has a problem, or Dell releases a newer one first, put Dell's `libfprint-2-tod1-broadcom-cv3plus_<version>_amd64.deb` in `build_files/variants/dell-driver/` (exactly one file). The build repackages it with `deb2rpm.sh` and uses it instead of the COPR's. Its files aren't changed, only moved: the driver to `/usr/lib64/libfprint-2/tod-1/` and the firmware to `/usr/share/indomitusos/fprint-fw/`, which is copied to `/var/lib/fprint/` at boot. The other `libfprint-2-*` packages from Debian or Ubuntu aren't needed.
+
+This puts a proprietary file in a public repository. Broadcom's license allows sharing the driver complete, unmodified and with the license text included, for use with its own chips; read the copy in the `.deb` first.
 
 Hardening packages, Mint-style defaults and the `:stable` channel come in later phases (see Roadmap).
 
@@ -104,7 +104,7 @@ sudo authselect current            # should list with-fingerprint
 
 If `with-fingerprint` isn't listed, run `sudo authselect enable-feature with-fingerprint` once. If enrollment fails with permission errors, run `sudo restorecon -RFv /var/lib/fprint`.
 
-Known issue: Fedora users with this reader report that the COPR's bundled driver version 6.0.055 hangs on some machines and Broadcom's 6.1.155 release fixes it. Supplying Dell's newer `.deb` (above) avoids this.
+To see what the driver is doing, including a firmware update: `journalctl -b -u fprintd`. If the reader isn't found or enrolling fails, check whether SELinux blocked something: `sudo journalctl -b -o cat | grep -E 'avc: +denied.*fprintd'`.
 
 ### Building locally
 

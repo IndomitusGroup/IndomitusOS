@@ -97,10 +97,11 @@ else
     warn "couldn't create a test user, so the desktop wasn't checked"
 fi
 
-if compgen -G '/usr/lib64/libfprint-2/tod-1/*.so*' >/dev/null; then
-    pass "the Dell fingerprint driver is included"
+if compgen -G '/usr/lib64/libfprint-2/tod-1/*cv3plus*.so*' >/dev/null \
+        && compgen -G '/usr/share/indomitusos/fprint-fw/.broadcomCv3plusFW/*.bin' >/dev/null; then
+    pass "the Dell fingerprint driver and its firmware are included"
 else
-    warn "the Dell fingerprint driver is missing (its COPR may be down; see the build log)"
+    warn "the Dell fingerprint driver or its firmware is missing (its COPR may be down; see the build log)"
 fi
 
 while read -r unit _; do
