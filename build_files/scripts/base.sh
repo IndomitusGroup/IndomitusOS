@@ -149,7 +149,7 @@ PACKAGES=(
     NetworkManager-adsl NetworkManager-ppp ModemManager wpa_supplicant
     mobile-broadband-provider-info wireguard-tools bluez avahi nss-mdns
     usbmuxd libimobiledevice-utils libratbag-ratbagd
-    openrgb-udev-rules oversteer-udev solaar-udev
+    openrgb-udev-rules solaar-udev
     alsa-firmware libcamera libcamera-ipa libcamera-gstreamer libcamera-tools
     pipewire-plugin-libcamera
     # Security keys
@@ -195,6 +195,10 @@ section "Settings"
 # Software installed by hand goes to /usr/local or /opt. /usr is read-only on
 # an installed system, so both live in /var, as on Fedora's Atomic desktops.
 if [[ -d /usr/local && ! -L /usr/local ]]; then
+    # Indexes that install scripts make for every folder with apps, icons or
+    # settings, even empty ones. Not anyone's files.
+    find /usr/local -type f \( -name mimeinfo.cache -o -name icon-theme.cache \
+        -o -name gschemas.compiled -o -name mime.cache -o -name ld.so.cache \) -print -delete
     if [[ -n "$(find /usr/local ! -type d -print -quit)" ]]; then
         echo "A package has put files in /usr/local, which users can't see:" >&2
         find /usr/local ! -type d >&2
@@ -204,7 +208,11 @@ if [[ -d /usr/local && ! -L /usr/local ]]; then
     ln -s ../var/usrlocal /usr/local
 fi
 if [[ -d /opt && ! -L /opt ]]; then
-    rmdir /opt          # stops the build if a package has put something there
+    if ! rmdir /opt; then
+        echo "A package has put files in /opt, which users can't see:" >&2
+        find /opt -mindepth 1 -maxdepth 2 >&2
+        exit 1
+    fi
     ln -s var/opt /opt
 fi
 {
