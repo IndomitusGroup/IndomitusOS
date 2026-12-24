@@ -242,10 +242,14 @@ printf '# IndomitusOS: see build_files/scripts/base.sh\n[Unit]\nConditionNeedsUp
 # How accounts sign in. The Dell support adds fingerprints to this.
 #
 # Part of the system's own accounts can be in /usr/lib/passwd, which is only
-# read with "altfiles" in nsswitch.conf. authselect rewrites that file, so it
-# has to know. (boot-files.sh checks the result.)
-features=(with-silent-lastlog with-mdns4)
-if grep -qE '^passwd:.*altfiles' /etc/nsswitch.conf; then features+=(with-altfiles); fi
+# read with "altfiles" in nsswitch.conf. On image systems, Fedora's authselect
+# package always turns that on and has no option for it; ask for it only where
+# there is one. (boot-files.sh checks the result.)
+options="$(authselect list-features local)"
+features=()
+for feature in with-silent-lastlog with-mdns4 with-altfiles; do
+    if grep -qx "${feature}" <<< "${options}"; then features+=("${feature}"); fi
+done
 if ! authselect current >/dev/null 2>&1; then
     authselect select local "${features[@]}" --force
 else
@@ -263,7 +267,8 @@ for unit in NetworkManager.service systemd-resolved.service systemd-oomd.service
         ModemManager.service tuned.service tuned-ppd.service \
         switcheroo-control.service fstrim.timer fwupd-refresh.timer \
         bootc-update-ca-trust.service bootc-update-crypto-policies.service; do
-    if [[ -e "/usr/lib/systemd/system/${unit}" ]]; then systemctl enable "${unit}"; fi
+    [[ -e "/usr/lib/systemd/system/${unit}" ]] || continue
+    systemctl enable "${unit}" || echo "::warning::Couldn't turn on ${unit}"
 done
 # Remote login is off until the user turns it on, and Fedora's own Flatpak
 # repository isn't used (Flathub is set up by indomitusos-flathub.service).
