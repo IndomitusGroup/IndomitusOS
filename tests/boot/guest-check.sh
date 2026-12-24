@@ -95,6 +95,25 @@ if useradd -m tester && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpa
     else
         warn "app boxes don't work: $(tail -n 2 <<< "${BOX}" | tr '\n' ' ')"
     fi
+    # Firefox is a Flatpak that installs on first boot, so give it time to download.
+    for _ in $(seq 60); do
+        flatpak info --system org.mozilla.firefox >/dev/null 2>&1 && break
+        sleep 10
+    done
+    FF="$(timeout 60 runuser -u tester -- env HOME="$(getent passwd tester | cut -d: -f6)" \
+        XDG_RUNTIME_DIR="/run/user/${uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus" \
+        flatpak run --command=sh org.mozilla.firefox -c \
+        'grep -c DisableTelemetry /app/etc/firefox/policies/policies.json; ls /usr/share/runtime/share/themes' 2>&1 </dev/null)"
+    if grep -qx 1 <<< "${FF}"; then
+        pass "Firefox installed on first boot, with IndomitusOS's privacy settings"
+    else
+        warn "Firefox isn't installed, or doesn't see its privacy settings: $(tail -n 2 <<< "${FF}" | tr '\n' ' ')"
+    fi
+    if grep -qx Indomitus-Classic <<< "${FF}"; then
+        pass "Flatpak apps can use the Indomitus Classic theme"
+    else
+        warn "Flatpak apps can't see the Indomitus Classic theme"
+    fi
     if docker --version 2>/dev/null | grep -qi podman; then
         pass "the docker command runs Podman"
     else

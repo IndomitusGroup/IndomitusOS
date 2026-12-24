@@ -2,7 +2,7 @@
     "__md5__": "",
     "pinned-apps": {
         "value": [
-            "@FIREFOX_DESKTOP@",
+            "org.mozilla.firefox.desktop:flatpak",
             "nemo.desktop",
             "org.x.velocitty.desktop",
             "io.github.kolunmi.Bazaar.desktop:flatpak"

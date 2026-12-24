@@ -47,4 +47,34 @@
     <filename>/usr/share/backgrounds/indomitusos/IndomitusOS_9.jpg</filename>
     <options>zoom</options>
   </wallpaper>
+  <wallpaper deleted="false">
+    <name>Guardian Ribbons</name>
+    <filename>/usr/share/backgrounds/indomitusos/Guardian_1_Ribbons.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Guardian Metal</name>
+    <filename>/usr/share/backgrounds/indomitusos/Guardian_2_Metal.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Guardian Hexagons</name>
+    <filename>/usr/share/backgrounds/indomitusos/Guardian_3_Hexagons.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Guardian Sunrise</name>
+    <filename>/usr/share/backgrounds/indomitusos/Guardian_4_Sunrise.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Guardian Paper</name>
+    <filename>/usr/share/backgrounds/indomitusos/Guardian_5_Paper.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Guardian Portrait</name>
+    <filename>/usr/share/backgrounds/indomitusos/Guardian_6_Portrait.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
 </wallpapers>

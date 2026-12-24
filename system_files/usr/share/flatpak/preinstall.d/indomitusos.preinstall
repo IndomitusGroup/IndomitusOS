@@ -3,6 +3,12 @@
 # they won't be reinstalled. Add more apps as extra [Flatpak Preinstall ...]
 # groups; they're installed on the next boot after an image update.
 
+# Firefox: web browser, published on Flathub by Mozilla. Its privacy settings
+# are in /etc/firefox/policies/policies.json.
+[Flatpak Preinstall org.mozilla.firefox]
+Branch=stable
+IsRuntime=false
+
 # Bazaar: software center for Flatpak apps (Flathub)
 [Flatpak Preinstall io.github.kolunmi.Bazaar]
 Branch=stable

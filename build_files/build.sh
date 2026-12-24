@@ -76,6 +76,15 @@ dnf5 -y install "${EXCLUDES[@]}" \
 WALLPAPER_LISTS="$(readlink -m /usr/share/cinnamon-background-properties)"
 install -Dm0644 /usr/share/indomitusos/wallpapers.xml "${WALLPAPER_LISTS}/indomitusos.xml"
 test -f /usr/share/cinnamon-background-properties/indomitusos.xml
+# Every wallpaper in the list has to be there.
+python3 - <<'PYEOF'
+import os, sys
+import xml.etree.ElementTree as ET
+names = [e.text for e in ET.parse("/usr/share/indomitusos/wallpapers.xml").iter("filename")]
+missing = [n for n in names if not os.path.isfile(n)]
+print(f"{len(names)} wallpapers listed")
+sys.exit(f"missing wallpapers: {missing}" if missing or not names else 0)
+PYEOF
 python3 /ctx/scripts/name-wallpaper-collection.py
 
 # Remove any that were already in the base image. (rpm -qa expands the
@@ -260,30 +269,25 @@ if systemctl list-unit-files firewalld.service >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------------------
-# 3b. Firefox as a regular package rather than a Flatpak. Inside Flatpak,
-#     Firefox can't use user namespaces, which weakens its own tab sandbox.
+# 3b. Firefox: Mozilla's own Flatpak, installed on first boot (see
+#     /usr/share/flatpak/preinstall.d/). Updates reach it without a new image
+#     or a restart, and it can't read the home folder. In exchange, Firefox's
+#     tabs can't use user namespaces, one of the layers that separate them.
 # ---------------------------------------------------------------------------
-dnf5 -y install firefox
+if rpm -q firefox >/dev/null 2>&1; then
+    dnf5 -y remove firefox
+fi
+grep -q '^\[Flatpak Preinstall org.mozilla.firefox\]' /usr/share/flatpak/preinstall.d/*.preinstall
 
-# Make it the default browser. Fedora has used both desktop file names.
-FIREFOX_DESKTOP=""
-for name in org.mozilla.firefox.desktop firefox.desktop; do
-    if [[ -f "/usr/share/applications/${name}" ]]; then FIREFOX_DESKTOP="${name}"; break; fi
-done
-test -n "${FIREFOX_DESKTOP}"
-cat > /usr/share/applications/mimeapps.list <<EOF
+# Make it the default browser (this takes effect once it's installed).
+cat > /usr/share/applications/mimeapps.list <<'EOF'
 # IndomitusOS defaults; users can change them in System Settings > Preferred Applications.
 [Default Applications]
-x-scheme-handler/http=${FIREFOX_DESKTOP}
-x-scheme-handler/https=${FIREFOX_DESKTOP}
-text/html=${FIREFOX_DESKTOP}
-application/xhtml+xml=${FIREFOX_DESKTOP}
+x-scheme-handler/http=org.mozilla.firefox.desktop
+x-scheme-handler/https=org.mozilla.firefox.desktop
+text/html=org.mozilla.firefox.desktop
+application/xhtml+xml=org.mozilla.firefox.desktop
 EOF
-
-# Pin Firefox (under its real launcher name) to new users' window list.
-GWL_DEFAULTS=/etc/skel/.config/cinnamon/spices/grouped-window-list@cinnamon.org/2.json
-sed -i "s/@FIREFOX_DESKTOP@/${FIREFOX_DESKTOP}/" "${GWL_DEFAULTS}"
-grep -q "\"${FIREFOX_DESKTOP}\"" "${GWL_DEFAULTS}"
 
 # ---------------------------------------------------------------------------
 # 3c. indiEdit, from Indomitus Group's own DNF repository. A regular package
@@ -425,16 +429,10 @@ systemctl enable indomitusos-swapfile.service var-swap-swapfile.swap
 # Authenticated time (NTS) only.
 install -m0644 /usr/share/indomitusos/chrony.conf /etc/chrony.conf
 grep -q '^authselectmode require' /etc/chrony.conf
-# Firefox privacy policies. Firefox reads only one policies file and prefers
-# /etc, so any policies Fedora ships with Firefox are merged in.
-FF_DIST_POLICIES="$(ls /usr/lib64/firefox/distribution/policies.json 2>/dev/null || true)"
-install -d /etc/firefox/policies
-if [[ -n "${FF_DIST_POLICIES}" ]]; then
-    jq -s '{policies: (.[0].policies + .[1].policies)}' \
-        "${FF_DIST_POLICIES}" /usr/share/indomitusos/firefox-policies.json > /etc/firefox/policies/policies.json
-else
-    install -m0644 /usr/share/indomitusos/firefox-policies.json /etc/firefox/policies/policies.json
-fi
+# Firefox privacy policies. The Flatpak can't read /etc; it looks for settings
+# in a folder of Flatpak's, which tmpfiles.d/indomitusos-firefox.conf points
+# at /etc/firefox, so they can still be changed there.
+install -Dm0644 /usr/share/indomitusos/firefox-policies.json /etc/firefox/policies/policies.json
 jq -e '.policies.DisableTelemetry == true' /etc/firefox/policies/policies.json
 # USBGuard is installed for the opt-in strict level only.
 systemctl disable usbguard.service 2>/dev/null || true

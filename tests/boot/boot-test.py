@@ -18,7 +18,7 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TIMEOUT = int(os.environ.get("BOOT_TEST_TIMEOUT", "2100"))
+TIMEOUT = int(os.environ.get("BOOT_TEST_TIMEOUT", "2700"))
 UNIT = "indomitus-boot-test.service"
 FIRMWARE = [("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
             ("/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd")]

@@ -1,7 +1,8 @@
 {
     "_comment": "Packages that have a better way to be installed on IndomitusOS. value: [app ID, Flatpak remote], or \"included\" for apps that are part of the system. The installer checks that an app really is available before suggesting it.",
     "indiedit": "included",
-    "firefox": "included",
+    "firefox": ["org.mozilla.firefox", "flathub"],
+    "firefox-esr": ["org.mozilla.firefox", "flathub"],
     "indi-mailbox": ["com.indomitusgroup.indimailbox", "indomitus"],
     "indi-budget": ["com.indomitusgroup.indibudget", "indomitus"],
     "indi-pdf": ["com.indomitusgroup.indipdf", "flathub"],
