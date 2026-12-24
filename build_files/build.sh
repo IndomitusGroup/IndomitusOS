@@ -471,15 +471,32 @@ systemctl --global enable indomitusos-update-notifier.timer
 # ---------------------------------------------------------------------------
 install -Dm0644 /ctx/cosign.pub /etc/pki/containers/indomitusos.pub
 
+# The policy that says which signature an image needs. Fedora's own accepts
+# anything by default, and with that bootc refuses to check signatures at all
+# ("specifies a default of insecureAcceptAnything"), so no installed system
+# could update. Here the default is to refuse, and each kind of source is then
+# allowed by name: containers from anywhere (Podman, app boxes) work as usual,
+# and only IndomitusOS images need our signature.
 POLICY=/etc/containers/policy.json
-test -f "${POLICY}"
+FEDORA_POLICY="${POLICY}"
+if [[ ! -f "${FEDORA_POLICY}" ]]; then
+    FEDORA_POLICY=/usr/share/containers/policy.json     # since Fedora 45
+fi
 jq --arg repo "${SIGNING_SCOPE}" \
-   '.transports.docker[$repo] = [{
+   '.default = [{"type": "reject"}]
+    | reduce ("docker", "docker-daemon", "docker-archive", "containers-storage",
+              "oci", "oci-archive", "dir", "atomic", "sif", "tarball") as $source
+        (.; .transports[$source][""] = [{"type": "insecureAcceptAnything"}])
+    | .transports.docker[$repo] = [{
         "type": "sigstoreSigned",
         "keyPath": "/etc/pki/containers/indomitusos.pub",
         "signedIdentity": {"type": "matchRepository"}
-    }]' "${POLICY}" > /tmp/policy.json
-install -m0644 /tmp/policy.json "${POLICY}"
+      }]' "${FEDORA_POLICY}" > /tmp/policy.json
+install -Dm0644 /tmp/policy.json "${POLICY}"
+jq -e --arg repo "${SIGNING_SCOPE}" \
+   '.default == [{"type": "reject"}]
+    and .transports.docker[$repo][0].type == "sigstoreSigned"
+    and .transports.docker[""][0].type == "insecureAcceptAnything"' "${POLICY}" >/dev/null
 
 mkdir -p /etc/containers/registries.d
 cat > /etc/containers/registries.d/indomitusos.yaml <<EOF

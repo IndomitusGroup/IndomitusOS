@@ -76,6 +76,33 @@ else
     fail "services wait for each other in a loop: $(head -n 3 <<< "${LOOPS}" | tr '\n' ' ')"
 fi
 
+# Updates, the way an installed computer gets them: point this system at the
+# published image, as the installer does, and look for an update. Then again
+# with a different signing key, which has to be refused.
+KEY=/etc/pki/containers/indomitusos.pub
+SCOPE="$(jq -r --arg key "${KEY}" '.transports.docker | to_entries[]
+    | select(.value[0].keyPath == $key).key' /etc/containers/policy.json 2>/dev/null)"
+nm-online -q -t 60
+mount -o remount,rw /sysroot
+UPDATE="$(bootc switch --mutate-in-place --enforce-container-sigpolicy --transport registry \
+    "${SCOPE}/indomitusos:latest" 2>&1 && timeout 180 bootc upgrade --check 2>&1)"
+if grep -qE '^(Update available|No changes)' <<< "${UPDATE}"; then
+    pass "checking for updates works, with the signature verified"
+    cp "${KEY}" /root/real-key.pub
+    openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl ec -pubout -out "${KEY}" 2>/dev/null
+    WRONG="$(timeout 180 bootc upgrade --check 2>&1)"
+    if grep -qE '^(Update available|No changes)' <<< "${WRONG}"; then
+        fail "an update signed with a different key was accepted"
+    else
+        pass "an update signed with a different key is refused"
+    fi
+    cat /root/real-key.pub > "${KEY}"
+elif grep -qE 'insecureAcceptAnything|policy\.json' <<< "${UPDATE}"; then
+    fail "installed systems couldn't update: $(tail -n 2 <<< "${UPDATE}" | tr '\n' ' ')"
+else
+    warn "couldn't check for updates: $(tail -n 2 <<< "${UPDATE}" | tr '\n' ' ')"
+fi
+
 # The base below the desktop (build_files/scripts/base.sh).
 if systemctl is-enabled --quiet sshd.service 2>/dev/null || systemctl is-active --quiet sshd.service sshd.socket; then
     fail "remote login (sshd) is on"
