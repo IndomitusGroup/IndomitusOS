@@ -2,7 +2,7 @@
 # this folder (no download), so it builds from the files next to this spec.
 
 Name:           indomitusos-welcome
-Version:        1.3.0
+Version:        1.4.0
 Release:        1.indomitusos%{?dist}
 Summary:        First steps, apps and help for IndomitusOS
 License:        GPL-3.0-or-later
@@ -29,6 +29,7 @@ Requires:       bootc
 Requires:       indomitusos-updates
 Requires:       indomitusos-hardening
 Requires:       indomitusos-boxes
+Requires:       indomitus-classic-theme
 
 %description
 The IndomitusOS welcome window: checks updates, the firewall, Secure Boot,
@@ -64,6 +65,9 @@ desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-welco
 %{_datadir}/icons/hicolor/128x128/apps/indomitusos-welcome.png
 
 %changelog
+* Wed Dec 23 2026 IndomitusOS <hello@indomitusgroup.com> - 1.4.0-1.indomitusos
+- Classic look switch
+
 * Tue Dec 22 2026 IndomitusOS <hello@indomitusgroup.com> - 1.3.0-1.indomitusos
 - indiMailbox installs from Indomitus Group's Flatpak repository; indiEdit opens
 - App boxes page

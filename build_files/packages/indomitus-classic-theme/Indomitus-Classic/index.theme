@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=Indomitus Classic
+Comment=A touch of 1990s nostalgia: pinstriped title bars, bevelled grey buttons and lavender scroll bars
+Encoding=UTF-8
+
+[X-GNOME-Metatheme]
+GtkTheme=Indomitus-Classic
+ButtonLayout=close:minimize,maximize

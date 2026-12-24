@@ -1,0 +1,108 @@
+#!/usr/bin/python3
+"""Turns IndomitusOS's Classic look on or off for the current user.
+
+  indomitus-classic on       switch to it, remembering the settings it changes
+  indomitus-classic off      put those settings back
+  indomitus-classic status   say "on" or "off"
+  indomitus-classic tidy     if another theme was picked in System Settings,
+                             put the rest back too (run at login)
+"""
+import json
+import os
+import sys
+
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+NAME = "Indomitus-Classic"
+INTERFACE = "org.cinnamon.desktop.interface"
+SETTINGS = [
+    # schema, key, value while the Classic look is on
+    (INTERFACE, "gtk-theme", NAME),
+    ("org.cinnamon.theme", "name", NAME),
+    ("org.cinnamon.desktop.wm.preferences", "theme", NAME),
+    ("org.cinnamon.desktop.wm.preferences", "button-layout", "close:minimize,maximize"),
+    (INTERFACE, "gtk-overlay-scrollbars", False),
+    # Flatpak apps, and apps that follow the system's light or dark choice.
+    ("org.gnome.desktop.interface", "gtk-theme", NAME),
+    ("org.gnome.desktop.interface", "color-scheme", "prefer-light"),
+    ("org.x.apps.portal", "color-scheme", "prefer-light"),
+]
+SAVED = os.path.join(GLib.get_user_config_dir(), "indomitusos", "classic-look.json")
+
+
+def settings():
+    """Each setting this computer has: (schema.key, Gio.Settings, key, Classic value)."""
+    source = Gio.SettingsSchemaSource.get_default()
+    for schema, key, value in SETTINGS:
+        found = source.lookup(schema, True)
+        if found and found.has_key(key):
+            yield f"{schema} {key}", Gio.Settings.new(schema), key, value
+
+
+def variant(value):
+    return GLib.Variant("b", value) if isinstance(value, bool) else GLib.Variant("s", value)
+
+
+def is_on():
+    return Gio.Settings.new(INTERFACE).get_string("gtk-theme") == NAME
+
+
+def saved():
+    try:
+        with open(SAVED) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def turn_on():
+    # Values the user never changed are saved as null, so turning the look off
+    # returns them to IndomitusOS's defaults, even if those change later.
+    before = {}
+    for name, store, key, value in settings():
+        own = store.get_user_value(key)
+        own = own.unpack() if own is not None else None
+        before[name] = None if own == value else own
+    if not saved():
+        os.makedirs(os.path.dirname(SAVED), exist_ok=True)
+        with open(SAVED, "w") as f:
+            json.dump(before, f, indent=1)
+    for _name, store, key, value in settings():
+        store.set_value(key, variant(value))
+    Gio.Settings.sync()
+
+
+def put_back():
+    before = saved()
+    for name, store, key, value in settings():
+        # Something the user changed since is theirs.
+        if store.get_value(key).unpack() != value:
+            continue
+        if before.get(name) is None:
+            store.reset(key)
+        else:
+            store.set_value(key, variant(before[name]))
+    Gio.Settings.sync()
+    if os.path.exists(SAVED):
+        os.remove(SAVED)
+
+
+def main():
+    action = sys.argv[1] if len(sys.argv) == 2 else ""
+    if action == "on":
+        turn_on()
+    elif action == "off":
+        put_back()
+    elif action == "tidy":
+        if saved() and not is_on():
+            put_back()
+    elif action == "status":
+        print("on" if is_on() else "off")
+    else:
+        sys.exit(__doc__.strip())
+
+
+if __name__ == "__main__":
+    main()

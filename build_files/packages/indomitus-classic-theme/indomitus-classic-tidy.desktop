@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Classic look clean-up
+Comment=After another theme is picked, returns the window buttons and scroll bars to normal
+Exec=indomitus-classic tidy
+OnlyShowIn=X-Cinnamon;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

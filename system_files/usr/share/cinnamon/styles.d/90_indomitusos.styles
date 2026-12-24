@@ -279,6 +279,21 @@
                     "color": "#898b91"
                 }
             ]
+        },
+        {
+            "name": "Indomitus Classic",
+            "default": "light",
+            "light": [
+                {
+                    "name": "Classic",
+                    "gtk": "Indomitus-Classic",
+                    "icons": "Mint-Y-Cyan",
+                    "cinnamon": "Indomitus-Classic",
+                    "cursor": "Bibata-Modern-Classic",
+                    "color": "#9999cc",
+                    "default": "true"
+                }
+            ]
         }
     ]
 }

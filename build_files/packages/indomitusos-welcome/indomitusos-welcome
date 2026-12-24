@@ -160,6 +160,12 @@ def auto_download_on():
                for line in (read_file(UPDATES_CONF) or "").splitlines())
 
 
+def classic_on():
+    """Whether the Classic look (indomitus-classic-theme) is in use."""
+    code, out, _err = run(["indomitus-classic", "status"])
+    return code == 0 and out.strip() == "on"
+
+
 def update_status():
     try:
         return json.loads(read_file(UPDATES_STATUS) or "{}")
@@ -262,6 +268,8 @@ class Row(Gtk.ListBoxRow):
         grid = Gtk.Grid(column_spacing=12, row_spacing=2)
         grid.set_border_width(12)
         image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DND)
+        # Without this, icons a theme has only in one big size are shown that big.
+        image.set_pixel_size(32)
         grid.attach(image, 0, 0, 1, 2)
         t = Gtk.Label(xalign=0, hexpand=True)
         t.set_markup(f"<b>{GLib.markup_escape_text(title)}</b>")
@@ -544,7 +552,33 @@ class WelcomeWindow(Gtk.ApplicationWindow):
                        None if syncthing_enabled() else _("Turn on"),
                        self.on_enable_syncthing)
         lb.add(sync_row)
+
+        on = classic_on()
+        self.classic_row = Row("preferences-desktop-theme-symbolic", _("Classic look"), self.classic_text(on))
+        self.classic_switch = Gtk.Switch(active=on, valign=Gtk.Align.CENTER)
+        self.classic_switch.connect("state-set", self.on_classic_set)
+        self.classic_row.get_child().attach(self.classic_switch, 3, 0, 1, 2)
+        lb.add(self.classic_row)
         return scroller
+
+    def on_classic_set(self, switch, state):
+        """Switch the Classic look; it's instant and only for this user."""
+        _code, _out, err = run(["indomitus-classic", "on" if state else "off"])
+        ok = classic_on() == state
+        if ok:
+            self.classic_row.status.set_text(self.classic_text(state))
+        else:
+            self.classic_row.status.set_text(_("That didn't work: {error}").format(error=last_line(err)))
+        switch.set_state(state if ok else not state)
+        return True
+
+    @staticmethod
+    def classic_text(on):
+        if on:
+            return _("On. Turn it off to go back to the look you had. Apps that were "
+                     "already open change when you reopen them.")
+        return _("A bit of 1990s nostalgia: pinstriped title bars, bevelled buttons and "
+                 "the close button on the left. Newer GNOME-style apps keep their own look.")
 
     def on_auto_download_set(self, switch, state):
         """Ask for the administrator password and change the setting."""
