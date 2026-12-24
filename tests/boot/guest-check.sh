@@ -56,6 +56,13 @@ else
     fail "the firewall is off or has open ports: $(tr '\n' ' ' <<< "${UFW}")"
 fi
 
+KERNELS="$(ls /usr/lib/modules)"
+if [[ "${KERNELS}" == "$(uname -r)" ]]; then
+    pass "the image has one kernel, and it's running"
+else
+    fail "kernels in the image: $(tr '\n' ' ' <<< "${KERNELS}"); running: $(uname -r)"
+fi
+
 if bootc status >/dev/null 2>&1; then
     pass "the update system (bootc) works"
 else
@@ -69,7 +76,30 @@ else
     fail "services wait for each other in a loop: $(head -n 3 <<< "${LOOPS}" | tr '\n' ' ')"
 fi
 
+# The base below the desktop (build_files/scripts/base.sh).
+if systemctl is-enabled --quiet sshd.service 2>/dev/null || systemctl is-active --quiet sshd.service sshd.socket; then
+    fail "remote login (sshd) is on"
+else
+    pass "remote login (sshd) is off"
+fi
+if [[ -z "$(find /etc/machine-id -size 33c 2>/dev/null)" ]]; then
+    fail "the system has no machine ID of its own"
+fi
+for account in root lightdm polkitd; do
+    getent passwd "${account}" >/dev/null || fail "the system account ${account} doesn't exist"
+done
+
 # --- Reported, but doesn't stop publishing --------------------------------
+for unit in systemd-resolved chronyd tuned cups.socket avahi-daemon ModemManager systemd-oomd; do
+    systemctl is-active --quiet "${unit}" || warn "${unit} isn't running"
+done
+if [[ "$(readlink -m /etc/resolv.conf)" != /run/systemd/resolve/* ]]; then
+    warn "/etc/resolv.conf isn't managed by systemd-resolved: $(stat -c '%F, %s bytes' /etc/resolv.conf 2>&1)"
+fi
+LISTENING="$(ss -Hltunp 2>/dev/null | awk '$5 !~ /^(127\.|\[::1\])/ { print $1, $5, $7 }' | tr '\n' ';')"
+pass "programs listening, all behind the firewall: ${LISTENING:-none}"
+swapon --show=NAME --noheadings | grep zram >/dev/null || warn "compressed swap (zram) isn't in use"
+
 # Signs in as a throwaway user to see the desktop itself.
 if useradd -m tester && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpasswd; then
     restorecon -R "$(getent passwd tester | cut -d: -f6)" 2>/dev/null

@@ -13,6 +13,14 @@ FEDORA_VERSION="${FEDORA_VERSION:-45}"
 IMAGE_VARIANT="${IMAGE_VARIANT:-main}"
 
 # ---------------------------------------------------------------------------
+# 0. Everything a desktop needs below the desktop itself, on Fedora's bare
+#    bootable image: newest packages and kernel, hardware support, networking,
+#    sound, printing, codecs, Flatpak. First, so that it can't overwrite any of
+#    our own files.
+# ---------------------------------------------------------------------------
+/ctx/scripts/base.sh
+
+# ---------------------------------------------------------------------------
 # 1. Config files from the repo's system_files/ folder
 # ---------------------------------------------------------------------------
 cp -avf /ctx/system_files/. /
@@ -444,7 +452,7 @@ systemctl disable usbguard.service 2>/dev/null || true
 #     computer by itself, so it's masked.
 # ---------------------------------------------------------------------------
 for unit in bootc-fetch-apply-updates.timer rpm-ostreed-automatic.timer \
-            uupd.timer ublue-update.timer flatpak-system-update.timer; do
+            flatpak-system-update.timer; do
     # (Checked by file: "systemctl cat" needs a running systemd.)
     if [[ -e "/usr/lib/systemd/system/${unit}" ]]; then
         systemctl disable "${unit}" || true
@@ -473,6 +481,7 @@ jq --arg repo "${SIGNING_SCOPE}" \
     }]' "${POLICY}" > /tmp/policy.json
 install -m0644 /tmp/policy.json "${POLICY}"
 
+mkdir -p /etc/containers/registries.d
 cat > /etc/containers/registries.d/indomitusos.yaml <<EOF
 docker:
   ${SIGNING_SCOPE}:
@@ -575,5 +584,8 @@ if [[ -n "${loops}" ]]; then
     echo "${loops}" >&2
     exit 1
 fi
+
+# The files the computer starts from. After everything that installs packages.
+/ctx/scripts/boot-files.sh
 
 dnf5 clean all

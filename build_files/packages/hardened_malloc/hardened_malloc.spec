@@ -9,6 +9,8 @@
 # tune it to the build machine's processor.
 #
 # Flatpak apps aren't affected: they run on their own runtime's libraries.
+#
+# upstream-check: branch
 
 %global commit d84693b1e0cf48f1308d672da9824205a967d97b
 

@@ -15,3 +15,6 @@ disable smartd.service
 disable usbguard.service
 disable bootc-fetch-apply-updates.timer
 disable rpm-ostreed-automatic.timer
+disable sshd.service
+disable sshd.socket
+disable flatpak-add-fedora-repos.service

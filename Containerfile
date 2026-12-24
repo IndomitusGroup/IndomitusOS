@@ -1,4 +1,4 @@
-# IndomitusOS — a hardened, curated-rolling Cinnamon desktop built on Fedora Atomic.
+# IndomitusOS — a hardened, curated-rolling Cinnamon desktop built on Fedora.
 #
 # The Fedora release is pinned on purpose. Moving to the next release is a
 # deliberate decision: change FEDORA_VERSION, let CI build it, test it, then ship.
@@ -29,11 +29,10 @@ RUN mkdir -p /out && \
         /src/deb2rpm.sh /src /out; \
     fi
 
-# Base image: Universal Blue's "base" — Fedora Atomic with codecs and hardware
-# fixes, and no desktop environment, so there is nothing to strip out.
-# If the build can't find this tag, check the available tags at
-# https://github.com/orgs/ublue-os/packages and use the matching one.
-FROM ghcr.io/ublue-os/base-main:${FEDORA_VERSION}
+# Base image: Fedora's own bare bootable image, rebuilt every day and made for
+# building systems like this one. It starts and updates itself, and has little
+# else; build_files/scripts/base.sh adds what a desktop needs.
+FROM quay.io/fedora/fedora-bootc:${FEDORA_VERSION}
 
 ARG FEDORA_VERSION
 # "main" is the image everyone uses. Reserved for hardware support that can't

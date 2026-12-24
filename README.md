@@ -1,6 +1,6 @@
 # IndomitusOS
 
-IndomitusOS is a hardened, curated-rolling Cinnamon desktop built as a signed bootable container image on Fedora Atomic. Updates arrive as a complete, tested image and can be rolled back from the boot menu.
+IndomitusOS is a hardened, curated-rolling Cinnamon desktop built as a signed bootable container image on Fedora. Updates arrive as a complete, tested image and can be rolled back from the boot menu.
 
 This repository builds the image. It started from Universal Blue's [image-template](https://github.com/ublue-os/image-template).
 
@@ -8,7 +8,7 @@ This repository builds the image. It started from Universal Blue's [image-templa
 
 | Area | Included |
 |---|---|
-| Base | Universal Blue `base-main` (Fedora Atomic with codecs, no desktop), Fedora 45 |
+| Base | Fedora's own bare bootable image, `quay.io/fedora/fedora-bootc:45`, which Fedora rebuilds daily. `build_files/scripts/base.sh` adds what a desktop needs under it: the newest packages and kernel, hardware support and firmware, networking, sound, printing, Flatpak, containers, and video and audio codecs from [negativo17](https://negativo17.org/). It checks that all of it is there and stops the build if something is missing |
 | Desktop | Cinnamon 6.8, Wayland session by default, X11 session still available |
 | Login | LightDM with slick-greeter, the same login screen Linux Mint uses, and Mint's Login Window settings app (lightdm-settings) |
 | Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Fifteen wallpapers, nine with the IndomitusOS shield and six with Indomitus Group's winged guardian (`system_files/usr/share/backgrounds/indomitusos/`, IndomitusOS 1 by default, also on the login screen), replace Fedora's. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Pinned to the dock for new users: Firefox, indiMailbox, Files, LibreOffice Writer and Calc, Document Viewer, Pix, indiEdit, Velocitty, Bazaar, System Settings and System Monitor; the ones installed on first boot appear as they arrive (`build_files/scripts/dock-defaults.py`). Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it |
@@ -187,6 +187,8 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | superlight | 1.0.11 | XApp system monitor; not in Fedora 45 |
 | unfold | 1.0.8 | XApp archive manager (uses Fedora's 7zip, and bsdtar for rar through `unfold-rar.patch`, since Fedora's 7zip leaves rar out); not in Fedora 45 |
 
+Every Monday, **Check for new app versions** (`.github/workflows/check-upstream.yml`) compares these with the original projects and looks up known security problems in the versions used here. When it finds something, it opens a GitHub issue, and closes it once everything is current. Packages held back on purpose have an `# upstream-check:` comment in their spec.
+
 To update one, change `Version` and `commit` in its spec and add a changelog entry. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
 
 ## App boxes
@@ -229,6 +231,16 @@ The installer's **Automatic** partitioning takes its default filesystem from the
 
 Hibernation isn't supported: with Secure Boot on, the kernel's lockdown mode disables it.
 
+## How updates reach users
+
+1. Every day at 10:05 UTC (GitHub often starts it hours later), **Build container image** rebuilds everything with the newest Fedora packages, kernel included, even if Fedora's own base image is late.
+2. The image has to boot to the login screen in a virtual machine. If it doesn't, nothing is published and everyone keeps the last working version.
+3. Installed systems check every 6 hours. Flatpak apps update separately, straight from Flathub or our own Flatpak repository.
+
+**Urgent fix:** Actions → Build container image → Run workflow.
+
+**If something stalls:** a check on the Indomitus server (`indomitusos-watch`, daily) sends an email when the published image or its base gets too old, or when GitHub has switched off the daily build, which it does after 60 days without activity in the repository. `sudo indomitusos-watch --status` shows the current state.
+
 ## Moving to a new Fedora release
 
 Change `FEDORA_VERSION` in the `Containerfile`, push, test the build, then let it ship. Nothing moves to a new Fedora release until you do this.
@@ -258,7 +270,8 @@ Change `FEDORA_VERSION` in the `Containerfile`, push, test the build, then let i
 | Crash dumps | Not stored |
 
 **No open ports:** nothing can connect in until the user allows it in Gufw or with `sudo ufw allow`.
-This includes SSH and network discovery (mDNS and UPnP), which Fedora's ufw allows. If printers or other
+This includes SSH and network discovery (mDNS and UPnP), which Fedora's ufw allows. The SSH server is
+also off: `sudo systemctl enable --now sshd` turns it on, and `sudo ufw allow ssh` lets others reach it. If printers or other
 devices aren't found automatically, `sudo ufw allow mDNS` turns discovery on.
 
 **Strict level (opt-in, per computer):** `sudo indomitusos-security strict on`, or the Security level

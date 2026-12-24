@@ -11,11 +11,10 @@
       "automerge": true,
       "matchUpdateTypes": ["pin", "pinDigest"]
     },
-    // This prevents the default demo image used in ublue-os/image-template
-    // from being pinned as it serves no purpose there
+    // Never pin the base image: every build should get Fedora's newest one
     {
       "matchDatasources": ["docker"],
-      "matchPackageNames": ["ghcr.io/ublue-os/bazzite"],
+      "matchPackageNames": ["quay.io/fedora/fedora-bootc"],
       "pinDigests": false
     },
     {

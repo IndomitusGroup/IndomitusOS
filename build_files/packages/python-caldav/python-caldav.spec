@@ -4,6 +4,7 @@
 # Pinned to the 1.x series on purpose: that's what Linux Mint ships with
 # Clockenstein, and Clockenstein uses calendar.date_search(), which caldav
 # 2.x deprecates and 3.x changes.
+# upstream-check: series 1
 
 %global pypi_name caldav
 

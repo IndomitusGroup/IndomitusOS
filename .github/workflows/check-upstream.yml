@@ -1,0 +1,32 @@
+---
+# Looks once a week for new versions of, and known security problems in, the
+# apps IndomitusOS builds itself (build_files/packages/). Keeps one issue open
+# while there's something to do. See .github/scripts/check-upstream.py.
+name: Check for new app versions
+
+on:
+  schedule:
+    - cron: '35 12 * * 1'  # Mondays, 12:35 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  check:
+    name: Check for new app versions
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Compare versions and update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSIGNEE: mattmilano
+        run: python3 .github/scripts/check-upstream.py --issue
