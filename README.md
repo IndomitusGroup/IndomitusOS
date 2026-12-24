@@ -181,7 +181,7 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | sticky | 1.36 | Mint's sticky notes; not in Fedora 45 |
 | xepub | 1.0.9 | XApp e-book reader; not in Fedora 45 |
 | superlight | 1.0.11 | XApp system monitor; not in Fedora 45 |
-| unfold | 1.0.8 | XApp archive manager (uses Fedora's 7zip); not in Fedora 45 |
+| unfold | 1.0.8 | XApp archive manager (uses Fedora's 7zip, and bsdtar for rar through `unfold-rar.patch`, since Fedora's 7zip leaves rar out); not in Fedora 45 |
 
 To update one, change `Version` and `commit` in its spec and add a changelog entry. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
 
