@@ -28,7 +28,7 @@ next-applet-id=16
 # Makes the panels see-through when no window is maximized.
 enabled-extensions=['transparent-panels@germanfr']
 
-# Desktop and lock screen wallpaper. All nine are in System Settings >
+# Desktop and lock screen wallpaper. They're all in System Settings >
 # Backgrounds (listed by /usr/share/indomitusos/wallpapers.xml, which build.sh puts in place).
 [org.cinnamon.desktop.background]
 picture-uri='file:///usr/share/backgrounds/indomitusos/IndomitusOS_1.jpg'

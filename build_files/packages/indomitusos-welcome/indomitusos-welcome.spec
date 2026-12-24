@@ -3,7 +3,7 @@
 
 Name:           indomitusos-welcome
 Version:        1.4.0
-Release:        1.indomitusos%{?dist}
+Release:        2.indomitusos%{?dist}
 Summary:        First steps, apps and help for IndomitusOS
 License:        GPL-3.0-or-later
 URL:            https://github.com/IndomitusGroup/IndomitusOS
@@ -65,6 +65,9 @@ desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-welco
 %{_datadir}/icons/hicolor/128x128/apps/indomitusos-welcome.png
 
 %changelog
+* Thu Dec 24 2026 IndomitusOS <hello@indomitusgroup.com> - 1.4.0-2.indomitusos
+- LibreOffice now comes with IndomitusOS, so it's no longer a suggestion
+
 * Wed Dec 23 2026 IndomitusOS <hello@indomitusgroup.com> - 1.4.0-1.indomitusos
 - Classic look switch
 

@@ -527,6 +527,18 @@ if (( ${#leftover[@]} > 0 )); then
     exit 1
 fi
 
+# Folders packages keep under /var/cache and /var/log. The build has temporary
+# storage over both, so they'd be missing from the image; create them at boot.
+/ctx/scripts/package-var-dirs.sh > /tmp/indomitusos-package-dirs.conf
+install -m 0644 /tmp/indomitusos-package-dirs.conf /usr/lib/tmpfiles.d/indomitusos-package-dirs.conf
+echo "Folders created at boot:"
+cat /usr/lib/tmpfiles.d/indomitusos-package-dirs.conf
+# The login screen's is the one we know SELinux complains about.
+systemd-tmpfiles --cat-config | grep '^d /var/cache/lightdm ' >/dev/null
+
+# Apps pinned to the dock, and showing them once the Flatpaks are installed.
+python3 /ctx/scripts/dock-defaults.py
+
 # Compile GSettings schemas so IndomitusOS's defaults
 # (/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override) take effect.
 glib-compile-schemas /usr/share/glib-2.0/schemas

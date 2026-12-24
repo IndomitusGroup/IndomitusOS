@@ -191,6 +191,9 @@ def delete_box(box, log=print):
 
 def terminal_command(box, folder=None):
     folder = folder if folder and os.path.isdir(folder) else HOME
+    # /home is a link to /var/home. Use the usual name, so the prompt shows ~.
+    if f"{folder}/".startswith(f"/var{HOME}/"):
+        folder = folder[len("/var"):]
     return ["velocitty", "--working-directory", folder, "--title", title(box),
             "--", "distrobox", "enter", box]
 

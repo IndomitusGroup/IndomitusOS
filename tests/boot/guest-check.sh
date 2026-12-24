@@ -84,6 +84,14 @@ if useradd -m tester && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpa
     fi
     shot desktop
 
+    PROMPT="$(runuser -u tester -- env HOME=/home/tester bash -c \
+        'cd /var/home/tester && exec bash -ic '"'"'p="\w"; echo "${p@P}"'"'" 2>/dev/null </dev/null | tail -n 1)"
+    if [[ "${PROMPT}" == "~" ]]; then
+        pass "the terminal prompt shows the home folder as ~"
+    else
+        warn "the terminal prompt shows the home folder as ${PROMPT:-nothing}"
+    fi
+
     # App boxes, the way a user would: set up a box, install a program with
     # apt, and run it from the system. Needs to download about 200 MB.
     uid="$(id -u tester)"
@@ -157,6 +165,12 @@ done < <(systemctl list-units --failed --plain --no-legend)
 
 swapon --show=NAME --noheadings | grep swapfile >/dev/null \
     || warn "the swap file isn't in use"
+
+if [[ "$(stat -c %C /var/cache/lightdm 2>/dev/null)" == *:xdm_var_lib_t:* ]]; then
+    pass "the login screen's cache folder exists, with its SELinux label"
+else
+    warn "the login screen's cache folder is missing or mislabeled: $(stat -c '%C %a' /var/cache/lightdm 2>&1)"
+fi
 
 # SELinux denials on this first boot, each distinct one once.
 while read -r count line; do

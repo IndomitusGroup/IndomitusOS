@@ -36,11 +36,6 @@
     ],
     "recommended": [
         {
-            "id": "org.libreoffice.LibreOffice",
-            "name": "LibreOffice",
-            "summary": "Office suite: documents, spreadsheets and presentations"
-        },
-        {
             "id": "org.keepassxc.KeePassXC",
             "name": "KeePassXC",
             "summary": "Password manager that keeps your passwords in a file you control"

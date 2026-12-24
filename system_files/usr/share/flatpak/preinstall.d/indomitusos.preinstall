@@ -47,3 +47,9 @@ IsRuntime=false
 [Flatpak Preinstall com.indomitusgroup.indimailbox]
 Branch=stable
 IsRuntime=false
+
+# LibreOffice: documents, spreadsheets and presentations. By far the biggest
+# of these, so it's last. Writer and Calc are pinned to the dock.
+[Flatpak Preinstall org.libreoffice.LibreOffice]
+Branch=stable
+IsRuntime=false
