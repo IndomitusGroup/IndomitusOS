@@ -192,13 +192,25 @@ Every Monday, **Check for new app versions** (`.github/workflows/check-upstream.
 
 To update one, change `Version` and `commit` in its spec and add a changelog entry. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
 
+## Software
+
+**Software** (`build_files/packages/indomitusos-store/`) is one store for apps from Flathub, Fedora, Debian and Ubuntu. It's a preview: Bazaar stays the main store until this one does everything Bazaar does.
+
+- **One entry per app.** The same app from several places is shown once, with the best source chosen: a Flatpak, then Fedora, then Ubuntu's own supported packages, then Debian, then Ubuntu's community packages. People can pick another.
+- **Boxes stay out of sight.** An app from a repository goes into that repository's app box, which is set up on the first install. All apps from the same place share one box.
+- **The list ships in the image.** `build-catalog.py` makes it in every build from what the repositories publish, checked against their signatures, so searching works offline and tells no one what you search for. If a repository can't be reached, the build shows a warning and leaves its apps out. Flathub's list is Flatpak's own. Screenshots are only downloaded when an app's page is opened.
+- **Some apps are hidden or marked.** `rules.json` lists what's hidden: disk tools, drivers, VPNs and parts of other desktops, which can't work from a box. Apps with a driver or background service say so on their page. The apps on the front page are in the same file.
+- **In the terminal:** `indomitusos-store --stats`, `--search WORDS` and `--install SOURCE NAME`.
+
+When a box moves to a new release in `boxes.json`, change it in `build-catalog.py` too.
+
 ## App boxes
 
 Software that isn't on Flathub runs in app boxes: Distrobox containers, run by Podman without administrator rights. The `indomitusos-boxes` package (`build_files/packages/indomitusos-boxes/`) hides the container part:
 
 - **Double-click a `.deb` or `.rpm`** to install it in the Ubuntu or Fedora box and add it to the menu. The window suggests the Flatpak when there is one (`flatpaks.json`), and warns about packages with drivers or background services, which can't work from a box.
 - **`apt install NAME`** and **`dnf install NAME`** work in the terminal, with or without `sudo` for apt. Programs they add can be run from the system directly. A command the system, another box or the user already has is never replaced; `indomitusos-box run BOX COMMAND` runs the box's own copy. If an image update later adds a command a box provides, the box's is put aside at the next login, and comes back if the system loses it again (after a rollback, say).
-- **Ready-made boxes** are in Welcome > App boxes and in `boxes.json`: Ubuntu apps, Fedora apps, and Development tools (Rust, Node.js 24, Python, C/C++, GTK and Tauri libraries on Debian 13).
+- **Ready-made boxes** are in Welcome > App boxes and in `boxes.json`: Ubuntu apps, Fedora apps, Debian apps, and Development tools (Rust, Node.js 24, Python, C/C++, GTK and Tauri libraries on Debian 13).
 - **Updates:** boxes are checked daily, with a notification, or updated automatically if the user turns that on. Not on metered connections. A box that can't be checked is reported as such, with a notification after three failed days or the first failed automatic update.
 - **Terminals:** each box has a menu entry, and right-clicking in a folder offers Open in Box.
 - **Docker:** `docker` and `docker compose` run Podman. Welcome has a switch for tools that connect to Docker's socket.

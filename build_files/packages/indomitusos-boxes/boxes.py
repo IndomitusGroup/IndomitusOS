@@ -359,6 +359,25 @@ def install_file(info, log=print):
     return export_package(box, kind, info["package"], log)
 
 
+def install_package(box, package, log=print):
+    """Install a package from a box's own repositories and add it to the menu.
+    Its updates arrive with the box's."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]*", package):
+        raise BoxError("That isn't a valid package name.")
+    kind = recipes().get(box, {}).get("kind", "deb")
+    ensure_box(box, log)
+    log(f"Installing {package}…")
+    if kind == "deb":
+        stream(enter(box, "sudo", "apt-get", "update", "-q"), log)
+        cmd = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-q",
+               "-o", "DPkg::Lock::Timeout=300", package]   # an update of the box may be running
+    else:
+        cmd = ["dnf", "install", "-y", package]
+    if stream(enter(box, "sudo", *cmd), log) != 0:
+        raise BoxError(f"{package} didn't install. The details show what went wrong.")
+    return export_package(box, kind, package, log)
+
+
 def host_has(command):
     """True if the system itself has this command (exported ones don't count)."""
     path = os.pathsep.join(p for p in os.environ.get("PATH", "/usr/bin").split(os.pathsep)
@@ -438,8 +457,9 @@ def export_package(box, kind, package, log=print):
     script = "".join(f"distrobox-export --app {shlex.quote(f)} --export-label none\n" for f in launchers)
     script += "".join(f"distrobox-export --bin {shlex.quote(c)} --export-path {shlex.quote(BIN_DIR)}\n"
                       for c in commands)
+    said = []
     if script:
-        stream(enter(box, "sh", "-c", script), lambda _line: None)
+        stream(enter(box, "sh", "-c", script), said.append)
 
     app = {"package": package, "version": installed_version(box, kind, package) or "", "kind": kind,
            "source_launchers": launchers, "launchers": [], "commands": [], "name": package}
@@ -455,6 +475,10 @@ def export_package(box, kind, package, log=print):
     save_json(APPS_FILE, apps)
     if app["launchers"]:
         log(f"{app['name']} is in the menu.")
+    elif launchers:
+        for line in said[-5:]:
+            log(line)
+        log(f"{package} is installed, but couldn't be added to the menu.")
     if app["commands"]:
         log("New commands: " + ", ".join(app["commands"]))
     for why, names in taken.items():
@@ -514,7 +538,8 @@ def remove_app(box, package, log=print):
     app = load_json(APPS_FILE, {}).get(box, {}).get(package)
     kind = app["kind"] if app else recipes().get(box, {}).get("kind", "deb")
     forget_app(box, package)
-    tool = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "remove", "-y", "--autoremove"] \
+    tool = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "remove", "-y", "--autoremove",
+            "-o", "DPkg::Lock::Timeout=300"] \
         if kind == "deb" else ["dnf", "remove", "-y"]
     if stream(enter(box, "sudo", *tool, package), log) != 0:
         raise BoxError(f"{package} couldn't be removed.")

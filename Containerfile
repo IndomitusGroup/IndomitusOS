@@ -29,6 +29,16 @@ RUN mkdir -p /out && \
         /src/deb2rpm.sh /src /out; \
     fi
 
+# The app catalog for Software: the apps in Fedora's, Debian's and Ubuntu's
+# repositories, each checked against its signature. A source that can't be
+# reached is left out of this image with a warning.
+FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS app-catalog
+COPY build_files/packages/indomitusos-boxes /src/indomitusos-boxes
+COPY build_files/packages/indomitusos-store /src/indomitusos-store
+RUN mkdir -p /out && \
+    dnf -y install python3-pyyaml gnupg2 ubu-keyring debian-keyring appstream-data && \
+    python3 /src/indomitusos-store/build-catalog.py /out
+
 # Base image: Fedora's own bare bootable image, rebuilt every day and made for
 # building systems like this one. It starts and updates itself, and has little
 # else; build_files/scripts/base.sh adds what a desktop needs.
@@ -42,6 +52,7 @@ ARG IMAGE_VARIANT=main
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=packages,source=/out,target=/local-rpms \
     --mount=type=bind,from=dell-driver,source=/out,target=/driver-rpms \
+    --mount=type=bind,from=app-catalog,source=/out,target=/app-catalog \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \

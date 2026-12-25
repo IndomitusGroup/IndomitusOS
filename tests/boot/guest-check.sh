@@ -179,7 +179,7 @@ if useradd -m tester && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpa
     TRIED=0
     for app in pix xed xreader xviewer nemo velocitty indiedit superlight clockenstein-calendar bulky \
             sticky thingy unfold xepub webapp-manager clockenstein-clocks gufw cinnamon-settings \
-            indomitusos-welcome; do
+            indomitusos-welcome indomitusos-store; do
         if ! command -v "${app}" >/dev/null; then BROKEN+=("${app} (not installed)"); continue; fi
         TRIED=$((TRIED + 1))
         timeout --kill-after=3 8 runuser -u tester -- env -i "${SESSION[@]}" "${app}" \
@@ -210,6 +210,27 @@ if useradd -m tester && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpa
     else
         warn "app boxes don't work: $(tail -n 2 <<< "${BOX}" | tr '\n' ' ')"
     fi
+    # Software: every repository's apps are listed, and one from each installs
+    # and is in the menu. Sets up two more boxes.
+    HOME_DIR="$(getent passwd tester | cut -d: -f6)"
+    as_tester() {
+        timeout 600 runuser -u tester -- env HOME="${HOME_DIR}" XDG_RUNTIME_DIR="/run/user/${uid}" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus" "$@" 2>&1 </dev/null
+    }
+    for source in fedora debian ubuntu; do
+        COUNT="$(as_tester indomitusos-store --stats | sed -n "s/^  ${source^}: \([0-9]*\),.*/\1/p")"
+        if (( ${COUNT:-0} < 500 )); then
+            warn "Software lists ${COUNT:-no} apps from ${source^}"
+            continue
+        fi
+        if OUT="$(as_tester indomitusos-store --install "${source}" galculator)" \
+                && [[ -s "${HOME_DIR}/.local/share/applications/${source}-apps-galculator.desktop" ]] \
+                && as_tester distrobox enter --no-tty --name "${source}-apps" -- test -x /usr/bin/galculator; then
+            pass "Software lists ${COUNT} apps from ${source^}, and installs them"
+        else
+            warn "Software couldn't install an app from ${source^}: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
+        fi
+    done
     # Firefox is a Flatpak that installs on first boot, so give it time to download.
     for _ in $(seq 60); do
         flatpak info --system org.mozilla.firefox >/dev/null 2>&1 && break

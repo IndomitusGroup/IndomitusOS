@@ -1,0 +1,410 @@
+# The app catalog behind Software: reads what Flathub, Fedora, Debian and Ubuntu
+# publish about their apps, turns it into one entry per app, and searches it.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# All of them use AppStream, a standard for describing apps. Flathub's comes
+# from Flatpak itself, which keeps it up to date. The others are put into the
+# image when it's built (see build-catalog.py), so searching works offline and
+# never tells anyone what you search for.
+
+import glob
+import gzip
+import hashlib
+import json
+import os
+import re
+import subprocess
+import xml.etree.ElementTree as ET
+
+DATA_DIR = os.environ.get("INDOMITUSOS_STORE_DATA", "/usr/share/indomitusos-store")
+FLATPAK_DIRS = os.environ.get("INDOMITUSOS_FLATPAK_DIRS") or os.pathsep.join(
+    ["/var/lib/flatpak", os.path.expanduser("~/.local/share/flatpak")])
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "indomitusos-store")
+CACHE_VERSION = 2
+
+SOURCES = ("flatpak", "fedora", "debian", "ubuntu")
+# The app box each repository's apps go into (see boxes.json)
+BOXES = {"fedora": "fedora-apps", "debian": "debian-apps", "ubuntu": "ubuntu-apps"}
+
+
+def rank(offer):
+    """Which source to recommend: the lowest.
+
+    A Flatpak comes first, because it's updated with everything else and has
+    limits on what it can open. Then Fedora, which IndomitusOS is built from.
+    Debian's security team looks after all of Debian, and Ubuntu's only after
+    a small part of Ubuntu, so that part goes before Debian and the rest after."""
+    if offer["src"] == "ubuntu":
+        return 4 if offer.get("community") else 2
+    return {"flatpak": 0, "fedora": 1, "debian": 3}[offer["src"]]
+
+
+CATEGORIES = [
+    ("internet", "Internet", "web-browser-symbolic", {"Network", "WebBrowser", "Email"}),
+    ("office", "Office", "x-office-document-symbolic", {"Office"}),
+    ("graphics", "Graphics and Photos", "applications-graphics-symbolic", {"Graphics", "Photography"}),
+    ("media", "Music and Video", "applications-multimedia-symbolic", {"AudioVideo", "Audio", "Video"}),
+    ("games", "Games", "applications-games-symbolic", {"Game"}),
+    ("science", "Education and Science", "applications-science-symbolic", {"Education", "Science"}),
+    ("development", "Development", "utilities-terminal-symbolic", {"Development"}),
+    ("utilities", "Utilities", "applications-utilities-symbolic", {"Utility"}),
+    ("system", "System", "applications-system-symbolic", {"System", "Settings"}),
+]
+
+
+# ---------------------------------------------------------------------------
+# Reading AppStream
+# ---------------------------------------------------------------------------
+def squash(text):
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def plain_description(root):
+    """A description's paragraphs and lists as plain text."""
+    parts = []
+    for child in root:
+        if child.tag in ("p", "h1", "h2", "h3"):
+            parts.append(squash("".join(child.itertext())))
+        elif child.tag in ("ul", "ol"):
+            items = [squash("".join(li.itertext())) for li in child if li.tag == "li"]
+            parts.append("\n".join(f"• {i}" for i in items if i))
+    return "\n\n".join(p for p in parts if p)
+
+
+def with_bullets(text):
+    """Turn "Features: - one - two - three" back into the list it was."""
+    parts = []
+    for paragraph in text.split("\n\n"):
+        items = re.split(r"(?:^|\s+)[-*•]\s+", paragraph)
+        if len(items) > 3 and "\n" not in paragraph:
+            paragraph = "\n".join(filter(None, [items[0]] + [f"• {i}" for i in items[1:] if i]))
+        parts.append(paragraph)
+    return "\n\n".join(parts)
+
+
+def secure(url):
+    return url if isinstance(url, str) and url.startswith("https://") else ""
+
+
+def base_id(name):
+    return name[:-8] if name.endswith(".desktop") else name
+
+
+def _untranslated(node, tag):
+    return [e for e in node.findall(tag) if "{http://www.w3.org/XML/1998/namespace}lang" not in e.attrib]
+
+
+def _first(node, tag):
+    found = _untranslated(node, tag)
+    return squash("".join(found[0].itertext())) if found else ""
+
+
+def _xml_app(node, media):
+    if node.get("type") not in ("desktop", "desktop-application"):
+        return None
+    app = {"id": base_id(_first(node, "id")), "name": _first(node, "name"), "summary": _first(node, "summary"),
+           "desc": "", "dev": "", "lic": _first(node, "project_license"), "home": "", "cats": [], "kw": [],
+           "icon": "", "shots": [], "desktop": "", "ids": [], "ver": ""}
+    if not app["id"] or not app["name"]:
+        return None
+    described = _untranslated(node, "description")
+    if described:
+        # Translated paragraphs sit beside the originals in some catalogs.
+        for part in list(described[0]):
+            if "{http://www.w3.org/XML/1998/namespace}lang" in part.attrib:
+                described[0].remove(part)
+        app["desc"] = plain_description(described[0])
+    maker = node.find("developer")
+    app["dev"] = (_first(maker, "name") if maker is not None else "") or _first(node, "developer_name")
+    for url in node.findall("url"):
+        if url.get("type") == "homepage":
+            app["home"] = secure(squash(url.text))
+    app["cats"] = [squash(c.text) for c in node.findall("categories/category") if c.text]
+    app["kw"] = [squash(k.text) for k in node.findall("keywords/keyword")
+                 if k.text and "{http://www.w3.org/XML/1998/namespace}lang" not in k.attrib][:20]
+    for launch in node.findall("launchable"):
+        if launch.get("type") == "desktop-id" and not app["desktop"]:
+            app["desktop"] = squash(launch.text)
+    app["ids"] = [base_id(squash(i.text)) for i in node.findall("provides/id") + node.findall("replaces/id") if i.text]
+    icons = {i.get("width", "64"): squash(i.text) for i in node.findall("icon")
+             if i.get("type") == "cached" and i.get("scale", "1") == "1" and i.text}
+    app["icon"] = next((f"{s}x{s}/{icons[s]}" for s in ("128", "64") if s in icons), "")
+    for shot in node.findall("screenshots/screenshot"):
+        images = []
+        for image in _untranslated(shot, "image"):
+            url = squash(image.text)
+            url = secure(url if "://" in url else f"{media}/{url}" if media else "")
+            if url:
+                images.append((int(image.get("width") or 0), image.get("type"), url))
+        if images:
+            app["shots"].append(_pick_sizes(images))
+    releases = node.findall("releases/release")
+    app["ver"] = releases[0].get("version", "") if releases else ""
+    app["pkg"] = _first(node, "pkgname")
+    for bundle in node.findall("bundle"):
+        # The name Flatpak installs it by, which can differ from the entry's ID
+        # (and can really end in .desktop, like org.telegram.desktop).
+        if bundle.get("type") == "flatpak" and (bundle.text or "").count("/") == 3:
+            app["id"] = squash(bundle.text).split("/")[1]
+    for value in node.findall("custom/value") + node.findall("metadata/value"):
+        if value.get("key") == "flathub::verification::verified" and value.text == "true":
+            app["verified"] = True
+    app["core"] = node.find("compulsory_for_desktop") is not None
+    return app
+
+
+def _pick_sizes(images):
+    """[small, large] addresses from [(width, type, url)]."""
+    images = sorted(images, key=lambda i: i[0])
+    small = next((u for w, _t, u in images if w >= 600), images[-1][2])
+    large = next((u for w, _t, u in images if w >= 1200), None) \
+        or next((u for _w, t, u in images if t == "source"), images[-1][2])
+    return [small, large]
+
+
+def read_xml(path):
+    """Every desktop app in an AppStream XML file."""
+    opener = gzip.open if path.endswith(".gz") else open
+    apps, media = [], ""
+    with opener(path, "rb") as f:
+        depth, root = 0, None
+        for event, node in ET.iterparse(f, events=("start", "end")):
+            if event == "start":
+                if root is None:
+                    root = node
+                    media = (node.get("media_baseurl") or "").rstrip("/")
+                depth += 1
+                continue
+            depth -= 1
+            if depth == 1 and node.tag == "component":
+                app = _xml_app(node, media)
+                if app:
+                    apps.append(app)
+                root.clear()   # these files are large; keep only what's needed
+    return apps
+
+
+# ---------------------------------------------------------------------------
+# Loading the sources on a running system
+# ---------------------------------------------------------------------------
+def load_repos():
+    """The repositories' apps, from the image."""
+    try:
+        with gzip.open(os.path.join(DATA_DIR, "repos.json.gz"), "rt", encoding="utf-8") as f:
+            return json.load(f)["apps"]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def flatpak_catalogs():
+    """[(remote, folder)] for every Flatpak source whose app list is here."""
+    found = {}
+    for base in FLATPAK_DIRS.split(os.pathsep):
+        for path in sorted(glob.glob(os.path.join(base, "appstream", "*", os.uname().machine, "active"))):
+            if os.path.exists(os.path.join(path, "appstream.xml.gz")):
+                found.setdefault(path.split(os.sep)[-3], path)
+    return sorted(found.items())
+
+
+def load_flatpaks():
+    apps = []
+    for remote, folder in flatpak_catalogs():
+        path = os.path.join(folder, "appstream.xml.gz")
+        # The folder is a link to a checkout named after its contents.
+        stamp = hashlib.sha256(f"{CACHE_VERSION} {os.path.realpath(path)} {os.path.getsize(path)}".encode()).hexdigest()[:20]
+        cached = os.path.join(CACHE, f"flatpak-{remote}-{stamp}.json")
+        try:
+            with open(cached, encoding="utf-8") as f:
+                here = json.load(f)
+        except (OSError, ValueError):
+            try:
+                here = read_xml(path)
+            except (OSError, ET.ParseError, EOFError):
+                continue
+            _save_cache(cached, f"flatpak-{remote}-*.json", here)
+        for app in here:
+            app.update(src="flatpak", remote=remote)
+            app["icon"] = os.path.join(folder, "icons", app["icon"]) if app["icon"] else ""
+            apps.append(app)
+    return apps
+
+
+def _save_cache(path, old, data):
+    try:
+        os.makedirs(CACHE, exist_ok=True)
+        for stale in glob.glob(os.path.join(CACHE, old)):
+            os.unlink(stale)
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(path + ".new", path)
+    except OSError:
+        pass   # only a speed-up
+
+
+def refresh_flatpaks():
+    """Fetch Flatpak's app lists. Needed once, on a system that never has."""
+    try:
+        subprocess.run(["flatpak", "update", "--appstream"], stdin=subprocess.DEVNULL, capture_output=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+# ---------------------------------------------------------------------------
+# One entry per app
+# ---------------------------------------------------------------------------
+def key(text):
+    return re.sub(r"[\W_]+", "", (text or "").casefold())
+
+
+def _site(url):
+    return re.sub(r"^www\.", "", url.split("://", 1)[-1].casefold()).rstrip("/")
+
+
+# Names several unrelated apps share
+COMMON_NAMES = {"calculator", "calendar", "camera", "clock", "clocks", "contacts", "files", "image viewer",
+                "mail", "maps", "music", "notes", "photos", "player", "recorder", "terminal", "text editor",
+                "tasks", "timer", "todo", "video player", "videos", "weather", "chess", "sudoku", "mines", "tetris"}
+
+
+def merge(offers):
+    """Group offers of the same app. Returns entries, each with its offers best first."""
+    parent = list(range(len(offers)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    seen = {}
+    for i, offer in enumerate(offers):
+        name, last = key(offer["name"]), key(base_id(offer["id"]).rpartition(".")[2])
+        marks = {("id", base_id(x).casefold()) for x in [offer["id"], offer["desktop"], *offer["ids"]] if x}
+        # The same name alone isn't enough: a second sign has to agree.
+        if offer["name"].casefold() not in COMMON_NAMES and len(name) > 2:
+            if last == name or key(offer.get("pkg")) == name:
+                marks.add(("name", name))
+            if offer["home"]:
+                marks.add(("site", name, _site(offer["home"])))
+        for mark in marks:
+            if mark in seen:
+                parent[find(i)] = find(seen[mark])
+            else:
+                seen[mark] = i
+
+    groups = {}
+    for i, offer in enumerate(offers):
+        groups.setdefault(find(i), []).append(offer)
+    return [Entry(g) for g in groups.values()]
+
+
+def stem(word):
+    """The part of a search word that should match: "editor" finds "edit"."""
+    return re.sub(r"(ors?|ers?|ing|s)$", "", word) if len(word) > 5 else word
+
+
+class Entry:
+    """One app, and the places it can come from."""
+
+    def __init__(self, offers):
+        best = {}
+        # One offer per source; the one with system parts loses to one without.
+        for o in sorted(offers, key=lambda o: (rank(o), bool(o.get("needs")),
+                                               not o.get("verified"), o.get("remote", "") != "flathub", o["id"])):
+            best.setdefault((o["src"], o.get("remote", "")), o)
+        # An offer that won't fully work goes behind one that will.
+        self.offers = sorted(best.values(), key=lambda o: (bool(o.get("needs")), rank(o)))
+        main = self.offers[0]
+        self.id, self.name = main["id"], main["name"]
+        self.summary = self._any("summary")
+        self.desc = max((o["desc"] for o in self.offers[:1]), key=len) or self._any("desc")
+        self.dev, self.home, self.lic = self._any("dev"), self._any("home"), self._any("lic")
+        self.icon = self._any("icon")
+        self.shots = self._any("shots") or []
+        cats = {c for o in self.offers for c in o["cats"]}
+        self.categories = [c[0] for c in CATEGORIES if c[3] & cats] or ["utilities"]
+        self._name = self.name.casefold()
+        self._names = {o["name"].casefold() for o in self.offers} | \
+                      {(o.get("pkg") or "").casefold() for o in self.offers} | {base_id(self.id).rpartition(".")[2].casefold()}
+        self._words = " ".join([self._name, *(k.casefold() for o in self.offers for k in o["kw"])])
+        self._summary = " ".join(o["summary"].casefold() for o in self.offers)
+        self._desc = self.desc.casefold()
+        # How well known an app is: nobody publishes that offline, but good ones
+        # tend to be in several places and to have screenshots.
+        self.weight = 2 * len({o["src"] for o in self.offers}) + bool(self.shots) + bool(main.get("verified")) \
+            + ("flatpak" == main["src"]) - 3 * bool(main.get("needs"))
+
+    def _any(self, field):
+        return next((o[field] for o in self.offers if o.get(field)), "")
+
+    def score(self, words):
+        """How well this app answers a search, or 0."""
+        total, query = 0, " ".join(words)
+        if query in self._names:
+            total += 200
+        elif any(n.startswith(query) for n in self._names):
+            total += 100
+        for word in map(stem, words):
+            if re.search(rf"\b{re.escape(word)}", self._name):
+                total += 40
+            elif any(word in n for n in self._names):
+                total += 25
+            elif re.search(rf"\b{re.escape(word)}", self._words):
+                total += 20
+            elif re.search(rf"\b{re.escape(word)}", self._summary):
+                total += 15
+            elif len(word) > 3 and re.search(rf"\b{re.escape(word)}", self._desc):
+                total += 4
+            else:
+                return 0
+        if len(words) > 1 and query in self._summary:
+            total += 20
+        return total + 3 * self.weight
+
+
+class Catalog:
+    def __init__(self, offers, rules):
+        self.rules = rules
+        self.entries = merge(offers)
+        self.entries.sort(key=lambda e: (-e.weight, e.name.casefold()))
+        self.by_id = {}
+        for entry in self.entries:
+            for offer in entry.offers:
+                self.by_id.setdefault(offer["id"].casefold(), entry)
+
+    @classmethod
+    def load(cls):
+        try:
+            with open(os.path.join(DATA_DIR, "rules.json"), encoding="utf-8") as f:
+                rules = json.load(f)
+        except (OSError, ValueError):
+            rules = {}
+        return cls(load_flatpaks() + load_repos(), rules)
+
+    def search(self, text, category=None):
+        words = text.casefold().split()
+        if not words:
+            return []
+        scored = [(e.score(words), e) for e in self.entries if category is None or category in e.categories]
+        return [e for s, e in sorted(scored, key=lambda p: (-p[0], p[1].name.casefold())) if s]
+
+    def category(self, name):
+        return [e for e in self.entries if name in e.categories]
+
+    def popular(self):
+        """The hand-picked apps for the front page that are really available."""
+        found = [self.by_id.get(i.casefold()) for i in self.rules.get("popular", [])]
+        return list(dict.fromkeys(e for e in found if e))
+
+    def counts(self):
+        """What each source adds, for `indomitusos-store --stats`."""
+        only = {s: 0 for s in SOURCES}
+        having = {s: 0 for s in SOURCES}
+        for entry in self.entries:
+            sources = {o["src"] for o in entry.offers}
+            for source in sources:
+                having[source] += 1
+            if len(sources) == 1:
+                only[sources.pop()] += 1
+        return {"apps": len(self.entries), "having": having, "only": only,
+                "limited": sum(bool(e.offers[0].get("needs")) for e in self.entries)}

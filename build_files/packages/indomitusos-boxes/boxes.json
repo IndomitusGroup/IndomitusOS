@@ -17,6 +17,14 @@
             "images": ["quay.io/fedora/fedora-toolbox:45", "registry.fedoraproject.org/fedora-toolbox:45"],
             "packages": []
         },
+        "debian-apps": {
+            "title": "Debian apps",
+            "summary": "For apps from Debian 13, which change little and get security fixes for years.",
+            "icon": "package-x-generic",
+            "kind": "deb",
+            "images": ["quay.io/toolbx-images/debian-toolbox:13", "docker.io/library/debian:13"],
+            "packages": []
+        },
         "development": {
             "title": "Development tools",
             "summary": "Rust, Node.js 24, Python and C/C++, with the libraries for GTK and Tauri apps, on Debian 13 (the same base as LMDE 7).",

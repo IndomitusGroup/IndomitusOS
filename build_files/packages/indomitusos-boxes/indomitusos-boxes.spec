@@ -3,7 +3,7 @@
 # to this spec.
 
 Name:           indomitusos-boxes
-Version:        1.0.0
+Version:        1.1.0
 Release:        1.indomitusos%{?dist}
 Summary:        Install .deb and .rpm packages and development tools in app boxes
 License:        GPL-3.0-or-later
@@ -88,5 +88,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.In
 %{_userunitdir}/indomitusos-boxes-tidy.service
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.0-1.indomitusos
+- Install packages by name from a box's own repositories, for Software
+- Add a box for apps from Debian 13
+- Say so when an app couldn't be added to the menu
+- Wait for a running update of the box before installing or removing
+
 * Tue Dec 22 2026 IndomitusOS <hello@indomitusgroup.com> - 1.0.0-1.indomitusos
 - First version

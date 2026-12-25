@@ -1,0 +1,25 @@
+{
+    "_comment": "hide_packages: Fedora and Ubuntu packages (regular expressions) that make no sense in a box, because they manage the system or are part of another desktop. hide_names: the same, for app names. hide_categories: AppStream categories hidden for the same reason. popular: the apps on the front page, in this order, by AppStream ID; ones that aren't available are skipped.",
+    "hide_categories": ["Core", "PackageManager", "DesktopSettings"],
+    "hide_names": ["as root", "^root\\b", "administrator"],
+    "hide_packages": [
+        "gparted|partitionmanager|kde-partitionmanager|blivet-gui|gnome-disk-utility|kdiskmark|gsmartcontrol|qdiskinfo|btrfs-assistant|timeshift",
+        "isoimagewriter|mediawriter|gnome-multi-writer|usb-creator.*|startup-disk-creator|mintstick|deepin-boot-maker|live-clone|ventoy",
+        "update-manager|software-properties.*|gdebi|synaptic|gnome-package-updater|gnome-packagekit.*|dnfdragora.*|muon|discover|plasma-discover.*|gnome-software.*|apper|pamac.*|needrestart.*|gkdebconf|galternatives|configure-debian|reportbug.*|python3-reportbug|apport.*|abrt.*|gnome-abrt|setroubleshoot.*|policycoreutils-gui|update-notifier.*|cosmic-store",
+        "calamares.*|ubiquity.*|anaconda.*|initial-setup.*|ubuntustudio.*|edubuntu.*|kubuntu.*|lubuntu.*|xubuntu.*|ubuntu-.*|ukui.*|youker-assistant|deepin-.*|dde-.*",
+        "firewall-config|gufw|fpm2|fwbuilder|python3-opensnitch-ui|opensnitch.*|portmaster|riseup-vpn|.*vpn.*|nm-connection-editor|network-manager.*|cmst|connman.*|modem-manager-gui|blueman|blueberry|bluedevil",
+        "corectrl|cpupower-gui|laptop-mode-tools|battery-stats|gnome-power-manager|xfce4-power-manager|tuned.*|slimbookbattery|system76.*|thermald|psensor|openrgb|polychromatic|solaar|piper|input-remapper.*|keyd|gwe|green-with-envy|ddcui|displaycal.*|gnome-color-manager|gnome-firmware|fwupd.*|hplip.*|system-config-.*|simple-scan-.*",
+        "gnome-(control-center|shell.*|tweaks|session.*|settings.*|logs|usage|system-monitor|initial-setup|extensions-app|extension-manager|network-displays|color-manager)|extension-manager|menulibre|alacarte|mugshot|lightdm.*|gdm.*|sddm.*|slick-greeter.*|budgie-.*|cinnamon.*|nemo|mate-(user-admin|control-center.*|session.*|panel.*|tweak|screensaver)|xfce4-(panel.*|settings|session|screensaver|taskmanager)|xfdesktop4?|xfwm4|thunar|caja|pcmanfm-qt.*|lxqt-.*|lxde.*|lxappearance.*|lxsession.*|lxpanel.*|lxrandr|lxinput|obconf.*|phosh.*|plasma-(settings|desktop|workspace|systemmonitor|systemsettings|sdk|welcome.*|mobile.*)|systemsettings|kinfocenter|khelpcenter|kmenuedit|ksystemlog|kjournald.*|kwalletmanager|cosmic-.*|enlightenment.*|wlmaker|labwc.*|tint2|jgmenu|cairo-dock.*|plank.*|picom-conf|xfdashboard|wmnut|wmshutdown|bbpager|ccsm|compiz.*|fusion-icon|nitrogen|guake-indicator|malcontent.*|im-config|fcitx5?(-.*)?|ibus.*|pavucontrol.*|helvum|qpwgraph|waybar.*",
+        "virt-manager|gnome-boxes|virtualbox.*|virt-viewer|qemu.*|aqemu|cockpit.*|waydroid|docker.*|podman-desktop|usermode.*|seahorse|zbd-utils|xinput-calibrator|gworkspace.*|.*\\.app|gnustep-examples|gtk-[34]-examples|gtk[34]-devel.*|gtk[34]-widget-factory|libadwaita.*demo.*|clamtk",
+        "syncplay-server|gerbera|bacula-.*|slbackup-php|nut-monitor"
+    ],
+    "popular": [
+        "org.mozilla.Thunderbird", "org.signal.Signal", "org.keepassxc.KeePassXC", "org.videolan.VLC", "org.gimp.GIMP",
+        "org.kde.krita", "org.inkscape.Inkscape", "org.audacityteam.Audacity", "com.obsproject.Studio", "org.kde.kdenlive",
+        "org.blender.Blender", "org.darktable.Darktable", "com.valvesoftware.Steam", "com.spotify.Client", "com.discordapp.Discord",
+        "org.telegram.desktop", "com.bitwarden.desktop", "com.calibre_ebook.calibre", "md.obsidian.Obsidian", "com.vscodium.codium",
+        "com.brave.Browser", "org.qbittorrent.qBittorrent", "com.nextcloud.desktopclient.nextcloud", "org.musescore.MuseScore",
+        "org.freecad.FreeCAD", "org.kicad.KiCad", "org.stellarium.Stellarium", "com.github.xournalpp.xournalpp",
+        "net.supertuxkart.SuperTuxKart", "org.openttd.OpenTTD"
+    ]
+}
