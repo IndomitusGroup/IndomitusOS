@@ -592,6 +592,16 @@ systemd-tmpfiles --cat-config | grep '^d /var/cache/lightdm ' >/dev/null
 # Apps pinned to the dock, and showing them once the Flatpaks are installed.
 python3 /ctx/scripts/dock-defaults.py
 
+# Links in the theme, icon and font folders have to work in app boxes too,
+# which see those folders somewhere else. Without this, apps in a box look plain.
+python3 /ctx/scripts/portable-theme-links.py
+test -s /usr/share/themes/Mint-Y-Dark-Teal/gtk-3.0/gtk.css
+if [[ -n "$(find /usr/share/themes /usr/share/icons -type l \
+        \( -lname '/usr/share/themes/*' -o -lname '/usr/share/icons/*' \) -print -quit)" ]]; then
+    echo "Some theme or icon links still lead to a fixed path" >&2
+    exit 1
+fi
+
 # Compile GSettings schemas so IndomitusOS's defaults
 # (/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override) take effect.
 glib-compile-schemas /usr/share/glib-2.0/schemas

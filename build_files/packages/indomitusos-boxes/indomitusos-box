@@ -93,6 +93,9 @@ def package_manager(tool, args):
     if action in ("remove", "purge", "autoremove", "erase", "rm"):
         for name in list(names()):
             boxes.forget_app(box, name)
+            real = boxes.find_package(box, kind, name)
+            if real and real != name:
+                boxes.forget_app(box, real)
     # Files are named by where they are in the box, which shares the home folder.
     full = [os.path.abspath(a) if a.endswith((".deb", ".rpm")) and os.path.exists(a) else a for a in args]
     tty = sys.stdin.isatty() and sys.stdout.isatty()
@@ -103,7 +106,12 @@ def package_manager(tool, args):
         for name in names():
             if name.endswith((".deb", ".rpm")):
                 name = boxes.read_package(name)["package"]
-            boxes.export_package(box, kind, name.split("=")[0].split("/")[0].split(":")[0], say)
+            name = name.split("=")[0].split("/")[0].split(":")[0]
+            real = boxes.find_package(box, kind, name)
+            if real:
+                boxes.export_package(box, kind, real, say, asked=name)
+            else:
+                say(f"{name} is in your {boxes.title(box)} box, but there was nothing to add to the system.")
     return code
 
 

@@ -1,0 +1,132 @@
+#!/usr/bin/python3
+# Opens an app from a box for its menu entry: indomitusos-box-launch BOX -- COMMAND ...
+#
+# Started from the menu, an app has nowhere to show an error, so one that can't
+# start would simply do nothing. This says what's going on instead: that the box
+# is still starting (the first time after a restart), or why the app didn't open.
+# SPDX-License-Identifier: GPL-3.0-or-later
+import collections
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+
+STATE = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "indomitusos-boxes")
+LOG = os.path.join(STATE, "last-problem.txt")
+SLOW = 3        # seconds before saying that the box is still starting
+EARLY = 20      # an app that fails within this many seconds didn't start properly
+# What a box says while it starts, and warnings that aren't the reason
+NOISE = re.compile(r"\[ OK \]|Container Setup Complete|^Starting container|^Setting up |^Integrating |"
+                   r"Gtk-Message|Failed to load module|This may indicate|level=warning", re.I)
+
+
+def app_name(command):
+    """The app's name from its menu entry, or its program's."""
+    try:
+        with open(os.environ.get("GIO_LAUNCHED_DESKTOP_FILE", ""), errors="replace") as f:
+            for line in f:
+                if line.startswith("Name="):
+                    return line[5:].strip()
+    except OSError:
+        pass
+    words = [w for w in command if "=" not in w and w != "env"]
+    return os.path.basename(words[0]) if words else "The app"
+
+
+def box_title(box):
+    try:
+        sys.path.insert(0, "/usr/share/indomitusos-boxes")
+        import boxes
+        return boxes.title(box)
+    except Exception:       # a nicer name isn't worth failing over
+        return box
+
+
+def notify(title, text, icon, replace=None, lasts=None):
+    """Show a notification. Returns its number, or None."""
+    cmd = ["notify-send", "--app-name=IndomitusOS", f"--icon={icon}", "--print-id"]
+    cmd += [f"--replace-id={replace}"] if replace else []
+    cmd += [f"--expire-time={lasts}"] if lasts else []
+    try:
+        out = subprocess.run([*cmd, "--", title, text], capture_output=True, text=True, timeout=10).stdout
+        return out.strip() if out.strip().isdigit() else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def running(box):
+    try:
+        out = subprocess.run(["podman", "inspect", "--type=container", "--format={{.State.Running}}", box],
+                             capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return True         # can't tell, so say nothing about it
+    return out.returncode != 0 or out.stdout.strip() == "true"
+
+
+def reason(lines, code, box, program):
+    if code == 127:
+        return f"{program} isn't in the {box_title(box)} box any more. Install it again from Armory."
+    useful = [x for x in lines if x.strip() and not NOISE.search(x)]
+    if useful:
+        return useful[-1].strip()[:300]
+    return "It closed right away without saying why."
+
+
+def main(args):
+    if len(args) < 3 or args[1] != "--":
+        sys.exit("Usage: indomitusos-box-launch BOX -- COMMAND ...")
+    box, command = args[0], args[2:]
+    name = app_name(command)
+    program = next((os.path.basename(w) for w in command if "=" not in w and w != "env"), name)
+    was_running = running(box)
+    clean = lambda text: re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
+    lines = collections.deque(maxlen=200)
+    # When the app itself began: once the box has finished starting
+    began = [time.monotonic() if was_running else None]
+
+    app = subprocess.Popen(["/usr/bin/distrobox-enter", "-n", box, "--", *command],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, errors="replace", bufsize=1)
+
+    def listen():
+        for line in app.stdout:
+            line = clean(line).rstrip()
+            lines.append(line[:2000])
+            if began[0] is None and "Container Setup Complete" in line:
+                began[0] = time.monotonic()
+            try:
+                print(line, file=sys.stderr, flush=True)    # to the session's log
+            except OSError:
+                pass
+
+    reader = threading.Thread(target=listen, daemon=True)
+    reader.start()
+
+    shown = None
+    if not was_running:
+        end = time.monotonic() + SLOW
+        while app.poll() is None and began[0] is None and time.monotonic() < end:
+            time.sleep(0.1)
+        if app.poll() is None and began[0] is None:
+            shown = notify(f"Starting {name}…", f"{box_title(box)} are getting ready. "
+                           "This only takes a moment longer the first time after a restart.",
+                           "content-loading-symbolic", lasts=8000)
+    code = app.wait()
+    reader.join(timeout=2)
+    lasted = time.monotonic() - began[0] if began[0] else 0
+    # Ended by the user or the system: not a problem to report
+    if code in (0, 129, 130, 137, 143) or code < 0 or lasted > EARLY:
+        return max(code, 0)
+    os.makedirs(STATE, exist_ok=True)
+    with open(LOG, "w") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {name}  ({box}: {' '.join(command)})\n"
+                f"Ended with code {code} after {lasted:.1f} seconds\n\n" + "\n".join(lines) + "\n")
+    notify(f"{name} couldn't start", reason(list(lines), code, box, program), "dialog-error",
+           replace=shown, lasts=20000)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

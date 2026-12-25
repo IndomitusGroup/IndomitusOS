@@ -33,6 +33,18 @@ def run(*cmd):
     return p.returncode, p.stdout, p.stderr
 
 
+def bootc(*args):
+    """Run bootc as a service of its own, and wait for it.
+
+    SELinux only gives bootc the permission to write any file label if the
+    system starts it directly. Started from this script it goes without: it
+    then logs a denial (chcon, mac_admin) every time, and an update with labels
+    this system doesn't know yet couldn't be installed."""
+    return run("systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--property=Nice=10",
+               "--property=IOSchedulingClass=idle", "--description=bootc for the update check",
+               "bootc", *args)
+
+
 def log(text):
     print(text, file=sys.stderr)
 
@@ -57,7 +69,7 @@ class System:
     """What bootc knows about this system's images."""
 
     def __init__(self):
-        _code, out, _err = run("bootc", "status", "--json")
+        _code, out, _err = bootc("status", "--json")
         try:
             host = json.loads(out)
         except ValueError:
@@ -129,7 +141,7 @@ def check_system(download):
         return {k: v for k, v in notices.items() if k not in own}
 
     staged = system.digest("staged")
-    code, out, err = run("bootc", "upgrade", "--check")
+    code, out, err = bootc("upgrade", "--check")
     if code != 0:
         log((err or out).strip())
         # Offline, for example. An update that's already here is still ready.
@@ -142,7 +154,7 @@ def check_system(download):
     if staged and staged == newest:
         return "staged", staged, urgent(staged)
     if download:
-        code, out, err = run("bootc", "upgrade", "--quiet")
+        code, out, err = bootc("upgrade", "--quiet")
         if code != 0:
             log((err or out).strip())
         system = System()

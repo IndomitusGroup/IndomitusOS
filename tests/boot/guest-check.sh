@@ -63,10 +63,14 @@ else
     fail "kernels in the image: $(tr '\n' ' ' <<< "${KERNELS}"); running: $(uname -r)"
 fi
 
-if bootc status >/dev/null 2>&1; then
+# These checks run from a script, where SELinux gives bootc fewer permissions
+# than it has on a real system. As a service of its own it gets all of them.
+run_bootc() { timeout 180 systemd-run --quiet --wait --pipe --collect bootc "$@" 2>&1; }
+
+if STATUS="$(run_bootc status)"; then
     pass "the update system (bootc) works"
 else
-    fail "bootc status doesn't work: $(bootc status 2>&1 | tail -n 1)"
+    fail "bootc status doesn't work: $(tail -n 1 <<< "${STATUS}")"
 fi
 
 LOOPS="$(journalctl -b --no-pager -o cat 2>/dev/null | grep 'deleted to break ordering cycle')"
@@ -84,20 +88,23 @@ SCOPE="$(jq -r --arg key "${KEY}" '.transports.docker | to_entries[]
     | select(.value[0].keyPath == $key).key' /etc/containers/policy.json 2>/dev/null)"
 nm-online -q -t 60
 mount -o remount,rw /sysroot
-UPDATE="$(bootc switch --mutate-in-place --enforce-container-sigpolicy --transport registry \
-    "${SCOPE}/indomitusos:latest" 2>&1 && timeout 180 bootc upgrade --check 2>&1)"
+UPDATE="$(run_bootc switch --mutate-in-place --enforce-container-sigpolicy --transport registry \
+    "${SCOPE}/indomitusos:latest" && run_bootc upgrade --check)"
 if grep -qE '^(Update available|No changes)' <<< "${UPDATE}"; then
     pass "checking for updates works, with the signature verified"
-    if CHECK="$(/usr/libexec/indomitusos-update-check 2>&1)" \
+    CHECK_START="$(date '+%Y-%m-%d %H:%M:%S')"
+    if systemctl start indomitusos-update-check.service \
+            && CHECK="$(journalctl -u indomitusos-update-check.service --since "${CHECK_START}" --no-pager -o cat)" \
             && [[ "$(jq -r .system /run/indomitusos/updates.json 2>/dev/null)" =~ ^(available|none)$ ]] \
             && ! grep -q "Couldn't read" <<< "${CHECK}"; then
         pass "the update checker works"
     else
-        warn "the update checker has a problem: $(tail -n 2 <<< "${CHECK}" | tr '\n' ' ')"
+        warn "the update checker has a problem: $(journalctl -u indomitusos-update-check.service \
+            --no-pager -o cat | tail -n 3 | tr '\n' ' ')"
     fi
     cp "${KEY}" /root/real-key.pub
     openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl ec -pubout -out "${KEY}" 2>/dev/null
-    WRONG="$(timeout 180 bootc upgrade --check 2>&1)"
+    WRONG="$(run_bootc upgrade --check)"
     if grep -qE '^(Update available|No changes)' <<< "${WRONG}"; then
         fail "an update signed with a different key was accepted"
     else
@@ -233,7 +240,7 @@ if useradd -m tester && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpa
             continue
         fi
         if OUT="$(as_tester indomitusos-armory --install "${source}" galculator)" \
-                && grep -q '^Exec=.* -- env GTK_USE_PORTAL=1 ' \
+                && grep -q '^Exec=/usr/libexec/indomitusos-box-launch .* -- env GTK_USE_PORTAL=1 ' \
                     "${HOME_DIR}/.local/share/applications/${source}-apps-galculator.desktop" \
                 && as_tester distrobox enter --no-tty --name "${source}-apps" -- test -x /usr/bin/galculator; then
             pass "Armory lists ${COUNT} apps from ${source^}, and installs them"
@@ -241,6 +248,62 @@ if useradd -m tester && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpa
             warn "Armory couldn't install an app from ${source^}: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
         fi
     done
+    # Apps in boxes need to read the desktop's theme and icons.
+    for source in fedora debian ubuntu; do
+        UNREADABLE="$(as_tester distrobox enter --no-tty --name "${source}-apps" -- sh -c \
+            'for f in themes/Mint-Y-Dark-Teal/gtk-3.0/gtk.css icons/Mint-Y-Cyan/index.theme; do
+                 test -r "/usr/local/share/$f" || test -r "/usr/share/$f" || echo "$f"; done
+             find -L /usr/local/share/themes/Mint-Y-Dark-Teal /usr/local/share/icons/Mint-Y -type l 2>/dev/null | head -n 3' \
+            | grep -E '^(themes|icons|/usr/local/share)/')"
+        if [[ -z "${UNREADABLE}" ]]; then
+            pass "apps from ${source^} can use the desktop's theme and icons"
+        else
+            warn "apps from ${source^} can't read parts of the theme: $(tr '\n' ' ' <<< "${UNREADABLE}")"
+        fi
+    done
+    # Open box apps the way the menu does, from a stopped box as after a
+    # restart: one that uses GTK, and one that draws with the graphics card.
+    for app in galculator:galculator Alacritty:alacritty; do
+        entry="fedora-apps-${app%%:*}.desktop"
+        program="${app##*:}"
+        OUT="$(as_tester indomitusos-armory --install fedora "${program}")"
+        if [[ ! -e "${HOME_DIR}/.local/share/applications/${entry}" ]]; then
+            warn "${program} isn't in the menu: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
+            continue
+        fi
+        as_tester podman stop --time 5 fedora-apps >/dev/null
+        rm -f "${HOME_DIR}/.local/share/indomitusos-boxes/last-problem.txt"
+        # What the menu runs when the app is clicked
+        timeout 30 runuser -u tester -- env -i "${SESSION[@]}" gdbus call --session \
+            -d org.Cinnamon -o /org/Cinnamon -m org.Cinnamon.Eval \
+            "imports.gi.Cinnamon.AppSystem.get_default().lookup_app('${entry}').open_new_window(-1)" \
+            >/tmp/box-app.log 2>&1 </dev/null
+        OPENED=0
+        for _ in $(seq 90); do
+            sleep 1
+            [[ -e "${HOME_DIR}/.local/share/indomitusos-boxes/last-problem.txt" ]] && break
+            if pgrep -u tester -x "${program}" >/dev/null; then OPENED=1; break; fi
+        done
+        sleep 10
+        if (( OPENED )) && pgrep -u tester -x "${program}" >/dev/null; then
+            pass "${program} from the Fedora box opens from the menu"
+        else
+            warn "${program} from the Fedora box doesn't stay open: $(cat /tmp/box-app.log \
+                "${HOME_DIR}/.local/share/indomitusos-boxes/last-problem.txt" 2>/dev/null \
+                | grep -v '^$' | tail -n 6 | tr '\n' ' ' | cut -c1-600)"
+        fi
+        shot "box-${program}"
+        pkill -u tester -x "${program}"
+    done
+    # A program whose package has another name (nodejs24-npm, for example)
+    if as_tester distrobox enter --no-tty --name fedora-apps -- true >/dev/null; then
+        if OUT="$(as_tester indomitusos-box dnf install -y npm && as_tester "${HOME_DIR}/.local/bin/npm" --version)" \
+                && [[ "$(tail -n 1 <<< "${OUT}")" == [0-9]*.* ]]; then
+            pass "dnf install adds a program to the terminal, whatever its package is called"
+        else
+            warn "dnf install npm didn't make npm work: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
+        fi
+    fi
     # Firefox is a Flatpak that installs on first boot, so give it time to download.
     for _ in $(seq 60); do
         flatpak info --system org.mozilla.firefox >/dev/null 2>&1 && break

@@ -3,7 +3,7 @@
 # to this spec.
 
 Name:           indomitusos-boxes
-Version:        1.2.0
+Version:        1.3.0
 Release:        1.indomitusos%{?dist}
 Summary:        Install .deb and .rpm packages and development tools in app boxes
 License:        GPL-3.0-or-later
@@ -24,6 +24,7 @@ Source12:       indomitusos-boxes-check.timer
 Source13:       indomitusos-boxes-tidy.service
 Source14:       install-node.sh
 Source15:       user-tmpfiles.conf
+Source16:       indomitusos-box-launch
 BuildArch:      noarch
 
 BuildRequires:  desktop-file-utils
@@ -65,6 +66,7 @@ install -Dpm0644 %{SOURCE7} %{buildroot}%{_sysconfdir}/profile.d/zz-indomitusos-
 install -Dpm0644 %{SOURCE8} %{buildroot}%{_datadir}/nemo/actions/indomitusos-open-in-box.nemo_action
 install -Dpm0644 %{SOURCE9} %{buildroot}%{_datadir}/nemo/actions/indomitusos-open-folder-in-box.nemo_action
 install -Dpm0755 %{SOURCE10} %{buildroot}%{_libexecdir}/indomitusos-have-box
+install -Dpm0755 %{SOURCE16} %{buildroot}%{_libexecdir}/indomitusos-box-launch
 install -Dpm0644 %{SOURCE11} %{buildroot}%{_userunitdir}/indomitusos-boxes-check.service
 install -Dpm0644 %{SOURCE12} %{buildroot}%{_userunitdir}/indomitusos-boxes-check.timer
 install -Dpm0644 %{SOURCE13} %{buildroot}%{_userunitdir}/indomitusos-boxes-tidy.service
@@ -85,12 +87,19 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.In
 %{_datadir}/nemo/actions/indomitusos-open-in-box.nemo_action
 %{_datadir}/nemo/actions/indomitusos-open-folder-in-box.nemo_action
 %{_libexecdir}/indomitusos-have-box
+%{_libexecdir}/indomitusos-box-launch
 %{_datadir}/user-tmpfiles.d/indomitusos-boxes.conf
 %{_userunitdir}/indomitusos-boxes-check.service
 %{_userunitdir}/indomitusos-boxes-check.timer
 %{_userunitdir}/indomitusos-boxes-tidy.service
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.3.0-1.indomitusos
+- An app from a box that can't start says why, instead of doing nothing
+- Say so when a box is still starting
+- The terminal suggests dnf, or the Development tools box for what's in it
+- Packages installed with dnf under another name are added to the system too
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.2.0-1.indomitusos
 - Apps in boxes follow the desktop's theme, icons and font on Wayland
 - Make the folder for a user's own menu entries before the desktop starts;

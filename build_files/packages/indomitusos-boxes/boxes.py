@@ -57,6 +57,8 @@ def save_json(path, data):
 # from settings that a box doesn't have. With this it asks the desktop itself, and
 # follows when they're changed. File dialogs are the desktop's own too.
 APP_ENV = {"GTK_USE_PORTAL": "1"}
+# Menu entries open apps with this, so that one that can't start says why.
+LAUNCH = "/usr/libexec/indomitusos-box-launch"
 
 
 def recipes():
@@ -436,8 +438,27 @@ def tidy_exports():
     return moved
 
 
-def export_package(box, kind, package, log=print):
-    """Put a package's apps in the menu and its commands on the PATH."""
+def find_package(box, kind, name):
+    """The installed package someone means by a name, or None.
+
+    dnf also accepts the name of a program, or something a package provides:
+    "dnf install npm" installs nodejs24-npm."""
+    if kind == "deb":
+        return name if installed_version(box, kind, name) else None
+    find = r"""q="rpm -q --qf %{NAME}\\n"
+$q "$1" 2>/dev/null || $q --whatprovides "$1" 2>/dev/null ||
+$q -f "$(readlink -f "$(command -v "$1")")" 2>/dev/null"""
+    code, out = capture(enter(box, "sh", "-c", find, "sh", name), timeout=300)
+    names = [line for line in out.splitlines() if re.fullmatch(r"[A-Za-z0-9][\w.+-]*", line)]
+    return names[-1] if code == 0 and names else None
+
+
+def export_package(box, kind, package, log=print, asked=""):
+    """Put a package's apps in the menu and its commands on the PATH.
+
+    asked is the name that was asked for, if it's another. When that's a
+    program, it's added too: a package can leave out the plain name of its
+    program from its files, as Fedora does for programs with several versions."""
     listing = ["dpkg", "-L", package] if kind == "deb" else ["rpm", "-ql", package]
     code, out = capture(enter(box, *listing), timeout=300)
     if code != 0:
@@ -445,6 +466,9 @@ def export_package(box, kind, package, log=print):
     files = out.splitlines()
     launchers = [f for f in files if re.fullmatch(r"/usr/(local/)?share/applications/[^/]+\.desktop", f)]
     commands = [f for f in files if re.fullmatch(r"/usr/(local/)?(s?bin|games)/[^/]+", f)]
+    if re.fullmatch(r"[\w.+-]+", asked) and asked not in map(os.path.basename, commands) \
+            and capture(enter(box, "test", "-x", f"/usr/bin/{asked}"), timeout=60)[0] == 0:
+        commands.insert(0, f"/usr/bin/{asked}")
     # Helpers that shouldn't show in the menu
     if launchers:
         shown = "for f; do grep -qiE '^(NoDisplay|Hidden)=true' \"$f\" || printf '%s\\n' \"$f\"; done"
@@ -504,7 +528,8 @@ def tidy_launcher(path):
     """Finish a menu entry that distrobox-export made; returns the app's name.
 
     Corrects a wrongly guessed window class, without which the panel can't tell
-    which app a window belongs to, and adds APP_ENV. Safe to repeat."""
+    which app a window belongs to, adds APP_ENV, and opens the app with LAUNCH.
+    Safe to repeat."""
     with open(path, errors="replace") as f:
         lines = f.read().splitlines()
     program, name = "", ""
@@ -520,6 +545,8 @@ def tidy_launcher(path):
     settings = "env " + " ".join(f"{k}={v}" for k, v in APP_ENV.items())
     fixed = [re.sub(r"( -- )\s*", rf"\g<1>{settings} ", line, count=1)
              if line.startswith("Exec=") and settings not in line else line for line in fixed]
+    fixed = [re.sub(r"^Exec=\S*distrobox-enter\s+(?:-n|--name)\s+(\S+)\s+-- ", rf"Exec={LAUNCH} \g<1> -- ", line)
+             for line in fixed]
     if fixed != lines:
         with open(path, "w") as f:
             f.write("\n".join(fixed) + "\n")

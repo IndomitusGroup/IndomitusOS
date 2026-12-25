@@ -752,7 +752,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         scroller, box = page_box(_("App boxes"), _(
             "Most apps are best installed from Bazaar. For everything else there are app boxes: "
             "small Linux systems that run alongside this one, where .deb and .rpm packages, apt "
-            "and dnf work as usual. Double-click a package to install it, or type apt install "
+            "and dnf work as usual. Double-click a package to install it, or type dnf install "
             "in the terminal. What you install shows up in the menu like any other app."))
         lb = new_listbox()
         box.pack_start(lb, False, False, 0)

@@ -20,10 +20,20 @@ if [ -n "${BASH_VERSION-}${ZSH_VERSION-}" ] && [ -z "${CONTAINER_ID-}" ]; then
             apt-get|aptitude) echo "Use apt here instead: apt install NAME" >&2 ;;
             dpkg)     echo "To install a .deb file: indomitusos-box install FILE.deb" >&2 ;;
             yum)      echo "Use dnf here instead: dnf install NAME" >&2 ;;
-            pacman|zypper|apk) echo "Use apt or dnf here instead: apt install NAME" >&2 ;;
-            snap)     echo "IndomitusOS uses Flatpak apps: open Bazaar from the menu." >&2 ;;
+            pacman|zypper|apk) echo "Use dnf or apt here instead: dnf install NAME" >&2 ;;
+            snap)     echo "IndomitusOS doesn't use snaps. Look for the app in Armory, in the menu." >&2 ;;
             *[!A-Za-z0-9._+-]*) ;;
-            *)        [ -t 2 ] && echo "If it's a program you want, try: apt install $1" >&2 ;;
+            # What the Development tools box has (see boxes.json)
+            node|npm|npx|corepack|cargo|rustc|rustup|gcc|g++|cc|c++|make|cmake|meson|ninja|gdb|pip|pip3|pkg-config)
+                [ -t 2 ] || return 127
+                if [ -e "${HOME}/.local/share/applications/indomitusos-box-development.desktop" ]; then
+                    echo "It's in your Development tools box. To open that: indomitusos-box terminal development" >&2
+                else
+                    echo "It comes with the Development tools box. To set that up: indomitusos-box create development" >&2
+                fi
+                echo "Or, to have just this one in every terminal: dnf install $1" >&2 ;;
+            # dnf also finds packages by the name of a program in them.
+            *)        [ -t 2 ] && echo "If it's a program you want, try: dnf install $1" >&2 ;;
         esac
         return 127
     }

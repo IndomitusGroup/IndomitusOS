@@ -3,7 +3,7 @@
 # IndomitusOS. Every file lives next to this spec.
 
 Name:           indomitusos-updates
-Version:        1.1.0
+Version:        1.1.1
 Release:        1.indomitusos%{?dist}
 Summary:        IndomitusOS update notifications and optional automatic downloads
 License:        GPL-3.0-or-later
@@ -67,6 +67,9 @@ python3 -m py_compile %{SOURCE0} %{SOURCE1}
 %{_datadir}/polkit-1/actions/org.indomitusgroup.indomitusos.policy
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.1-1.indomitusos
+- Run bootc as its own service, so it has the SELinux permission it needs
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.0-1.indomitusos
 - Updates that fix something urgent are announced right away, with the reason;
   others at most once a week
