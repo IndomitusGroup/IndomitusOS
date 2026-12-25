@@ -3,7 +3,7 @@
 # to this spec.
 
 Name:           indomitusos-boxes
-Version:        1.1.0
+Version:        1.2.0
 Release:        1.indomitusos%{?dist}
 Summary:        Install .deb and .rpm packages and development tools in app boxes
 License:        GPL-3.0-or-later
@@ -23,6 +23,7 @@ Source11:       indomitusos-boxes-check.service
 Source12:       indomitusos-boxes-check.timer
 Source13:       indomitusos-boxes-tidy.service
 Source14:       install-node.sh
+Source15:       user-tmpfiles.conf
 BuildArch:      noarch
 
 BuildRequires:  desktop-file-utils
@@ -68,6 +69,7 @@ install -Dpm0644 %{SOURCE11} %{buildroot}%{_userunitdir}/indomitusos-boxes-check
 install -Dpm0644 %{SOURCE12} %{buildroot}%{_userunitdir}/indomitusos-boxes-check.timer
 install -Dpm0644 %{SOURCE13} %{buildroot}%{_userunitdir}/indomitusos-boxes-tidy.service
 install -Dpm0644 %{SOURCE14} %{buildroot}%{_datadir}/indomitusos-boxes/install-node.sh
+install -Dpm0644 %{SOURCE15} %{buildroot}%{_datadir}/user-tmpfiles.d/indomitusos-boxes.conf
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.InstallPackage.desktop
@@ -83,13 +85,19 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.In
 %{_datadir}/nemo/actions/indomitusos-open-in-box.nemo_action
 %{_datadir}/nemo/actions/indomitusos-open-folder-in-box.nemo_action
 %{_libexecdir}/indomitusos-have-box
+%{_datadir}/user-tmpfiles.d/indomitusos-boxes.conf
 %{_userunitdir}/indomitusos-boxes-check.service
 %{_userunitdir}/indomitusos-boxes-check.timer
 %{_userunitdir}/indomitusos-boxes-tidy.service
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.2.0-1.indomitusos
+- Apps in boxes follow the desktop's theme, icons and font on Wayland
+- Make the folder for a user's own menu entries before the desktop starts;
+  Cinnamon ignored apps added to it if it was made later
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.0-1.indomitusos
-- Install packages by name from a box's own repositories, for Software
+- Install packages by name from a box's own repositories, for Armory
 - Add a box for apps from Debian 13
 - Say so when an app couldn't be added to the menu
 - Wait for a running update of the box before installing or removing

@@ -145,7 +145,7 @@ test ${#LOCAL_RPMS[@]} -gt 0
 dnf5 -y install "${LOCAL_RPMS[@]}"
 rpm -q xviewer pix gufw clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme \
     webapp-manager bulky thingy sticky xepub superlight unfold indomitusos-backgrounds \
-    hardened_malloc indomitusos-hardening indomitusos-updates indomitusos-boxes indomitusos-store indomitus-classic-theme
+    hardened_malloc indomitusos-hardening indomitusos-updates indomitusos-boxes indomitusos-armory indomitus-classic-theme
 
 # Superlight replaces GNOME System Monitor, as in Linux Mint 27. Only removed
 # if nothing else needs it.
@@ -252,22 +252,24 @@ dnf5 -y install podman podman-docker podman-compose
 touch /etc/containers/nodocker
 docker --version
 systemctl --global enable indomitusos-boxes-check.timer indomitusos-boxes-tidy.service
+# Makes the folders for a user's own menu entries at login (see user-tmpfiles.conf)
+systemctl --global enable systemd-tmpfiles-setup.service
 # Distrobox needs to find its commands from the exported menu entries.
 test -x /usr/bin/distrobox-enter
 
-# Software's list of the apps in Fedora, Debian and Ubuntu, made in its own
+# Armory's list of the apps in Fedora, Debian and Ubuntu, made in its own
 # stage (see the Containerfile). The names below put it in a part of the update
 # of its own, because it changes more often than what's around it.
 if [[ -s /app-catalog/repos.json.gz ]]; then
-    cp -R /app-catalog/repos.json.gz /app-catalog/icons /usr/share/indomitusos-store/
-    chmod -R u=rwX,go=rX /usr/share/indomitusos-store
+    cp -R /app-catalog/repos.json.gz /app-catalog/icons /usr/share/indomitusos-armory/
+    chmod -R u=rwX,go=rX /usr/share/indomitusos-armory
     dnf5 -y install attr
-    setfattr -n user.component -v indomitusos-app-list /usr/share/indomitusos-store/repos.json.gz
-    setfattr -n user.update-interval -v daily /usr/share/indomitusos-store/repos.json.gz
-    find /usr/share/indomitusos-store/icons -exec setfattr -n user.component -v indomitusos-app-icons {} +
-    setfattr -n user.update-interval -v monthly /usr/share/indomitusos-store/icons
+    setfattr -n user.component -v indomitusos-app-list /usr/share/indomitusos-armory/repos.json.gz
+    setfattr -n user.update-interval -v daily /usr/share/indomitusos-armory/repos.json.gz
+    find /usr/share/indomitusos-armory/icons -exec setfattr -n user.component -v indomitusos-app-icons {} +
+    setfattr -n user.update-interval -v monthly /usr/share/indomitusos-armory/icons
 fi
-indomitusos-store --stats || echo "::warning title=Software::The app catalog can't be read"
+indomitusos-armory --stats || echo "::warning title=Armory::The app catalog can't be read"
 
 # ---------------------------------------------------------------------------
 # 3a. Firewall: ufw with the Gufw app, as on Linux Mint, in place of

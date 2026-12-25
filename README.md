@@ -192,15 +192,15 @@ Every Monday, **Check for new app versions** (`.github/workflows/check-upstream.
 
 To update one, change `Version` and `commit` in its spec and add a changelog entry. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
 
-## Software
+## Armory
 
-**Software** (`build_files/packages/indomitusos-store/`) is one store for apps from Flathub, Fedora, Debian and Ubuntu. It's a preview: Bazaar stays the main store until this one does everything Bazaar does.
+**Armory** (`build_files/packages/indomitusos-armory/`) is one store for apps from Flathub, Fedora, Debian and Ubuntu. It's a preview: Bazaar stays the main store until this one does everything Bazaar does.
 
 - **One entry per app.** The same app from several places is shown once, with the best source chosen: a Flatpak, then Fedora, then Ubuntu's own supported packages, then Debian, then Ubuntu's community packages. People can pick another.
 - **Boxes stay out of sight.** An app from a repository goes into that repository's app box, which is set up on the first install. All apps from the same place share one box.
 - **The list ships in the image.** `build-catalog.py` makes it in every build from what the repositories publish, checked against their signatures, so searching works offline and tells no one what you search for. If a repository can't be reached, the build shows a warning and leaves its apps out. Flathub's list is Flatpak's own. Screenshots are only downloaded when an app's page is opened.
 - **Some apps are hidden or marked.** `rules.json` lists what's hidden: disk tools, drivers, VPNs and parts of other desktops, which can't work from a box. Apps with a driver or background service say so on their page. The apps on the front page are in the same file.
-- **In the terminal:** `indomitusos-store --stats`, `--search WORDS` and `--install SOURCE NAME`.
+- **In the terminal:** `indomitusos-armory --stats`, `--search WORDS` and `--install SOURCE NAME`.
 
 When a box moves to a new release in `boxes.json`, change it in `build-catalog.py` too.
 

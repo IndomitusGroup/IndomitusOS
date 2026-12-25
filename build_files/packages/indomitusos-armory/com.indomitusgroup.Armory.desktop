@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=Software
+Name=Armory
 GenericName=App Store
 Comment=Find and install apps from Flathub, Fedora, Debian and Ubuntu
-Exec=indomitusos-store
-Icon=com.indomitusgroup.Software
+Exec=indomitusos-armory
+Icon=com.indomitusgroup.Armory
 Terminal=false
 Categories=System;PackageManager;GTK;
-Keywords=app;apps;store;install;remove;package;software;deb;rpm;apt;dnf;flatpak;
+Keywords=software;app;apps;store;install;remove;package;deb;rpm;apt;dnf;flatpak;
 StartupNotify=true
-StartupWMClass=com.indomitusgroup.Software
+StartupWMClass=com.indomitusgroup.Armory

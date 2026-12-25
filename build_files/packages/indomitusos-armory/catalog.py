@@ -1,4 +1,4 @@
-# The app catalog behind Software: reads what Flathub, Fedora, Debian and Ubuntu
+# The app catalog behind Armory: reads what Flathub, Fedora, Debian and Ubuntu
 # publish about their apps, turns it into one entry per app, and searches it.
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
@@ -16,10 +16,10 @@ import re
 import subprocess
 import xml.etree.ElementTree as ET
 
-DATA_DIR = os.environ.get("INDOMITUSOS_STORE_DATA", "/usr/share/indomitusos-store")
+DATA_DIR = os.environ.get("INDOMITUSOS_ARMORY_DATA", "/usr/share/indomitusos-armory")
 FLATPAK_DIRS = os.environ.get("INDOMITUSOS_FLATPAK_DIRS") or os.pathsep.join(
     ["/var/lib/flatpak", os.path.expanduser("~/.local/share/flatpak")])
-CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "indomitusos-store")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "indomitusos-armory")
 CACHE_VERSION = 2
 
 SOURCES = ("flatpak", "fedora", "debian", "ubuntu")
@@ -397,7 +397,7 @@ class Catalog:
         return list(dict.fromkeys(e for e in found if e))
 
     def counts(self):
-        """What each source adds, for `indomitusos-store --stats`."""
+        """What each source adds, for `indomitusos-armory --stats`."""
         only = {s: 0 for s in SOURCES}
         having = {s: 0 for s in SOURCES}
         for entry in self.entries:

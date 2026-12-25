@@ -310,7 +310,7 @@ def main():
                     raise ValueError(f"only {len(apps)} apps found")
             except Exception as e:   # one source must never stop the image
                 detail = getattr(e, "stderr", "") or ""
-                warn(f"{name.capitalize()}'s apps are missing from Software in this build: {e} {str(detail)[-300:]}")
+                warn(f"{name.capitalize()}'s apps are missing from Armory in this build: {e} {str(detail)[-300:]}")
                 continue
         together = {}
         for app in apps:

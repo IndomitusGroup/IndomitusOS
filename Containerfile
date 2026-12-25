@@ -29,15 +29,15 @@ RUN mkdir -p /out && \
         /src/deb2rpm.sh /src /out; \
     fi
 
-# The app catalog for Software: the apps in Fedora's, Debian's and Ubuntu's
+# The app catalog for Armory: the apps in Fedora's, Debian's and Ubuntu's
 # repositories, each checked against its signature. A source that can't be
 # reached is left out of this image with a warning.
 FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS app-catalog
 COPY build_files/packages/indomitusos-boxes /src/indomitusos-boxes
-COPY build_files/packages/indomitusos-store /src/indomitusos-store
+COPY build_files/packages/indomitusos-armory /src/indomitusos-armory
 RUN mkdir -p /out && \
     dnf -y install python3-pyyaml gnupg2 ubu-keyring debian-keyring appstream-data && \
-    python3 /src/indomitusos-store/build-catalog.py /out
+    python3 /src/indomitusos-armory/build-catalog.py /out
 
 # Base image: Fedora's own bare bootable image, rebuilt every day and made for
 # building systems like this one. It starts and updates itself, and has little

@@ -53,6 +53,12 @@ def save_json(path, data):
     os.replace(path + ".new", path)
 
 
+# Set for every app in a box. On Wayland an app reads the theme, icons and font
+# from settings that a box doesn't have. With this it asks the desktop itself, and
+# follows when they're changed. File dialogs are the desktop's own too.
+APP_ENV = {"GTK_USE_PORTAL": "1"}
+
+
 def recipes():
     return load_json(os.path.join(DATA_DIR, "boxes.json"), {}).get("boxes", {})
 
@@ -132,7 +138,8 @@ def ensure_box(name, log=print):
             break
     if not image:
         raise BoxError("Couldn't download the box. Check your internet connection and try again.")
-    cmd = ["distrobox", "create", "--yes", "--no-entry", "--name", name, "--image", image]
+    cmd = ["distrobox", "create", "--yes", "--no-entry", "--name", name, "--image", image,
+           "--additional-flags", " ".join(f"--env {k}={v}" for k, v in APP_ENV.items())]
     if recipe.get("packages"):
         cmd += ["--additional-packages", " ".join(recipe["packages"])]
     done = stream(cmd, log) == 0
@@ -370,7 +377,9 @@ def install_package(box, package, log=print):
     if kind == "deb":
         stream(enter(box, "sudo", "apt-get", "update", "-q"), log)
         cmd = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-q",
-               "-o", "DPkg::Lock::Timeout=300", package]   # an update of the box may be running
+               # Recommended packages include what gives Qt apps the system's
+               # look. An update of the box may be running, so wait for it.
+               "-o", "APT::Install-Recommends=true", "-o", "DPkg::Lock::Timeout=300", package]
     else:
         cmd = ["dnf", "install", "-y", package]
     if stream(enter(box, "sudo", *cmd), log) != 0:
@@ -408,9 +417,13 @@ def tidy_exports():
     ~/.local/bin comes before /usr/bin, so if an image update adds a command
     that a box already provides, the box's copy would win. Put such copies
     aside, and bring them back if the system stops having the command (after a
-    rollback, for example). Doesn't start any box. Returns what was put aside."""
+    rollback, for example). Also finishes menu entries made by older versions.
+    Doesn't start any box. Returns what was put aside."""
     moved = []
     for apps in load_json(APPS_FILE, {}).values():
+        for name in (n for app in apps.values() for n in app["launchers"]):
+            if os.path.exists(os.path.join(LAUNCHERS, name)):
+                tidy_launcher(os.path.join(LAUNCHERS, name))
         for command in (c for app in apps.values() for c in app["commands"]):
             here, aside = os.path.join(BIN_DIR, command), os.path.join(SET_ASIDE, command)
             if system_has(command):
@@ -488,9 +501,10 @@ def export_package(box, kind, package, log=print):
 
 
 def tidy_launcher(path):
-    """Fix the window class distrobox-export guesses wrong; returns the app's name.
+    """Finish a menu entry that distrobox-export made; returns the app's name.
 
-    Without it, the panel can't tell which app a window belongs to."""
+    Corrects a wrongly guessed window class, without which the panel can't tell
+    which app a window belongs to, and adds APP_ENV. Safe to repeat."""
     with open(path, errors="replace") as f:
         lines = f.read().splitlines()
     program, name = "", ""
@@ -503,6 +517,9 @@ def tidy_launcher(path):
             name = line[5:].strip()
     fixed = [f"StartupWMClass={program}" if line.startswith("StartupWMClass=/") and program else line
              for line in lines]
+    settings = "env " + " ".join(f"{k}={v}" for k, v in APP_ENV.items())
+    fixed = [re.sub(r"( -- )\s*", rf"\g<1>{settings} ", line, count=1)
+             if line.startswith("Exec=") and settings not in line else line for line in fixed]
     if fixed != lines:
         with open(path, "w") as f:
             f.write("\n".join(fixed) + "\n")
