@@ -75,15 +75,22 @@ before="$(kernels)"
 dnf5 -y upgrade --refresh \
     --exclude='grub2*' --exclude='shim*' "${NOT[@]}"
 
-# Fedora keeps old kernels next to the new one; an image must have exactly one.
+# An image must have exactly one kernel. Fedora's image replaces the old one, but
+# files made for it later (its initramfs, for one) stay behind. A plain Fedora
+# setup would keep the old packages too, so both are cleaned up.
 newest="$(kernels | tail -n 1)"
 while read -r old; do
     [[ -n "${old}" && "${old}" != "${newest}" ]] || continue
     for pkg in "${KERNEL_PKGS[@]}"; do
         if rpm -q "${pkg}-${old}" >/dev/null; then rpm -e --nodeps "${pkg}-${old}"; fi
     done
-    rm -rf "${MODULES:?}/${old:?}"
 done <<< "$(kernels)"
+find "${MODULES}" -mindepth 1 -maxdepth 1 ! -name "${newest}" -printf 'Removing what is left of kernel %f\n' \
+    -exec rm -rf {} +
+if [[ ! -s "${MODULES}/${newest}/vmlinuz" ]]; then
+    echo "Kernel ${newest} is installed, but its files are missing" >&2
+    exit 1
+fi
 # Drivers for less common hardware, for exactly this kernel.
 dnf5 -y install "kernel-modules-extra-${newest}" ||
     echo "::warning::No kernel-modules-extra for ${newest} yet; the next build adds it."

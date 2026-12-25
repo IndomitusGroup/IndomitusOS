@@ -7,6 +7,14 @@ MODULES=/usr/lib/modules
 mapfile -t kernels < <(find "${MODULES}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n')
 if [[ "${#kernels[@]}" -ne 1 || ! -s "${MODULES}/${kernels[0]}/vmlinuz" ]]; then
     echo "The image must have exactly one kernel; found: ${kernels[*]:-none}" >&2
+    # Which packages brought them, to see where a second one came from
+    for found in "${kernels[@]}"; do
+        if owners="$(rpm -qf --qf '%{NAME} ' "${MODULES}/${found}" 2>/dev/null)"; then
+            echo "${found}: ${owners}" >&2
+        else
+            echo "${found}: no package (left over)" >&2
+        fi
+    done
     exit 1
 fi
 kernel="${kernels[0]}"
