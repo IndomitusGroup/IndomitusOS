@@ -3,7 +3,7 @@
 # IndomitusOS. Every file lives next to this spec.
 
 Name:           indomitusos-updates
-Version:        1.1.1
+Version:        1.1.2
 Release:        1.indomitusos%{?dist}
 Summary:        IndomitusOS update notifications and optional automatic downloads
 License:        GPL-3.0-or-later
@@ -67,6 +67,10 @@ python3 -m py_compile %{SOURCE0} %{SOURCE1}
 %{_datadir}/polkit-1/actions/org.indomitusgroup.indomitusos.policy
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.2-1.indomitusos
+- Read bootc's output from files: SELinux doesn't let a background service pass
+  its open files to systemd, so 1.1.1 couldn't check for updates
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.1-1.indomitusos
 - Run bootc as its own service, so it has the SELinux permission it needs
 

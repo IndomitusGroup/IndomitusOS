@@ -9,12 +9,14 @@ The checks (guest-check.sh) are handed to the VM as a systemd credential, so
 the image under test is exactly the one that gets published.
 """
 import base64
+import io
 import json
 import os
 import shlex
 import socket
 import subprocess
 import sys
+import tarfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,14 +33,17 @@ def credential(name, text):
 
 def guest_credentials(folder):
     """-smbios options that add and start the check service in the VM."""
-    with open(os.path.join(HERE, "guest-check.sh"), "rb") as f:
-        script = base64.b64encode(f.read()).decode()
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:gz") as tar:
+        for name in ("guest-check.sh", "keyring-check.py"):
+            tar.add(os.path.join(HERE, name), name)
+    files = base64.b64encode(packed.getvalue()).decode()
     unit = f"""[Unit]
 Description=IndomitusOS boot test
 ConditionPathExists=!/etc/initrd-release
 [Service]
 Type=simple
-ExecStart=/bin/bash -c "echo {script} | base64 -d > /run/boot-test.sh; exec bash /run/boot-test.sh"
+ExecStart=/bin/bash -c "mkdir -p /run/boot-test; echo {files} | base64 -d | tar -xzC /run/boot-test --no-same-owner; exec bash /run/boot-test/guest-check.sh"
 """
     dropin = f"[Unit]\nWants={UNIT}\n"
     # In a file: the text is longer than a command-line argument should be.
@@ -173,6 +178,8 @@ def main():
             f.write("\n".join(lines) + "\n\n")
         for text in failed:
             print(f"::error::{text}")
+        for text in (t for k, t in results if k == "WARN"):
+            print(f"::warning title=Boot test::{text}")
     print(f"\nBoot test {'FAILED' if failed else 'passed'}.")
     return 1 if failed else 0
 

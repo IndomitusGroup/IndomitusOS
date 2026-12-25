@@ -16,10 +16,12 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 CONF = os.environ.get("INDOMITUSOS_UPDATES_CONF", "/etc/indomitusos/updates.conf")
 OUT = os.environ.get("INDOMITUSOS_UPDATES_STATUS", "/run/indomitusos/updates.json")
+RUN = os.environ.get("INDOMITUSOS_RUN", "/run")
 OWN_NOTICES = os.environ.get("INDOMITUSOS_NOTICES", "/usr/share/indomitusos/security-notices.json")
 LABEL = "com.indomitusgroup.security-notices"
 
@@ -39,10 +41,30 @@ def bootc(*args):
     SELinux only gives bootc the permission to write any file label if the
     system starts it directly. Started from this script it goes without: it
     then logs a denial (chcon, mac_admin) every time, and an update with labels
-    this system doesn't know yet couldn't be installed."""
-    return run("systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--property=Nice=10",
-               "--property=IOSchedulingClass=idle", "--description=bootc for the update check",
-               "bootc", *args)
+    this system doesn't know yet couldn't be installed.
+
+    Its output goes through files, not systemd-run's --pipe: SELinux doesn't
+    let a background service hand its open files to systemd. If the service
+    can't be started, bootc runs from here, because updates matter more."""
+    with tempfile.TemporaryDirectory(prefix="indomitusos-bootc-", dir=RUN) as folder:
+        out, err = os.path.join(folder, "out"), os.path.join(folder, "err")
+        code, _out, said = run(
+            "systemd-run", "--quiet", "--wait", "--collect", "--property=Nice=10",
+            "--property=IOSchedulingClass=idle", f"--property=StandardOutput=file:{out}",
+            f"--property=StandardError=file:{err}", "--description=bootc for the update check",
+            "bootc", *args)
+        if os.path.exists(out):
+            return code, read_file(out), read_file(err)
+    log(f"Couldn't start bootc as a service, so it runs without: {said.strip()}")
+    return run("bootc", *args)
+
+
+def read_file(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
 
 
 def log(text):

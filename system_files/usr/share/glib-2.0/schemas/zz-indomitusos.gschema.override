@@ -67,3 +67,8 @@ gtk-theme='Mint-Y-Dark-Teal'
 icon-theme='Mint-Y-Cyan'
 cursor-theme='Bibata-Modern-Classic'
 color-scheme='prefer-dark'
+
+# Files: show the folders as buttons in the toolbar, as on Linux Mint. Fedora
+# shows the address as text. Ctrl+L still switches to it.
+[org.nemo.preferences]
+show-location-entry=false

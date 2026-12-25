@@ -65,7 +65,21 @@ fi
 
 # These checks run from a script, where SELinux gives bootc fewer permissions
 # than it has on a real system. As a service of its own it gets all of them.
-run_bootc() { timeout 180 systemd-run --quiet --wait --pipe --collect bootc "$@" 2>&1; }
+# Its output goes through a file: SELinux doesn't let a script like this one
+# hand its open files to systemd, which is what --pipe does.
+run_bootc() {
+    local folder code said
+    folder="$(mktemp -d /run/boot-test-bootc.XXXXXX)"
+    said="$(timeout 180 systemd-run --quiet --wait --collect --property="StandardOutput=file:${folder}/out" \
+        --property="StandardError=file:${folder}/err" bootc "$@" 2>&1)"
+    code=$?
+    if [[ -e "${folder}/out" ]]; then
+        cat "${folder}/out" "${folder}/err"
+        return "${code}"
+    fi
+    warn "bootc couldn't be started as a service of its own: ${said}"
+    bootc "$@" 2>&1
+}
 
 if STATUS="$(run_bootc status)"; then
     pass "the update system (bootc) works"
@@ -96,7 +110,7 @@ if grep -qE '^(Update available|No changes)' <<< "${UPDATE}"; then
     if systemctl start indomitusos-update-check.service \
             && CHECK="$(journalctl -u indomitusos-update-check.service --since "${CHECK_START}" --no-pager -o cat)" \
             && [[ "$(jq -r .system /run/indomitusos/updates.json 2>/dev/null)" =~ ^(available|none)$ ]] \
-            && ! grep -q "Couldn't read" <<< "${CHECK}"; then
+            && ! grep -qE "Couldn't (read|start)" <<< "${CHECK}"; then
         pass "the update checker works"
     else
         warn "the update checker has a problem: $(journalctl -u indomitusos-update-check.service \
@@ -233,6 +247,22 @@ if useradd -m tester && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpa
         timeout 600 runuser -u tester -- env HOME="${HOME_DIR}" XDG_RUNTIME_DIR="/run/user/${uid}" \
             DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus" "$@" 2>&1 </dev/null
     }
+    # The password keyring: only the new one may run, and an app that asks for
+    # its key gets it without a question. Logging in with a password unlocks
+    # it; the test user is logged in without one, so hand it over the same way.
+    if pgrep -x gnome-keyring-d >/dev/null; then
+        warn "GNOME's old keyring is running, so Flatpak apps that need a key can freeze"
+    fi
+    OUT="$(as_tester bash -c 'printf boot-test | /usr/libexec/oo7-daemon-login & sleep 2
+        systemctl --user restart oo7-daemon.service; sleep 3
+        python3 /run/boot-test/keyring-check.py 20 &&
+        printf hello | timeout 20 secret-tool store --label=Test boot test &&
+        timeout 20 secret-tool lookup boot test')"
+    if [[ "$(tail -n 2 <<< "${OUT}" | tr '\n' ' ')" == "ok hello " ]]; then
+        pass "apps can keep passwords in the keyring without being asked for one"
+    else
+        warn "apps can't use the password keyring: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
+    fi
     for source in fedora debian ubuntu; do
         COUNT="$(as_tester indomitusos-armory --stats | sed -n "s/^  ${source^}: \([0-9]*\),.*/\1/p")"
         if (( ${COUNT:-0} < 500 )); then

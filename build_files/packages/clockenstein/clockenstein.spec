@@ -48,8 +48,8 @@ Requires:       dbus
 Requires:       tzdata
 Requires:       xapp-symbolic-icons
 Requires:       hicolor-icon-theme
-# Stores CalDAV passwords; Cinnamon brings it in anyway.
-Recommends:     gnome-keyring
+# CalDAV passwords go in the desktop's keyring, through libsecret. Cinnamon
+# brings in the keyring itself (oo7); asking for another here breaks it.
 
 %description
 Clockenstein is Linux Mint's calendar, made for the Cinnamon desktop and

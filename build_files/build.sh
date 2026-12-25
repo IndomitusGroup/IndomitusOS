@@ -272,6 +272,42 @@ fi
 indomitusos-armory --stats || echo "::warning title=Armory::The app catalog can't be read"
 
 # ---------------------------------------------------------------------------
+# Password keyring
+# ---------------------------------------------------------------------------
+# Where apps keep passwords and sign-ins. Fedora's Cinnamon uses oo7, which the
+# login unlocks (pam_oo7), but it still picks GNOME's old keyring if that's
+# there. With both, the old one starts first, the login password never reaches
+# the new one, and Flatpak apps that ask for a key freeze without a window
+# (Mozilla VPN, for one). So there must be only one.
+# seahorse is Passwords and Keys, the app to see what's stored. gcr remembers
+# the passwords of SSH keys.
+dnf5 -y install \
+    oo7-daemon oo7-portal pam_oo7 seahorse gcr libsecret
+for pkg in gnome-keyring-pam gnome-keyring; do
+    rpm -q "${pkg}" >/dev/null 2>&1 || continue
+    if rpm -e --test "${pkg}"; then
+        dnf5 -y remove --no-autoremove "${pkg}"
+        continue
+    fi
+    # Something needs the package, so keep it, but never let it start.
+    echo "::warning title=Keyring::Something needs ${pkg}, so it's kept but switched off"
+    rm -f /etc/xdg/autostart/gnome-keyring-*.desktop \
+        /usr/share/xdg-desktop-portal/portals/gnome-keyring.portal
+    grep -lE '^Exec=.*gnome-keyring-daemon' /usr/share/dbus-1/services/*.service | xargs -r rm -f
+    systemctl --global mask gnome-keyring-daemon.service gnome-keyring-daemon.socket
+done
+systemctl --global enable oo7-daemon.service
+rpm -q oo7-daemon oo7-portal pam_oo7 seahorse gcr
+grep -q pam_oo7 /usr/lib/pam.d/lightdm /etc/pam.d/lightdm 2>/dev/null ||
+    { echo "The login screen doesn't unlock the keyring" >&2; exit 1; }
+# Which keyring Flatpak apps get under Cinnamon
+PORTALS=/usr/share/xdg-desktop-portal/x-cinnamon-portals.conf
+sed -i '/^org\.freedesktop\.impl\.portal\.Secret=/d' "${PORTALS}"
+sed -i '/^\[preferred\]/a org.freedesktop.impl.portal.Secret=oo7-portal;' "${PORTALS}"
+grep -qx 'org.freedesktop.impl.portal.Secret=oo7-portal;' "${PORTALS}"
+test -f /usr/share/xdg-desktop-portal/portals/oo7-portal.portal
+
+# ---------------------------------------------------------------------------
 # 3a. Firewall: ufw with the Gufw app, as on Linux Mint, in place of
 #     Fedora's firewalld. On by default: incoming connections are refused,
 #     outgoing are allowed. Users open ports in Gufw or with "sudo ufw allow".
@@ -628,6 +664,12 @@ flags = int.from_bytes(open(pyc, "rb").read()[4:8], "little")
 print(f"{pyc}: flags={flags}")
 sys.exit(0 if flags == 1 else "ufw bytecode is not unchecked-hash")
 PYEOF
+
+# Nothing installed since may bring the old password keyring back.
+if [[ -e /usr/share/xdg-desktop-portal/portals/gnome-keyring.portal ]]; then
+    echo "gnome-keyring is back in the image; see \"Password keyring\" above" >&2
+    exit 1
+fi
 
 # Startup loops: services that wait for each other. systemd breaks one by
 # dropping a service at random, so an image with a loop can start fine one day
