@@ -3,7 +3,7 @@
 # to this spec.
 
 Name:           indomitusos-boxes
-Version:        1.3.0
+Version:        1.3.1
 Release:        1.indomitusos%{?dist}
 Summary:        Install .deb and .rpm packages and development tools in app boxes
 License:        GPL-3.0-or-later
@@ -94,6 +94,10 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.In
 %{_userunitdir}/indomitusos-boxes-tidy.service
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.3.1-1.indomitusos
+- Every box has the libraries for apps that draw with the graphics card, and
+  keeps them when other apps are removed (Alacritty, for one, didn't open)
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.3.0-1.indomitusos
 - An app from a box that can't start says why, instead of doing nothing
 - Say so when a box is still starting

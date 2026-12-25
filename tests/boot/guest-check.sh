@@ -2,7 +2,8 @@
 # Runs as root inside the test VM (boot-test.py passes it in; it isn't part of
 # the image). Reports over a virtual serial port, one line at a time:
 #   PASS/FAIL/WARN text, SHOT name (take a screenshot), J line (system log), DONE
-# FAIL stops the image from being published. WARN is only reported.
+# FAIL stops the image from being published. WARN is only reported. EXTRAS says
+# that what's left is only reported, so running out of time then isn't a FAIL.
 PORT="${BOOT_TEST_PORT:-/dev/virtio-ports/org.indomitus.boottest}"
 for _ in {1..30}; do [[ -e "${PORT}" ]] && break; sleep 1; done
 exec 3>"${PORT}"
@@ -168,9 +169,11 @@ LISTENING="$(ss -Hltunp 2>/dev/null | awk '$5 !~ /^(127\.|\[::1\])/ { print $1, 
 pass "programs listening, all behind the firewall: ${LISTENING:-none}"
 swapon --show=NAME --noheadings | grep zram >/dev/null || warn "compressed swap (zram) isn't in use"
 
-# Signs in as a throwaway user to see the desktop itself.
-if useradd -m tester && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpasswd; then
-    restorecon -R "$(getent passwd tester | cut -d: -f6)" 2>/dev/null
+say "EXTRAS"
+# Signs in as a throwaway user to see the desktop itself. (3>&-: these programs
+# don't need the report, and SELinux would note that they may not have it.)
+if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpasswd 3>&-; then
+    restorecon -R "$(getent passwd tester | cut -d: -f6)" 2>/dev/null 3>&-
     mkdir -p /etc/lightdm/lightdm.conf.d
     printf '[Seat:*]\nautologin-user=tester\nautologin-user-timeout=0\n' \
         > /etc/lightdm/lightdm.conf.d/99-boot-test.conf
@@ -178,14 +181,20 @@ if useradd -m tester && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpa
     if wait_steady 240 25 -u tester -x cinnamon; then
         pass "the Cinnamon desktop starts"
     else
-        warn "the Cinnamon desktop didn't start in the test VM"
+        warn "the Cinnamon desktop didn't start in the test VM: $(journalctl -b --no-pager -o cat \
+            _COMM=lightdm 2>/dev/null | grep -iE 'fail|error|denied' | tail -n 2 | tr '\n' ' ')"
+        # Some checks below only need the user to be there.
+        loginctl enable-linger tester
+        sleep 5
     fi
     shot desktop
 
     # Cinnamon only notices apps from boxes if this folder was there first.
     MADE="$(stat -c %W /var/home/tester/.local/share/applications 2>/dev/null || echo 0)"
     STARTED=$(( $(date +%s) - $(ps -o etimes= -p "$(pgrep -u tester -x cinnamon | head -n 1)" 2>/dev/null || echo 0) ))
-    if (( MADE > 0 && MADE <= STARTED )); then
+    if ! pgrep -u tester -x cinnamon >/dev/null; then
+        :   # nothing to compare with
+    elif (( MADE > 0 && MADE <= STARTED )); then
         pass "apps from boxes show up in the menu right away"
     else
         warn "the folder for a user's own menu entries wasn't there before the desktop started"
@@ -283,9 +292,11 @@ if useradd -m tester && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpa
         UNREADABLE="$(as_tester distrobox enter --no-tty --name "${source}-apps" -- sh -c \
             'for f in themes/Mint-Y-Dark-Teal/gtk-3.0/gtk.css icons/Mint-Y-Cyan/index.theme; do
                  test -r "/usr/local/share/$f" || test -r "/usr/share/$f" || echo "$f"; done
-             find -L /usr/local/share/themes/Mint-Y-Dark-Teal /usr/local/share/icons/Mint-Y -type l 2>/dev/null | head -n 3' \
-            | grep -E '^(themes|icons|/usr/local/share)/')"
+             find -L /usr/local/share/themes/Mint-Y-Dark-Teal /usr/local/share/icons/Mint-Y -type l 2>/dev/null | head -n 3
+             echo checked' | grep -E '^(themes|icons|/usr/local/share)/|^checked$')"
         if [[ -z "${UNREADABLE}" ]]; then
+            warn "couldn't check the theme in the ${source^} box"
+        elif [[ "${UNREADABLE}" == checked ]]; then
             pass "apps from ${source^} can use the desktop's theme and icons"
         else
             warn "apps from ${source^} can't read parts of the theme: $(tr '\n' ' ' <<< "${UNREADABLE}")"

@@ -57,6 +57,26 @@ def save_json(path, data):
 # from settings that a box doesn't have. With this it asks the desktop itself, and
 # follows when they're changed. File dialogs are the desktop's own too.
 APP_ENV = {"GTK_USE_PORTAL": "1"}
+# Libraries for apps that draw with the graphics card. Such apps load them while
+# starting, without their packages asking for them, because every desktop has
+# them. A box doesn't: there, an app like Alacritty works only while another app
+# happens to need the same libraries. So every box gets them, for good.
+GRAPHICS = {
+    "deb": ["libegl1", "libgl1", "libgles2", "libgl1-mesa-dri"],
+    "rpm": ["libglvnd-egl", "libglvnd-glx", "libglvnd-gles", "mesa-libEGL", "mesa-libGL", "mesa-dri-drivers"],
+}
+# Run as root in the box, with the libraries as arguments. The file in /etc
+# remembers what's been done; it goes when the box goes. "Installed on request"
+# keeps them when the last app that needed them is removed.
+ADD_GRAPHICS = {
+    "deb": """[ "$(cat /etc/indomitusos-graphics 2>/dev/null)" = "$*" ] && exit 0
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update -q; apt-get install -y -q -o DPkg::Lock::Timeout=300 "$@" || exit 1
+        apt-mark manual "$@" >/dev/null; echo "$*" > /etc/indomitusos-graphics""",
+    "rpm": """[ "$(cat /etc/indomitusos-graphics 2>/dev/null)" = "$*" ] && exit 0
+        dnf install -y "$@" || exit 1
+        dnf mark user -y "$@"; echo "$*" > /etc/indomitusos-graphics""",
+}
 # Menu entries open apps with this, so that one that can't start says why.
 LAUNCH = "/usr/libexec/indomitusos-box-launch"
 
@@ -127,6 +147,7 @@ def box_for(kind):
 def ensure_box(name, log=print):
     """Set the box up if it isn't there yet. Takes a few minutes the first time."""
     if exists(name):
+        add_graphics(name, log)
         return
     recipe = recipes().get(name)
     if not recipe:
@@ -154,7 +175,16 @@ def ensure_box(name, log=print):
         # Leave nothing half-made behind, so trying again starts clean.
         capture(["distrobox", "rm", "--force", name], timeout=120)
         raise BoxError(f"{recipe['title']} couldn't be set up. The details show what went wrong.")
+    add_graphics(name, log)
     write_terminal_entry(name)
+
+
+def add_graphics(box, log=print):
+    """Make sure a box has the libraries in GRAPHICS. Quick if it does. Not
+    having them only matters to some apps, so a failure is said and no more."""
+    kind = recipes().get(box, {}).get("kind")
+    if kind and stream(enter(box, "sudo", "sh", "-c", ADD_GRAPHICS[kind], "sh", *GRAPHICS[kind]), log) != 0:
+        log("Couldn't add the graphics libraries. Some apps may not open; this is tried again next time.")
 
 
 def extra_script(box):
@@ -674,7 +704,10 @@ def update_boxes(names=None, log=print):
     failed = []
 
     def update(name):
-        return stream(["distrobox", "upgrade", name], log) == 0 and run_extra(name, log) == 0
+        done = stream(["distrobox", "upgrade", name], log) == 0 and run_extra(name, log) == 0
+        if done:
+            add_graphics(name, log)
+        return done
 
     for name in names or [b["name"] for b in list_boxes() if b["state"] != "created"]:
         log(f"Updating {title(name)}…")

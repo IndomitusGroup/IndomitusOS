@@ -115,7 +115,7 @@ def main():
         *guest_credentials(out), *shlex.split(os.environ.get("BOOT_TEST_QEMU_ARGS", ""))])
     monitor = Monitor(qmp)
 
-    results, journal, finished, stopped = [], [], False, ""
+    results, journal, finished, stopped, extras = [], [], False, "", False
     deadline = time.monotonic() + TIMEOUT
     with open(port, errors="replace") as report:
         partial = ""
@@ -124,6 +124,10 @@ def main():
             if not chunk:
                 if vm.poll() is not None:
                     stopped = "the VM stopped by itself"
+                    break
+                if time.monotonic() > deadline and extras:
+                    results.append(("WARN", f"the checks weren't finished after {TIMEOUT // 60} minutes"))
+                    monitor.screenshot(os.path.join(out, "when-it-stopped.png"))
                     break
                 if time.monotonic() > deadline:
                     stopped = f"no result after {TIMEOUT // 60} minutes"
@@ -139,6 +143,8 @@ def main():
                 journal.append(text)
             elif kind == "SHOT":
                 monitor.screenshot(os.path.join(out, f"{text}.png"))
+            elif kind == "EXTRAS":
+                extras = True       # everything that can stop a release has been checked
             elif kind == "DONE":
                 finished = True
             else:

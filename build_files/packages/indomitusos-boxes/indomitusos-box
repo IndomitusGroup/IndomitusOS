@@ -99,6 +99,8 @@ def package_manager(tool, args):
     # Files are named by where they are in the box, which shares the home folder.
     full = [os.path.abspath(a) if a.endswith((".deb", ".rpm")) and os.path.exists(a) else a for a in args]
     tty = sys.stdin.isatty() and sys.stdout.isatty()
+    if action in ("install", "in"):
+        boxes.add_graphics(box, say)
     if tool == "apt" and action == "install":
         subprocess.run(boxes.enter(box, "sudo", "apt-get", "update", "-qq", tty=tty))
     code = subprocess.run(boxes.enter(box, "sudo", tool, *full, tty=tty)).returncode

@@ -429,12 +429,23 @@ cfg["Greeter"]["theme-name"] = "Mint-Y-Dark-Teal"
 cfg["Greeter"]["icon-theme-name"] = "Mint-Y-Cyan"
 cfg["Greeter"]["cursor-theme-name"] = "Bibata-Modern-Classic"
 cfg["Greeter"]["background"] = "/usr/share/backgrounds/indomitusos/IndomitusOS_1.jpg"
+# Fedora puts its own logo in the bottom left corner. The background has ours.
+cfg["Greeter"]["logo"] = ""
 with open(path, "w") as f:
     cfg.write(f, space_around_delimiters=False)
 PYEOF
 cat /etc/lightdm/slick-greeter.conf
 test -f /usr/share/backgrounds/indomitusos/IndomitusOS_1.jpg
 systemctl set-default graphical.target
+
+# Automatic login to a Wayland desktop fails with LightDM 1.33.1: it gives the
+# screen's name as /dev/tty/7, not /dev/tty7, and pam_selinux then refuses the
+# login. "nottys" makes pam_selinux leave the screen's label alone, which only
+# matters for text logins. (Logging in with a password isn't affected.)
+AUTOLOGIN=/usr/lib/pam.d/lightdm-autologin
+[[ -e "${AUTOLOGIN}" ]] || AUTOLOGIN=/etc/pam.d/lightdm-autologin
+sed -Ei '/^session[[:space:]]+required[[:space:]]+pam_selinux\.so[[:space:]]+open/{/nottys/!s/$/ nottys/}' "${AUTOLOGIN}"
+grep -Eq 'pam_selinux\.so[[:space:]]+open.* nottys' "${AUTOLOGIN}"
 
 # ---------------------------------------------------------------------------
 # 5. ClamAV: keep virus signatures up to date and scan on request.

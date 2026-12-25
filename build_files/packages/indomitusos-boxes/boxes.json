@@ -1,5 +1,5 @@
 {
-    "_comment": "App boxes IndomitusOS can set up (Distrobox containers, run by rootless Podman). images: tried in order. packages: installed during setup. setup: run as the user once, afterwards. extra: a script in this folder that installs something as root, and updates it whenever the box is updated.",
+    "_comment": "App boxes IndomitusOS can set up (Distrobox containers, run by rootless Podman). images: tried in order. packages: installed during setup. (Every box also gets the graphics libraries in GRAPHICS in boxes.py.) setup: run as the user once, afterwards. extra: a script in this folder that installs something as root, and updates it whenever the box is updated.",
     "boxes": {
         "ubuntu-apps": {
             "title": "Ubuntu apps",
