@@ -213,19 +213,20 @@ Software that isn't on Flathub runs in app boxes: Distrobox containers, run by P
 - **Double-click a `.deb` or `.rpm`** to install it in a box for downloaded packages and add it to the menu. Those are kept apart from Armory's apps, because a downloaded package can bring anything along. The window suggests the Flatpak when there is one (`flatpaks.json`), and warns about packages with drivers or background services, which can't work from a box.
 - **`dnf install NAME`** (Fedora) and **`apt install NAME`** (Ubuntu) work in the terminal, with or without `sudo` for apt. The hint for an unknown command suggests dnf, which also finds a package by the name of its program, or the Development tools box for what's in it. Programs they add can be run from the system directly. A command the system, another box or the user already has is never replaced; `indomitusos-box run BOX COMMAND` runs the box's own copy. If an image update later adds a command a box provides, the box's is put aside at the next login, and comes back if the system loses it again (after a rollback, say).
 - **App Boxes**, in the menu, shows the boxes and their apps, updates them, opens a terminal in them and has the settings.
+- **New box** (in App Boxes, or `indomitusos-box new arch`) makes a box of someone's own from another distribution (`distros` in `boxes.json`) or any container image. Apps installed in its terminal can be added to the menu from App Boxes. Those from Fedora, Debian, Ubuntu and relatives can be rebuilt; for others, delete the box and make it again.
 - **Rebuild** (in App Boxes, or `indomitusos-box rebuild BOX`) makes a broken box again and puts its apps back, including downloaded ones, which are kept in `~/.local/share/indomitusos-boxes/packages`. The old box is only deleted once the new one works; one that's interrupted is undone at the next login.
 - **Ready-made boxes** are in App Boxes and in `boxes.json`: Ubuntu apps, Fedora apps, Debian apps, and Development tools (Rust, Node.js 24, Python, C/C++, GTK and Tauri libraries on Debian 13).
 - **Updates:** boxes are checked daily, with a notification, or updated automatically if the user turns that on. Not on metered connections. A box that can't be checked is reported as such, with a notification after three failed days or the first failed automatic update.
 - **Terminals:** each box has a menu entry, and right-clicking in a folder offers Open in Box.
 - **Docker:** `docker` and `docker compose` run Podman. App Boxes has a switch for tools that connect to Docker's socket.
 
-Boxes are ordinary Distrobox containers, so DistroShelf, `distrobox` and `podman` manage the same ones. `indomitusos-box` without arguments lists every command.
+Boxes are ordinary Distrobox containers, so App Boxes, `distrobox` and `podman` manage the same ones. `indomitusos-box` without arguments lists every command.
 
 Node.js in the Development box comes from nodejs.org, because Debian 13's version is out of support; `install-node.sh` installs it and updates it along with the box. When Node 24 goes out of support, change `MAJOR` there.
 
 A box is not a sandbox. Apps in it can open and change everything in the user's home folder, even if the box is given a separate home. Flatpak is the safer choice whenever there is one.
 
-When IndomitusOS moves to a new Fedora release, change the Fedora image in `boxes.json` too. Boxes people already have keep their old release until they delete and set them up again.
+When IndomitusOS moves to a new Fedora release, change the Fedora images in `boxes.json` too (`boxes` and `distros`). Boxes people already have keep their old release until they delete and set them up again.
 
 ## Firewall
 

@@ -33,6 +33,10 @@ UPDATES_FILE = os.path.join(STATE_DIR, "updates.json")
 # The package files that were installed, so that rebuilding a box can put them back
 KEPT = os.path.join(STATE_DIR, "packages")
 LOCKS = os.path.join(STATE_DIR, "locks")
+# Boxes someone made themselves, in the same form as in boxes.json
+MADE = os.path.join(STATE_DIR, "made.json")
+# Where boxes with a home folder of their own have it
+HOMES = f"{HOME}/Boxes"
 # What a box is called while its replacement is being made
 ASIDE = "-before-rebuild"
 # Exported commands put away because the system has its own (see tidy_exports)
@@ -91,7 +95,16 @@ LAUNCH = "/usr/libexec/indomitusos-box-launch"
 
 
 def recipes():
-    return load_json(os.path.join(DATA_DIR, "boxes.json"), {}).get("boxes", {})
+    return {**load_json(MADE, {}), **load_json(os.path.join(DATA_DIR, "boxes.json"), {}).get("boxes", {})}
+
+
+def offered():
+    """The names of the ready-made boxes that people can choose to set up."""
+    return [name for name, r in recipes().items() if not (r.get("quiet") or r.get("made"))]
+
+
+def distros():
+    return load_json(os.path.join(DATA_DIR, "boxes.json"), {}).get("distros", [])
 
 
 def capture(cmd, timeout=None):
@@ -322,6 +335,51 @@ def file_box(kind):
     return {"deb": "deb-files", "rpm": "rpm-files"}[kind]
 
 
+def names_taken():
+    return {b["name"] for b in list_boxes(aside=True)} | set(recipes())
+
+
+def name_problem(name, taken):
+    """Why a new box can't be called this, or None if it can."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,39}", name):
+        return "Use lowercase letters, numbers and dashes, starting with a letter or number."
+    if name in taken or name.endswith(ASIDE):
+        return "There's already a box with this name."
+    return None
+
+
+def free_name(name, taken):
+    return next(n for n in [name, *(f"{name}-{i}" for i in range(2, 1000))] if n not in taken)
+
+
+def create_box(name, distro, own_home=False, log=print):
+    """Make a box of someone's own. distro is one of distros(), or
+    {"title", "images"} for any other image."""
+    problem = name_problem(name, names_taken())
+    if problem:
+        raise BoxError(problem)
+    for image in distro["images"]:
+        # Nothing that podman could take for an option, or for a file here
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*(:\d+)?(/[a-z0-9._-]+)+(:[\w.-]+)?(@sha256:[0-9a-f]{64})?", image):
+            raise BoxError("That isn't the address of an image. It looks like: docker.io/library/archlinux:latest")
+    recipe = {"title": name, "summary": distro["title"], "icon": "utilities-terminal", "made": True,
+              "images": distro["images"], **({"kind": distro["kind"]} if "kind" in distro else {})}
+    if own_home:
+        recipe["home"] = os.path.join(HOMES, name)
+        os.makedirs(recipe["home"], exist_ok=True)
+    with changed_json(MADE) as made:
+        made[name] = recipe
+    try:
+        ensure_box(name, log)
+    except BaseException:
+        with changed_json(MADE) as made:
+            made.pop(name, None)
+        if own_home:
+            with contextlib.suppress(OSError):
+                os.removedirs(recipe["home"])       # only if there's nothing in it
+        raise
+
+
 def ensure_box(name, log=print):
     """Set the box up if it isn't there yet. Takes a few minutes the first time."""
     with lock(name, log=log):
@@ -349,6 +407,8 @@ def make_box(name, log):
         raise BoxError("Couldn't download the box. Check your internet connection and try again.")
     cmd = ["distrobox", "create", "--yes", "--no-entry", "--name", name, "--image", image,
            "--additional-flags", " ".join(f"--env {k}={v}" for k, v in APP_ENV.items())]
+    if recipe.get("home"):
+        cmd += ["--home", recipe["home"]]
     if recipe.get("packages"):
         cmd += ["--additional-packages", " ".join(recipe["packages"])]
     done = stream(cmd, log) == 0
@@ -420,6 +480,11 @@ def delete_box(box, log=print):
             raise BoxError(f"{title(box)} couldn't be deleted.")
         if os.path.exists(terminal_entry(box)):
             os.unlink(terminal_entry(box))
+        with changed_json(MADE) as made:
+            made.pop(box, None)
+        with changed_json(UPDATES_FILE) as status:
+            for part in ("counts", "failed", "updates"):
+                status.get(part, {}).pop(box, None)
 
 
 # What someone asked for in a box, and not what came along with it
@@ -438,8 +503,8 @@ def rebuild_box(box, log=print):
     interrupted, nothing has changed. Returns the names of what couldn't be
     put back. The person's own files aren't in the box, so they're not touched."""
     recipe = recipes().get(box)
-    if not recipe:
-        raise BoxError("Only boxes that IndomitusOS set up can be rebuilt.")
+    if not recipe or not recipe.get("kind"):
+        raise BoxError("Only boxes that App Boxes made from Fedora, Debian, Ubuntu or a relative can be rebuilt.")
     with lock(box, log=log):
         finish_rebuild(box)
         if not exists(box):
@@ -456,7 +521,8 @@ def rebuild_box(box, log=print):
         try:
             make_box(box, log)
             fresh = chosen_packages(box, kind) or set()
-            for app in apps.values():
+            packaged = [a for a in apps.values() if a["kind"] != "launcher"]
+            for app in packaged:
                 if isinstance(log, Job) and log.cancelled:
                     raise BoxError("Cancelled.")
                 try:
@@ -464,7 +530,7 @@ def rebuild_box(box, log=print):
                 except BoxError as e:
                     log(str(e))
                     missing.append(app)
-            if apps and len(missing) == len(apps):
+            if packaged and len(missing) == len(packaged):
                 raise BoxError(f"None of the apps in {title(box)} could be put back. "
                                "Check your internet connection and try again.")
             # From here on the new box stays.
@@ -484,6 +550,11 @@ def rebuild_box(box, log=print):
         for package in sorted((had or set()) - fresh - set(apps)):
             if manage(box, kind, "install", "-y", package, log=log) != 0:
                 lost.append(package)
+        there = {path for path, _name in launchers_in(box)}
+        for app in apps.values():
+            if app["kind"] == "launcher" and app["source_launchers"][0] not in there:
+                forget_app(box, app["package"])
+                lost.append(app["name"])
         try:
             update_boxes([box], log)
         except BoxError as e:
@@ -856,6 +927,43 @@ def export_package(box, kind, package, log=print, asked=""):
     return app
 
 
+def launchers_in(box):
+    """[(file, name)] of the apps in a box that could be in the menu."""
+    script = r"""for f in /usr/share/applications/*.desktop; do
+        [ -r "$f" ] && ! grep -qiE '^(NoDisplay|Hidden)=true' "$f" &&
+        n="$(sed -n '/^\[Desktop Entry\]/,/^\[/s/^Name=//p' "$f" | head -n 1)" && printf '=%s\t%s\n' "$f" "$n"
+    done; exit 0"""
+    code, out = capture(enter(box, "sh", "-c", script), timeout=300)
+    if code != 0:
+        raise BoxError(f"{title(box)} couldn't be opened.")
+    found = [line[1:].split("\t", 1) for line in out.splitlines() if line.startswith("=/") and "\t" in line]
+    return sorted(((path, name or os.path.basename(path)) for path, name in found), key=lambda a: a[1].lower())
+
+
+def addable_launchers(box):
+    """launchers_in() without those that are in the menu already."""
+    have = {f for app in load_json(APPS_FILE, {}).get(box, {}).values() for f in app["source_launchers"]}
+    return [found for found in launchers_in(box) if found[0] not in have]
+
+
+def add_launcher(box, path, log=print):
+    """Put an app in the menu that was installed in the box's own terminal."""
+    stem = os.path.basename(path)
+    if not re.fullmatch(r"/usr/share/applications/[^/]+\.desktop", path):
+        raise BoxError("That isn't an app in the box.")
+    with lock(box, log=log):
+        stream(enter(box, "distrobox-export", "--app", path, "--export-label", "none"), log)
+        mine = os.path.join(LAUNCHERS, f"{box}-{stem}")
+        if not os.path.exists(mine):
+            raise BoxError(f"{stem[:-len('.desktop')]} couldn't be added to the menu.")
+        app = {"package": stem, "version": "", "kind": "launcher", "source_launchers": [path],
+               "launchers": [f"{box}-{stem}"], "commands": [], "name": tidy_launcher(mine) or stem}
+        with changed_json(APPS_FILE) as apps:
+            apps.setdefault(box, {})[stem] = app
+        log(f"{app['name']} is in the menu.")
+        return app
+
+
 def tidy_launcher(path):
     """Finish a menu entry that distrobox-export made; returns the app's name.
 
@@ -917,6 +1025,8 @@ def remove_app(box, package, log=print):
         kind = app["kind"] if app else recipes().get(box, {}).get("kind", "deb")
         say_progress(log, None, "remove", can_cancel=False)
         forget_app(box, package)
+        if kind == "launcher":      # someone else's work installed it, so it's only out of the menu
+            return
         if manage(box, kind, "remove", "-y", *(["--autoremove"] if kind == "deb" else []), package, log=log) != 0:
             raise BoxError(f"{package} couldn't be removed.")
 
@@ -943,6 +1053,19 @@ elif command -v dnf >/dev/null; then
     out="$(sudo dnf -q check-upgrade --refresh 2>/dev/null)"; code=$?
     [ "$code" = 0 ] || [ "$code" = 100 ] || exit 1
     printf '%s\n' "$out" | awk '/^Obsoleting/ {exit} NF==3 && $1 ~ /\./ {sub(/\.[^.]*$/, "", $1); print "=" $1, $2}'
+elif command -v pacman >/dev/null; then
+    # Into a list of its own: refreshing Arch's without updating everything
+    # would break the next install.
+    db="$(mktemp -d)" && trap 'sudo rm -rf "$db"' EXIT && ln -s /var/lib/pacman/local "$db/local" || exit 1
+    sudo pacman -Sy --dbpath "$db" --logfile /dev/null --disable-sandbox >/dev/null 2>&1 ||
+        sudo pacman -Sy --dbpath "$db" --logfile /dev/null >/dev/null 2>&1 || exit 1
+    pacman -Qu --dbpath "$db" 2>/dev/null | awk '$3 == "->" && !/\[ignored\]/ {print "=" $1, $4}'
+elif command -v zypper >/dev/null; then
+    sudo zypper --non-interactive refresh >/dev/null 2>&1 || exit 1
+    zypper --non-interactive --quiet list-updates 2>/dev/null |
+        awk -F'|' '$1 ~ /^ *v/ {gsub(/ /, ""); print "=" $3, $5}'
+else
+    exit 3      # no way to tell
 fi
 exit 0
 """
@@ -967,9 +1090,15 @@ def update_status():
     return {"counts": {}, "failed": {}, "updates": {}, "checked": 0, **status}
 
 
+UNKNOWN = object()
+
+
 def _list_updates(box):
-    """[[package, new version]], or None if that couldn't be found out."""
+    """[[package, new version]], None if that couldn't be found out, or
+    UNKNOWN if there's no way to for this kind of box."""
     code, out = capture(enter(box, "sh", "-c", LIST_UPDATES), timeout=900)
+    if code == 3:
+        return UNKNOWN
     if code != 0:
         return None
     found = [line[1:].split() for line in out.splitlines() if re.fullmatch(r"=\S+ \S+", line)]
@@ -999,6 +1128,8 @@ def check_updates():
                 found = _while_running(name, lambda n=name: _list_updates(n))
             else:       # it's being changed right now, so what was known has to do
                 found = before["updates"].get(name, [])
+        if found is UNKNOWN:
+            continue
         if found is None:
             failed[name] = before["failed"].get(name, 0) + 1
             if name in before["counts"]:
@@ -1034,7 +1165,7 @@ def _update(box, log):
 def refresh_apps(box, kind, log=print):
     """Note the new versions of a box's apps after an update, and make the menu
     entries of those that changed again."""
-    apps = load_json(APPS_FILE, {}).get(box, {})
+    apps = {p: a for p, a in load_json(APPS_FILE, {}).get(box, {}).items() if a["kind"] != "launcher"}
     if not apps:
         return
     query = ["dpkg-query", "-W", "-f", "${Package} ${Version}\\n"] if kind == "deb" \

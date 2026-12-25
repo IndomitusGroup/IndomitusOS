@@ -1,5 +1,15 @@
 {
-    "_comment": "App boxes IndomitusOS can set up (Distrobox containers, run by rootless Podman). images: tried in order. packages: installed during setup. (Every box also gets the graphics libraries in GRAPHICS in boxes.py.) setup: run as the user once, afterwards. extra: a script in this folder that installs something as root, and updates it whenever the box is updated; extra_title names it. quiet: set up by itself when it's needed, so it isn't offered in Welcome and gets no terminal in the menu.",
+    "_comment": "App boxes IndomitusOS can set up (Distrobox containers, run by rootless Podman). images: tried in order. packages: installed during setup. (Every box also gets the graphics libraries in GRAPHICS in boxes.py.) setup: run as the user once, afterwards. extra: a script in this folder that installs something as root, and updates it whenever the box is updated; extra_title names it. quiet: set up by itself when it's needed, so it isn't offered in App Boxes and gets no terminal in the menu. distros: what someone can make a box of their own from; those with a kind can be rebuilt and get the graphics libraries.",
+    "distros": [
+        {"title": "Arch Linux", "name": "arch", "images": ["quay.io/toolbx/arch-toolbox:latest", "docker.io/library/archlinux:latest"]},
+        {"title": "openSUSE Tumbleweed", "name": "opensuse", "images": ["registry.opensuse.org/opensuse/distrobox:latest"]},
+        {"title": "Fedora 45", "name": "fedora", "kind": "rpm", "images": ["quay.io/fedora/fedora-toolbox:45", "registry.fedoraproject.org/fedora-toolbox:45"]},
+        {"title": "Debian 13", "name": "debian", "kind": "deb", "images": ["quay.io/toolbx-images/debian-toolbox:13", "docker.io/library/debian:13"]},
+        {"title": "Ubuntu 26.04", "name": "ubuntu", "kind": "deb", "images": ["quay.io/toolbx/ubuntu-toolbox:26.04", "docker.io/library/ubuntu:26.04"]},
+        {"title": "Ubuntu 24.04", "name": "ubuntu-24", "kind": "deb", "images": ["quay.io/toolbx/ubuntu-toolbox:24.04", "docker.io/library/ubuntu:24.04"]},
+        {"title": "AlmaLinux 10", "name": "almalinux", "kind": "rpm", "images": ["quay.io/toolbx-images/almalinux-toolbox:10", "docker.io/library/almalinux:10"]},
+        {"title": "Kali Linux", "name": "kali", "kind": "deb", "images": ["docker.io/kalilinux/kali-rolling:latest"]}
+    ],
     "boxes": {
         "ubuntu-apps": {
             "title": "Ubuntu apps",

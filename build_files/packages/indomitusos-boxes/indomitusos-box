@@ -4,7 +4,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Usage:
   indomitusos-box list                   your boxes, and the ones you can add
-  indomitusos-box create BOX             set up a box
+  indomitusos-box create BOX             set up a ready-made box
+  indomitusos-box new SYSTEM [NAME]      make a box of your own, such as: new arch
   indomitusos-box terminal [BOX] [DIR]   open a terminal in a box
   indomitusos-box run BOX COMMAND ...    run one command in a box
   indomitusos-box install FILE           install a .deb or .rpm file
@@ -236,8 +237,9 @@ def main(args):
         there = {b["name"]: b for b in boxes.list_boxes()}
         for name, box in there.items():
             say(f"{name:16} {boxes.title(name)} ({box['state']})")
-        for name, recipe in boxes.recipes().items():
-            if name not in there and not recipe.get("quiet"):
+        for name in boxes.offered():
+            recipe = boxes.recipes()[name]
+            if name not in there:
                 say(f"{name:16} {recipe['title']} (not set up; {recipe['summary']})")
         return 0
     if command == "create" and len(rest) == 1:
@@ -246,6 +248,15 @@ def main(args):
         else:
             boxes.ensure_box(rest[0], say)
             say(f"{boxes.title(rest[0])} is ready. Open it with: indomitusos-box terminal {rest[0]}")
+        return 0
+    if command == "new":
+        choices = {d["name"]: d for d in boxes.distros()}
+        if not rest or rest[0] not in choices or len(rest) > 2:
+            say("Which system? " + ", ".join(choices) + "\nFor any other image, use App Boxes.")
+            return 2
+        name = rest[1] if len(rest) == 2 else boxes.free_name(rest[0], boxes.names_taken())
+        boxes.create_box(name, choices[rest[0]], log=say)
+        say(f"{name} is ready. Open it with: indomitusos-box terminal {name}")
         return 0
     if command == "terminal":
         chosen = choose_box() if not rest or rest[0] == "--choose" else rest[0]

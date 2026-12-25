@@ -301,12 +301,21 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
     else
         warn "installing a downloaded package and rebuilding its box didn't work: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
     fi
+    # A box of someone's own, with the system most people would want it for
+    if OUT="$(as_tester indomitusos-box new arch && as_tester indomitusos-box run arch sudo pacman -Syu --noconfirm tree)" \
+            && as_tester distrobox enter --no-tty --name arch -- test -x /usr/bin/tree; then
+        pass "a box with Arch Linux can be made and used"
+    else
+        warn "making a box with Arch Linux didn't work: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
+    fi
     # What Armory and App Boxes show: whether there are updates
     if OUT="$(as_tester indomitusos-box check)"; then
         pass "app boxes can be checked for updates"
     else
         warn "app boxes couldn't be checked for updates: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
     fi
+    as_tester indomitusos-box delete arch >/dev/null    # makes room for what follows
+    as_tester podman image prune --all --force >/dev/null
     # Apps in boxes need to read the desktop's theme and icons.
     for source in fedora debian ubuntu; do
         UNREADABLE="$(as_tester distrobox enter --no-tty --name "${source}-apps" -- sh -c \
