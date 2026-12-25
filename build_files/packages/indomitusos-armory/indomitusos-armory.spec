@@ -3,7 +3,7 @@
 # Containerfile makes it with build-catalog.py in every image build.
 
 Name:           indomitusos-armory
-Version:        0.2.0
+Version:        0.3.0
 Release:        1.indomitusos%{?dist}
 Summary:        Find and install apps from Flathub, Fedora, Debian and Ubuntu
 License:        GPL-3.0-or-later
@@ -13,6 +13,7 @@ Source1:        catalog.py
 Source2:        rules.json
 Source3:        com.indomitusgroup.Armory.desktop
 Source4:        com.indomitusgroup.Armory.svg
+Source5:        flatpaks.py
 BuildArch:      noarch
 Obsoletes:      indomitusos-store < 0.2.0
 
@@ -20,8 +21,9 @@ BuildRequires:  desktop-file-utils
 BuildRequires:  python3
 
 Requires:       flatpak
+Requires:       flatpak-libs >= 1.14
 Requires:       gtk3
-Requires:       indomitusos-boxes >= 1.2.0
+Requires:       indomitusos-boxes >= 1.4.0
 Requires:       python3
 Requires:       python3-gobject
 Requires:       hicolor-icon-theme
@@ -40,6 +42,7 @@ python3 -m json.tool %{SOURCE2} >/dev/null
 %install
 install -Dpm0755 %{SOURCE0} %{buildroot}%{_bindir}/indomitusos-armory
 install -Dpm0644 %{SOURCE1} %{buildroot}%{_datadir}/indomitusos-armory/catalog.py
+install -Dpm0644 %{SOURCE5} %{buildroot}%{_datadir}/indomitusos-armory/flatpaks.py
 install -Dpm0644 %{SOURCE2} %{buildroot}%{_datadir}/indomitusos-armory/rules.json
 install -Dpm0644 %{SOURCE3} %{buildroot}%{_datadir}/applications/com.indomitusgroup.Armory.desktop
 install -Dpm0644 %{SOURCE4} %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Armory.svg
@@ -51,11 +54,17 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.Ar
 %{_bindir}/indomitusos-armory
 %dir %{_datadir}/indomitusos-armory
 %{_datadir}/indomitusos-armory/catalog.py
+%{_datadir}/indomitusos-armory/flatpaks.py
 %{_datadir}/indomitusos-armory/rules.json
 %{_datadir}/applications/com.indomitusgroup.Armory.desktop
 %{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Armory.svg
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 0.3.0-1.indomitusos
+- Updates page for Flatpaks and app boxes
+- Real progress while installing, and a way to cancel
+- Opens .flatpakref files and links from Flathub's website
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 0.2.0-1.indomitusos
 - Call it Armory
 

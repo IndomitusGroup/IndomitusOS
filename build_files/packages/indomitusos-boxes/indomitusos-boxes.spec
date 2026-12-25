@@ -3,7 +3,7 @@
 # to this spec.
 
 Name:           indomitusos-boxes
-Version:        1.3.1
+Version:        1.4.0
 Release:        1.indomitusos%{?dist}
 Summary:        Install .deb and .rpm packages and development tools in app boxes
 License:        GPL-3.0-or-later
@@ -25,6 +25,9 @@ Source13:       indomitusos-boxes-tidy.service
 Source14:       install-node.sh
 Source15:       user-tmpfiles.conf
 Source16:       indomitusos-box-launch
+Source17:       indomitusos-app-boxes
+Source18:       com.indomitusgroup.AppBoxes.desktop
+Source19:       com.indomitusgroup.AppBoxes.svg
 BuildArch:      noarch
 
 BuildRequires:  desktop-file-utils
@@ -40,6 +43,7 @@ Requires:       flatpak
 Requires:       libnotify
 Requires:       velocitty
 Requires:       zstd
+Requires:       hicolor-icon-theme
 
 %description
 App boxes let IndomitusOS run software that isn't available as a Flatpak:
@@ -61,6 +65,9 @@ install -Dpm0644 %{SOURCE2} %{buildroot}%{_datadir}/indomitusos-boxes/flatpaks.j
 install -Dpm0755 %{SOURCE3} %{buildroot}%{_bindir}/indomitusos-box
 install -Dpm0755 %{SOURCE4} %{buildroot}%{_bindir}/indomitusos-install-package
 install -Dpm0644 %{SOURCE5} %{buildroot}%{_datadir}/applications/com.indomitusgroup.InstallPackage.desktop
+install -Dpm0755 %{SOURCE17} %{buildroot}%{_bindir}/indomitusos-app-boxes
+install -Dpm0644 %{SOURCE18} %{buildroot}%{_datadir}/applications/com.indomitusgroup.AppBoxes.desktop
+install -Dpm0644 %{SOURCE19} %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.AppBoxes.svg
 install -Dpm0755 %{SOURCE6} %{buildroot}%{_bindir}/apt
 install -Dpm0644 %{SOURCE7} %{buildroot}%{_sysconfdir}/profile.d/zz-indomitusos-boxes.sh
 install -Dpm0644 %{SOURCE8} %{buildroot}%{_datadir}/nemo/actions/indomitusos-open-in-box.nemo_action
@@ -75,14 +82,18 @@ install -Dpm0644 %{SOURCE15} %{buildroot}%{_datadir}/user-tmpfiles.d/indomitusos
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.InstallPackage.desktop
+desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.AppBoxes.desktop
 
 %files
 %dir %{_datadir}/indomitusos-boxes
 %{_datadir}/indomitusos-boxes/*
 %{_bindir}/indomitusos-box
 %{_bindir}/indomitusos-install-package
+%{_bindir}/indomitusos-app-boxes
 %{_bindir}/apt
 %{_datadir}/applications/com.indomitusgroup.InstallPackage.desktop
+%{_datadir}/applications/com.indomitusgroup.AppBoxes.desktop
+%{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.AppBoxes.svg
 %config(noreplace) %{_sysconfdir}/profile.d/zz-indomitusos-boxes.sh
 %{_datadir}/nemo/actions/indomitusos-open-in-box.nemo_action
 %{_datadir}/nemo/actions/indomitusos-open-folder-in-box.nemo_action
@@ -94,6 +105,15 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.In
 %{_userunitdir}/indomitusos-boxes-tidy.service
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.4.0-1.indomitusos
+- App Boxes, an app to look after boxes
+- Downloaded .deb and .rpm files have boxes of their own
+- Rebuild a broken box and put its apps back
+- Installs and updates can report progress and be cancelled
+- Only one program changes a box at a time
+- Don't stop a box after a check if an app in it was opened meanwhile
+- Boxes get updates that need a new package too
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.3.1-1.indomitusos
 - Every box has the libraries for apps that draw with the graphics card, and
   keeps them when other apps are removed (Alacritty, for one, didn't open)

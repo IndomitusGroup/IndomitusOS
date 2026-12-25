@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=App Boxes
+GenericName=App Box Manager
+Comment=Look after the boxes that .deb and .rpm apps run in
+Exec=indomitusos-app-boxes
+Icon=com.indomitusgroup.AppBoxes
+Terminal=false
+Categories=System;Settings;GTK;
+Keywords=box;boxes;container;distrobox;podman;docker;deb;rpm;apt;dnf;ubuntu;fedora;debian;rebuild;update;terminal;
+StartupNotify=true
+StartupWMClass=com.indomitusgroup.AppBoxes

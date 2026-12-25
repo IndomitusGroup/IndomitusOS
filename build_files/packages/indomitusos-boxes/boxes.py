@@ -6,6 +6,8 @@
 # DistroShelf, distrobox and podman all see and manage the same boxes.
 # Nothing here needs administrator rights.
 
+import contextlib
+import fcntl
 import io
 import json
 import lzma
@@ -13,19 +15,26 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import tarfile
+import threading
+import time
 
 DATA_DIR = os.environ.get("INDOMITUSOS_BOXES_DATA", os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
 STATE_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or f"{HOME}/.local/share", "indomitusos-boxes")
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or f"{HOME}/.config", "indomitusos", "boxes.json")
-CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or f"{HOME}/.cache", "indomitusos-boxes")
 # distrobox-export always writes to these two, whatever XDG_DATA_HOME says.
 LAUNCHERS = f"{HOME}/.local/share/applications"
 BIN_DIR = f"{HOME}/.local/bin"
 APPS_FILE = os.path.join(STATE_DIR, "apps.json")
 UPDATES_FILE = os.path.join(STATE_DIR, "updates.json")
+# The package files that were installed, so that rebuilding a box can put them back
+KEPT = os.path.join(STATE_DIR, "packages")
+LOCKS = os.path.join(STATE_DIR, "locks")
+# What a box is called while its replacement is being made
+ASIDE = "-before-rebuild"
 # Exported commands put away because the system has its own (see tidy_exports)
 SET_ASIDE = os.path.join(STATE_DIR, "set-aside")
 SYSTEM_BIN = ("/usr/local/bin", "/usr/bin", "/usr/local/sbin", "/usr/sbin")
@@ -94,19 +103,180 @@ def capture(cmd, timeout=None):
         return 1, ""
 
 
-def stream(cmd, log):
-    """Run cmd, passing each line of its output to log(). Returns the exit code."""
-    try:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             stdin=subprocess.DEVNULL, text=True, errors="replace", bufsize=1)
-    except OSError as e:
-        log(str(e))
-        return 127
+@contextlib.contextmanager
+def lock(name, wait=True, log=None):
+    """Only one program at a time changes a box: Armory, Welcome, the terminal
+    and the daily update check all can. Gives False if wait is False and
+    another one is busy. Safe to use again inside itself."""
+    held = lock.held.__dict__
+    if name in held:
+        yield True
+        return
+    os.makedirs(LOCKS, exist_ok=True)
+    with open(os.path.join(LOCKS, name), "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            if not wait:
+                yield False
+                return
+            if log:
+                log("Waiting for another change to the box to finish…")
+            fcntl.flock(f, fcntl.LOCK_EX)
+        held[name] = True
+        try:
+            yield True
+        finally:
+            del held[name]
+
+
+lock.held = threading.local()
+
+
+@contextlib.contextmanager
+def changed_json(path):
+    """The contents of a state file, saved again afterwards."""
+    with lock(os.path.basename(path)):
+        data = load_json(path, {})
+        yield data
+        save_json(path, data)
+
+
+class Job:
+    """Work that a window shows. Pass one wherever a log function goes: it also
+    says how far the work is, and can stop it."""
+
+    def __init__(self, on_line=None, on_progress=None):
+        self.lines, self.fraction, self.phase = [], None, ""
+        self.cancelled, self.can_cancel = False, True
+        self.on_line, self.on_progress = on_line, on_progress
+        self.guard = threading.RLock()
+        self.process = self.box = None      # what's running now, and in which box
+        self.stoppers = []                  # called to stop work that isn't a program
+
+    def __call__(self, line):
+        self.lines.append(line)
+        if self.on_line:
+            self.on_line(line)
+
+    def progress(self, fraction, phase=None, can_cancel=None):
+        """fraction: 0 to 1, or None if it isn't known."""
+        with self.guard:
+            self.fraction = fraction
+            self.phase = self.phase if phase is None else phase
+            if can_cancel is not None:
+                # From here on it's finished, even if it was cancelled just now.
+                self.cancelled = self.cancelled and can_cancel
+                self.can_cancel = can_cancel
+        if self.on_progress:
+            self.on_progress()
+
+    def cancel(self):
+        """Stop the work if it still can be. Takes a moment."""
+        with self.guard:
+            if not self.can_cancel:
+                return False
+            self.cancelled = True
+            process, box, stoppers = self.process, self.box, list(self.stoppers)
+        for stop in stoppers:
+            stop()
+        if process and box:
+            # The package manager itself has to stop, not the way into its box.
+            # It may not have started yet, so try for a while.
+            for _ in range(20):
+                capture(enter(box, "sudo", "sh", "-c", INTERRUPT), timeout=30)
+                if process.poll() is not None or not self.cancelled:
+                    break
+                time.sleep(0.5)
+        elif process:
+            with contextlib.suppress(OSError):
+                os.killpg(process.pid, signal.SIGTERM)
+        return True
+
+
+# Asking a package manager to stop leaves everything in order as long as it's
+# still downloading. Job doesn't let it be asked after that.
+INTERRUPT = 'read -r pid < /run/indomitusos-job && kill -INT "$pid"'
+
+
+def stream(cmd, log, box=None, read=None):
+    """Run cmd, passing each line of its output to log(). Returns the exit code.
+
+    With a Job as the log, box is the box a package manager is running in, and
+    read(line) returns True for lines that only say how far it is."""
+    job = log if isinstance(log, Job) else None
+    with job.guard if job else contextlib.nullcontext():
+        if job and job.cancelled:
+            return 130
+        try:
+            # A session of its own, so that everything it started can be stopped.
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, text=True, errors="replace", bufsize=1,
+                                 start_new_session=bool(job))
+        except OSError as e:
+            log(str(e))
+            return 127
+        if job:
+            job.process, job.box = p, box
     for line in p.stdout:
-        line = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", line).rstrip()
-        if line:
-            log(line.rsplit("\r", 1)[-1])
-    return p.wait()
+        line = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", line).rstrip().rsplit("\r", 1)[-1]
+        if line and not (read and read(line)):
+            log(line)
+    code = p.wait()
+    if job:
+        with job.guard:
+            job.process = job.box = None
+    return code
+
+
+def say_progress(log, fraction, phase=None, can_cancel=None):
+    if isinstance(log, Job):
+        log.progress(fraction, phase, can_cancel)
+
+
+def apt_progress(job):
+    """Reads what apt says with APT::Status-Fd. Downloading is most of the wait."""
+    def read(line):
+        found = re.match(r"(dlstatus|pmstatus|pmerror|pmconffile|media-change):[^:]*:([\d.]+)?", line)
+        if not found:
+            return False
+        done = min(float(found[2] or 0) / 100, 1)
+        if found[1] == "dlstatus":
+            job.progress(done * 0.7, "download")
+        elif found[1] == "pmstatus":
+            job.progress(0.7 + done * 0.3, "install", can_cancel=False)
+        return found[1] != "pmerror"
+    return read
+
+
+def dnf_progress(job):
+    """Reads dnf's numbered lines: [ 3/12], first for downloads, then for changes."""
+    def read(line):
+        if re.match(r"(Running transaction|Transaction test)", line):
+            job.progress(0.7, "install", can_cancel=False)
+        found = re.match(r"\[\s*(\d+)/(\d+)\]", line)
+        if found:
+            done = int(found[1]) / max(int(found[2]), 1)
+            if job.phase == "install":
+                job.progress(0.7 + done * 0.3)
+            else:
+                job.progress(done * 0.7, "download")
+        return False
+    return read
+
+
+def manage(box, kind, *args, log=print):
+    """Run apt-get or dnf as root in a box."""
+    job = log if isinstance(log, Job) else None
+    if kind == "deb":
+        cmd = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "-o", "DPkg::Lock::Timeout=300"]
+        cmd += ["-o", "APT::Status-Fd=1"] if job and args[0] != "update" else []
+    else:
+        cmd = ["dnf"]
+    if job:     # leave word of which program to stop; see INTERRUPT
+        cmd = ["sh", "-c", 'echo $$ > /run/indomitusos-job; exec "$@"', "sh", *cmd]
+    read = (apt_progress if kind == "deb" else dnf_progress)(job) if job else None
+    return stream(enter(box, "sudo", *cmd, *args), log, box=box, read=read)
 
 
 def enter(box, *command, tty=False):
@@ -118,7 +288,7 @@ def enter(box, *command, tty=False):
 # ---------------------------------------------------------------------------
 # Boxes
 # ---------------------------------------------------------------------------
-def list_boxes():
+def list_boxes(aside=False):
     """[{name, image, state}] for every Distrobox container of this user."""
     code, out = capture(["podman", "ps", "--all", "--filter", "label=manager=distrobox",
                          "--format", "json"], timeout=30)
@@ -129,7 +299,7 @@ def list_boxes():
     except ValueError:
         return []
     return sorted(({"name": c["Names"][0], "image": c.get("Image", ""), "state": c.get("State", "")}
-                   for c in found), key=lambda b: b["name"])
+                   for c in found if aside or not c["Names"][0].endswith(ASIDE)), key=lambda b: b["name"])
 
 
 def exists(box):
@@ -141,24 +311,40 @@ def title(box):
 
 
 def box_for(kind):
+    """The box that the apt and dnf commands work in."""
     return {"deb": "ubuntu-apps", "rpm": "fedora-apps"}[kind]
+
+
+def file_box(kind):
+    """The box for package files someone downloaded. They can bring anything
+    along, such as another source of packages, so they stay away from the apps
+    that come from the distributions themselves."""
+    return {"deb": "deb-files", "rpm": "rpm-files"}[kind]
 
 
 def ensure_box(name, log=print):
     """Set the box up if it isn't there yet. Takes a few minutes the first time."""
-    if exists(name):
-        add_graphics(name, log)
-        return
+    with lock(name, log=log):
+        if exists(name):
+            add_graphics(name, log)
+        else:
+            make_box(name, log)
+
+
+def make_box(name, log):
     recipe = recipes().get(name)
     if not recipe:
         raise BoxError(f"There's no box called {name}.")
     log(f"Setting up {recipe['title']}. This takes a few minutes, and only happens once.")
+    say_progress(log, None, "setup")
     image = None
     for candidate in recipe["images"]:
         if capture(["podman", "image", "exists", candidate])[0] == 0 \
                 or stream(["podman", "pull", candidate], log) == 0:
             image = candidate
             break
+    if isinstance(log, Job) and log.cancelled:
+        raise BoxError("Cancelled.")
     if not image:
         raise BoxError("Couldn't download the box. Check your internet connection and try again.")
     cmd = ["distrobox", "create", "--yes", "--no-entry", "--name", name, "--image", image,
@@ -173,10 +359,17 @@ def ensure_box(name, log=print):
         done = stream(enter(name, "sh", "-c", recipe["setup"]), log) == 0
     if not done:
         # Leave nothing half-made behind, so trying again starts clean.
-        capture(["distrobox", "rm", "--force", name], timeout=120)
+        discard(name)
         raise BoxError(f"{recipe['title']} couldn't be set up. The details show what went wrong.")
     add_graphics(name, log)
-    write_terminal_entry(name)
+    if not recipe.get("quiet"):
+        write_terminal_entry(name)
+
+
+def discard(name):
+    """Delete a container and nothing else ("distrobox rm" also deletes the
+    menu entries of its apps)."""
+    capture(["podman", "rm", "--force", "--volumes", "--time", "5", name], timeout=180)
 
 
 def add_graphics(box, log=print):
@@ -220,12 +413,103 @@ def write_terminal_entry(box):
 
 
 def delete_box(box, log=print):
-    for package in list(load_json(APPS_FILE, {}).get(box, {})):
-        forget_app(box, package)
-    if stream(["distrobox", "rm", "--force", box], log) != 0 and exists(box):
-        raise BoxError(f"{title(box)} couldn't be deleted.")
-    if os.path.exists(terminal_entry(box)):
-        os.unlink(terminal_entry(box))
+    with lock(box, log=log):
+        for package in list(load_json(APPS_FILE, {}).get(box, {})):
+            forget_app(box, package)
+        if stream(["distrobox", "rm", "--force", box], log) != 0 and exists(box):
+            raise BoxError(f"{title(box)} couldn't be deleted.")
+        if os.path.exists(terminal_entry(box)):
+            os.unlink(terminal_entry(box))
+
+
+# What someone asked for in a box, and not what came along with it
+CHOSEN = {"deb": "apt-mark showmanual", "rpm": 'dnf -q repoquery --userinstalled --qf "%{name}\\n"'}
+
+
+def chosen_packages(box, kind):
+    code, out = capture(enter(box, "sh", "-c", CHOSEN[kind]), timeout=120)
+    return {n for n in out.split() if re.fullmatch(r"[A-Za-z0-9][\w.+-]*", n)} if code == 0 else None
+
+
+def rebuild_box(box, log=print):
+    """Make a box again from scratch and put its apps back.
+
+    The old one is only deleted once the new one works, so if this fails or is
+    interrupted, nothing has changed. Returns the names of what couldn't be
+    put back. The person's own files aren't in the box, so they're not touched."""
+    recipe = recipes().get(box)
+    if not recipe:
+        raise BoxError("Only boxes that IndomitusOS set up can be rebuilt.")
+    with lock(box, log=log):
+        finish_rebuild(box)
+        if not exists(box):
+            raise BoxError(f"There's no box called {box}. See: indomitusos-box list")
+        kind, old = recipe.get("kind", "deb"), box + ASIDE
+        apps = load_json(APPS_FILE, {}).get(box, {})
+        log("Looking at what's installed…")
+        say_progress(log, None, "setup", can_cancel=True)
+        had = chosen_packages(box, kind)        # None if the box doesn't even start
+        capture(["podman", "stop", "--time", "10", box], timeout=60)
+        if capture(["podman", "rename", box, old], timeout=60)[0] != 0:
+            raise BoxError(f"{title(box)} couldn't be rebuilt. It's still as it was.")
+        missing = []
+        try:
+            make_box(box, log)
+            fresh = chosen_packages(box, kind) or set()
+            for app in apps.values():
+                if isinstance(log, Job) and log.cancelled:
+                    raise BoxError("Cancelled.")
+                try:
+                    _put_back(box, kind, app, log)
+                except BoxError as e:
+                    log(str(e))
+                    missing.append(app)
+            if apps and len(missing) == len(apps):
+                raise BoxError(f"None of the apps in {title(box)} could be put back. "
+                               "Check your internet connection and try again.")
+            # From here on the new box stays.
+            say_progress(log, None, "install", can_cancel=False)
+        except BaseException as e:
+            log("Putting the old box back…")
+            finish_rebuild(box)
+            if isinstance(e, BoxError):
+                raise BoxError(f"{e} The box is still as it was.") from e
+            raise
+        discard(old)
+    with lock(box, log=log):
+        for app in missing:
+            forget_app(box, app["package"])
+        lost = [app["name"] for app in missing]
+        # Things installed in the box's own terminal, such as libraries
+        for package in sorted((had or set()) - fresh - set(apps)):
+            if manage(box, kind, "install", "-y", package, log=log) != 0:
+                lost.append(package)
+        try:
+            update_boxes([box], log)
+        except BoxError as e:
+            log(str(e))         # the daily check tries again
+    return lost
+
+
+def _put_back(box, kind, app, log):
+    kept = kept_file(box, app["package"], kind)
+    if os.path.exists(kept):
+        _install_file(box, kind, app["package"], kept, log)
+    else:
+        install_package(box, app["package"], log, asked=app.get("asked", ""))
+
+
+def finish_rebuild(only=None):
+    """Go back to the old box if a rebuild stopped half-way, as when the
+    computer was turned off. Does nothing while one is still going on."""
+    for name in [b["name"][:-len(ASIDE)] for b in list_boxes(aside=True) if b["name"].endswith(ASIDE)]:
+        if only not in (None, name):
+            continue
+        with lock(name, wait=False) as free:
+            if free and exists(name + ASIDE):
+                if exists(name):
+                    discard(name)
+                capture(["podman", "rename", name + ASIDE, name], timeout=60)
 
 
 def terminal_command(box, folder=None):
@@ -373,50 +657,66 @@ def installed_version(box, kind, package):
     return version if code == 0 and status == "installed" else None
 
 
+def kept_file(box, package, kind):
+    return os.path.join(KEPT, box, f"{package}.{kind}")
+
+
 def install_file(info, log=print):
-    """Install a package file in its box and add it to the menu."""
-    kind, box = info["kind"], box_for(info["kind"])
-    ensure_box(box, log)
-    # A copy in the home folder is visible in the box wherever the file was.
-    os.makedirs(CACHE, exist_ok=True)
-    copy = os.path.join(CACHE, f"{info['package']}.{kind}")
-    shutil.copyfile(info["path"], copy)
-    try:
-        log(f"Installing {info['package']}…")
-        if kind == "deb":
-            # The names of new packages may have changed since the last install.
-            stream(enter(box, "sudo", "apt-get", "update", "-q"), log)
-            code = stream(enter(box, "sudo", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install",
-                                "-y", "-q", "--allow-downgrades", "-o", "APT::Sandbox::User=root", copy), log)
-        else:
-            code = stream(enter(box, "sudo", "dnf", "install", "-y", "--setopt=localpkg_gpgcheck=False",
-                                copy), log)
-    finally:
-        os.unlink(copy)
+    """Install a package file in the box for them and add it to the menu."""
+    kind, package = info["kind"], info["package"]
+    box = file_box(kind)
+    with lock(box, log=log):
+        ensure_box(box, log)
+        # A copy in the home folder is visible in the box wherever the file was,
+        # and is what a rebuild of the box installs again.
+        kept = kept_file(box, package, kind)
+        copy = f"{kept[:-4]}.new.{kind}"
+        os.makedirs(os.path.dirname(kept), exist_ok=True)
+        try:
+            shutil.copyfile(info["path"], copy)
+            app = _install_file(box, kind, package, copy, log)
+            os.replace(copy, kept)
+        finally:
+            if os.path.exists(copy):
+                os.unlink(copy)
+        return app
+
+
+def _install_file(box, kind, package, path, log):
+    log(f"Installing {package}…")
+    say_progress(log, None, "prepare", can_cancel=True)
+    if kind == "deb":
+        # The names of new packages may have changed since the last install.
+        manage(box, kind, "update", "-q", log=log)
+        code = manage(box, kind, "install", "-y", "-q", "--allow-downgrades",
+                      "-o", "APT::Sandbox::User=root", path, log=log)
+    else:
+        code = manage(box, kind, "install", "-y", "--setopt=localpkg_gpgcheck=False", path, log=log)
     if code != 0:
-        raise BoxError(f"{info['package']} didn't install. The details show what went wrong.")
-    return export_package(box, kind, info["package"], log)
+        raise BoxError(f"{package} didn't install. The details show what went wrong.")
+    say_progress(log, 1, "install", can_cancel=False)
+    return export_package(box, kind, package, log)
 
 
-def install_package(box, package, log=print):
+def install_package(box, package, log=print, asked=""):
     """Install a package from a box's own repositories and add it to the menu.
     Its updates arrive with the box's."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]*", package):
         raise BoxError("That isn't a valid package name.")
     kind = recipes().get(box, {}).get("kind", "deb")
-    ensure_box(box, log)
-    log(f"Installing {package}…")
-    if kind == "deb":
-        stream(enter(box, "sudo", "apt-get", "update", "-q"), log)
-        cmd = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-q",
-               # Recommended packages include what gives Qt apps the system's
-               # look. An update of the box may be running, so wait for it.
-               "-o", "APT::Install-Recommends=true", "-o", "DPkg::Lock::Timeout=300", package]
-    else:
-        cmd = ["dnf", "install", "-y", package]
-    if stream(enter(box, "sudo", *cmd), log) != 0:
-        raise BoxError(f"{package} didn't install. The details show what went wrong.")
-    return export_package(box, kind, package, log)
+    with lock(box, log=log):
+        ensure_box(box, log)
+        log(f"Installing {package}…")
+        say_progress(log, None, "prepare", can_cancel=True)
+        options = []
+        if kind == "deb":
+            manage(box, kind, "update", "-q", log=log)
+            # Recommended packages include what gives Qt apps the system's look.
+            options = ["-q", "-o", "APT::Install-Recommends=true"]
+        if manage(box, kind, "install", "-y", *options, package, log=log) != 0:
+            raise BoxError(f"{package} didn't install. The details show what went wrong.")
+        say_progress(log, 1, "install", can_cancel=False)
+        return export_package(box, kind, package, log, asked)
 
 
 def host_has(command):
@@ -451,6 +751,7 @@ def tidy_exports():
     aside, and bring them back if the system stops having the command (after a
     rollback, for example). Also finishes menu entries made by older versions.
     Doesn't start any box. Returns what was put aside."""
+    finish_rebuild()
     moved = []
     for apps in load_json(APPS_FILE, {}).values():
         for name in (n for app in apps.values() for n in app["launchers"]):
@@ -530,6 +831,8 @@ def export_package(box, kind, package, log=print, asked=""):
 
     app = {"package": package, "version": installed_version(box, kind, package) or "", "kind": kind,
            "source_launchers": launchers, "launchers": [], "commands": [], "name": package}
+    if asked and asked != package:
+        app["asked"] = asked
     for f in launchers:
         name = f"{box}-{os.path.basename(f)}"
         if os.path.exists(os.path.join(LAUNCHERS, name)):
@@ -537,9 +840,8 @@ def export_package(box, kind, package, log=print, asked=""):
             app["name"] = tidy_launcher(os.path.join(LAUNCHERS, name)) or app["name"]
     app["commands"] = [os.path.basename(c) for c in commands
                        if exported_from(f"{BIN_DIR}/{os.path.basename(c)}") == box]
-    apps = load_json(APPS_FILE, {})
-    apps.setdefault(box, {})[package] = app
-    save_json(APPS_FILE, apps)
+    with changed_json(APPS_FILE) as apps:
+        apps.setdefault(box, {})[package] = app
     if app["launchers"]:
         log(f"{app['name']} is in the menu.")
     elif launchers:
@@ -592,8 +894,8 @@ def installed_apps():
 
 def forget_app(box, package):
     """Take a package's menu entries and commands away again."""
-    apps = load_json(APPS_FILE, {})
-    app = apps.get(box, {}).pop(package, None)
+    with changed_json(APPS_FILE) as apps:
+        app = apps.get(box, {}).pop(package, None)
     if not app:
         return
     if app["source_launchers"]:
@@ -605,18 +907,18 @@ def forget_app(box, package):
     for path in [os.path.join(folder, c) for folder in (BIN_DIR, SET_ASIDE) for c in app["commands"]]:
         if exported_from(path) == box:
             os.unlink(path)
-    save_json(APPS_FILE, apps)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(kept_file(box, package, app["kind"]))
 
 
 def remove_app(box, package, log=print):
-    app = load_json(APPS_FILE, {}).get(box, {}).get(package)
-    kind = app["kind"] if app else recipes().get(box, {}).get("kind", "deb")
-    forget_app(box, package)
-    tool = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "remove", "-y", "--autoremove",
-            "-o", "DPkg::Lock::Timeout=300"] \
-        if kind == "deb" else ["dnf", "remove", "-y"]
-    if stream(enter(box, "sudo", *tool, package), log) != 0:
-        raise BoxError(f"{package} couldn't be removed.")
+    with lock(box, log=log):
+        app = load_json(APPS_FILE, {}).get(box, {}).get(package)
+        kind = app["kind"] if app else recipes().get(box, {}).get("kind", "deb")
+        say_progress(log, None, "remove", can_cancel=False)
+        forget_app(box, package)
+        if manage(box, kind, "remove", "-y", *(["--autoremove"] if kind == "deb" else []), package, log=log) != 0:
+            raise BoxError(f"{package} couldn't be removed.")
 
 
 # ---------------------------------------------------------------------------
@@ -630,51 +932,55 @@ def set_config(**values):
     save_json(CONFIG, {**config(), **values})
 
 
-COUNT_UPDATES = r"""
+# One line for each update: the package's name and its new version
+LIST_UPDATES = r"""
 if command -v apt-get >/dev/null; then
     # Without Error-Mode, apt reports success even if it couldn't download.
     sudo apt-get update -qq -o APT::Update::Error-Mode=any >/dev/null 2>&1 || exit 1
-    apt-get -s upgrade 2>/dev/null | grep -c '^Inst '
+    apt-get -s upgrade --with-new-pkgs 2>/dev/null |
+        sed -nE 's/^Inst ([^ ]+) (\[[^]]*\] )?\(([^ ]+).*/=\1 \3/p'
 elif command -v dnf >/dev/null; then
     out="$(sudo dnf -q check-upgrade --refresh 2>/dev/null)"; code=$?
     [ "$code" = 0 ] || [ "$code" = 100 ] || exit 1
-    printf '%s\n' "$out" | awk '/^Obsoleting/ {exit} NF==3 && $1 ~ /\./ {n++} END {print n+0}'
-else
-    echo 0
+    printf '%s\n' "$out" | awk '/^Obsoleting/ {exit} NF==3 && $1 ~ /\./ {sub(/\.[^.]*$/, "", $1); print "=" $1, $2}'
 fi
 exit 0
 """
 
 
 def _while_running(box, action):
-    """Do action(), then stop the box again if it wasn't running before."""
+    """Do action(), then stop the box again if it wasn't running before and
+    nobody has opened anything in it since."""
     was_running = any(b["name"] == box and b["state"] == "running" for b in list_boxes())
     try:
         return action()
     finally:
-        if not was_running:
+        if not was_running and capture(["podman", "inspect", "--type=container", "--format={{len .ExecIDs}}",
+                                        box], timeout=30)[1].strip() in ("", "0"):
             capture(["distrobox", "stop", "--yes", box], timeout=120)
 
 
 def update_status():
-    """{"counts": {box: updates}, "failed": {box: checks failed in a row}}"""
+    """{"counts": {box: updates}, "failed": {box: checks failed in a row},
+    "updates": {box: [[package, new version]]}, "checked": time of the last check}"""
     status = load_json(UPDATES_FILE, {})
-    return {"counts": status.get("counts", {}), "failed": status.get("failed", {})}
+    return {"counts": {}, "failed": {}, "updates": {}, "checked": 0, **status}
 
 
-def _count_updates(box):
-    """How many updates a box has, or None if that couldn't be found out."""
-    code, out = capture(enter(box, "sh", "-c", COUNT_UPDATES), timeout=900)
-    last = out.strip().rpartition("\n")[2]
-    if code != 0 or not last.isdigit():
+def _list_updates(box):
+    """[[package, new version]], or None if that couldn't be found out."""
+    code, out = capture(enter(box, "sh", "-c", LIST_UPDATES), timeout=900)
+    if code != 0:
         return None
-    count, script = int(last), extra_script(box)
+    found = [line[1:].split() for line in out.splitlines() if re.fullmatch(r"=\S+ \S+", line)]
+    script = extra_script(box)
     if script:
         code, out = capture(enter(box, "sh", "-c", script, "extra", "--check"), timeout=300)
         if code != 0 or out.strip() not in ("0", "1"):
             return None
-        count += int(out.strip())
-    return count
+        if out.strip() == "1":
+            found.append([recipes()[box].get("extra_title", "extra"), ""])
+    return found
 
 
 def check_updates():
@@ -683,40 +989,77 @@ def check_updates():
     A box that can't be checked keeps its last count and is listed as failed,
     so it's never mistaken for an up-to-date one."""
     before = update_status()
-    counts, failed = {}, {}
+    counts, failed, updates = {}, {}, {}
     for box in list_boxes():
         if box["state"] == "created":   # never opened, so not set up yet
             continue
         name = box["name"]
-        count = _while_running(name, lambda n=name: _count_updates(n))
-        if count is None:
+        with lock(name, wait=False) as free:
+            if free:
+                found = _while_running(name, lambda n=name: _list_updates(n))
+            else:       # it's being changed right now, so what was known has to do
+                found = before["updates"].get(name, [])
+        if found is None:
             failed[name] = before["failed"].get(name, 0) + 1
             if name in before["counts"]:
-                counts[name] = before["counts"][name]
+                counts[name], updates[name] = before["counts"][name], before["updates"].get(name, [])
         else:
-            counts[name] = count
-    status = {"counts": counts, "failed": failed}
-    save_json(UPDATES_FILE, status)
+            counts[name], updates[name] = len(found), found
+    status = {"counts": counts, "failed": failed, "updates": updates, "checked": int(time.time())}
+    with changed_json(UPDATES_FILE) as saved:
+        saved.clear()
+        saved.update(status)
     return status
+
+
+def _update(box, log):
+    kind = recipes().get(box, {}).get("kind")
+    say_progress(log, None, "prepare", can_cancel=True)
+    if not kind:        # a box someone made themselves
+        return stream(["distrobox", "upgrade", box], log) == 0
+    if kind == "deb":
+        manage(box, kind, "update", "-q", log=log)
+        code = manage(box, kind, "upgrade", "--with-new-pkgs", "-y", "-q",
+                      "-o", "Dpkg::Options::=--force-confold", log=log)
+    else:
+        code = manage(box, kind, "upgrade", "-y", log=log)
+    if code != 0 or run_extra(box, log) != 0:
+        return False
+    say_progress(log, 1, "install", can_cancel=False)
+    add_graphics(box, log)
+    refresh_apps(box, kind, log)
+    return True
+
+
+def refresh_apps(box, kind, log=print):
+    """Note the new versions of a box's apps after an update, and make the menu
+    entries of those that changed again."""
+    apps = load_json(APPS_FILE, {}).get(box, {})
+    if not apps:
+        return
+    query = ["dpkg-query", "-W", "-f", "${Package} ${Version}\\n"] if kind == "deb" \
+        else ["rpm", "-q", "--qf", "%{NAME} %{VERSION}-%{RELEASE}\\n"]
+    out = capture(enter(box, *query, *apps), timeout=300)[1]
+    now = dict(line.split() for line in out.splitlines() if len(line.split()) == 2)
+    for package, app in apps.items():
+        if now.get(package, app["version"]) != app["version"]:
+            export_package(box, kind, package, lambda _line: None, app.get("asked", ""))
+            log(f"{app['name']} is now version {now[package]}.")
 
 
 def update_boxes(names=None, log=print):
     failed = []
-
-    def update(name):
-        done = stream(["distrobox", "upgrade", name], log) == 0 and run_extra(name, log) == 0
-        if done:
-            add_graphics(name, log)
-        return done
-
     for name in names or [b["name"] for b in list_boxes() if b["state"] != "created"]:
+        if isinstance(log, Job) and log.cancelled:
+            raise BoxError("Cancelled.")
         log(f"Updating {title(name)}…")
-        if not _while_running(name, lambda n=name: update(n)):
-            failed.append(title(name))
-            continue
-        status = update_status()
-        status["counts"][name] = 0
-        status["failed"].pop(name, None)
-        save_json(UPDATES_FILE, status)
+        with lock(name, log=log):
+            if not _while_running(name, lambda n=name: _update(n, log)):
+                failed.append(title(name))
+                continue
+            with changed_json(UPDATES_FILE) as status:
+                status.setdefault("counts", {})[name] = 0
+                status.setdefault("updates", {})[name] = []
+                status.setdefault("failed", {}).pop(name, None)
     if failed:
         raise BoxError("Couldn't update: " + ", ".join(failed))

@@ -138,8 +138,10 @@ class Installer(Gtk.ApplicationWindow):
     @staticmethod
     def inspect(path):
         info = boxes.read_package(path)
-        known = boxes.load_json(boxes.APPS_FILE, {}).get(boxes.box_for(info["kind"]), {})
-        info["installed"] = known.get(info["package"])
+        apps = boxes.load_json(boxes.APPS_FILE, {})
+        info["installed"] = apps.get(boxes.file_box(info["kind"]), {}).get(info["package"])
+        info["elsewhere"] = [boxes.title(box) for box, there in sorted(apps.items())
+                             if info["package"] in there and box != boxes.file_box(info["kind"])]
         return info, boxes.alternative(info["package"])
 
     def show_package(self, result, error):
@@ -150,7 +152,7 @@ class Installer(Gtk.ApplicationWindow):
             self.action.hide()
             return
         self.info, better = result
-        info, box = self.info, boxes.title(boxes.box_for(self.info["kind"]))
+        info, box = self.info, boxes.title(boxes.file_box(self.info["kind"]))
         self.set_name_text(info["package"])
         self.summary.set_text(info["summary"])
         facts = [_("Version {}").format(info["version"]), size_text(info["installed_kb"])]
@@ -162,6 +164,9 @@ class Installer(Gtk.ApplicationWindow):
                  _("IndomitusOS can't verify who made this file. Installing it runs the package's own "
                    "code, which can open and change your files, as can the app itself. Only continue "
                    "if you trust where you got it.")]
+        if info["elsewhere"]:
+            notes.insert(1, _("You already have {} in your {} box. This would be a second copy, next to that one.")
+                         .format(info["package"], info["elsewhere"][0]))
         if info["system_parts"]:
             parts = info["system_parts"]
             listed = ", ".join(parts[:-1]) + _(" and ") + parts[-1] if len(parts) > 1 else parts[0]
@@ -226,7 +231,7 @@ class Installer(Gtk.ApplicationWindow):
             self.details.set_expanded(True)
 
     def on_install(self, _button):
-        box = boxes.box_for(self.info["kind"])
+        box = boxes.file_box(self.info["kind"])
         first = "" if boxes.exists(box) else " " + _(
             "This is your first one, so the {} box is being set up too. That takes a few minutes and only "
             "happens once.").format(boxes.title(box))
@@ -248,7 +253,7 @@ class Installer(Gtk.ApplicationWindow):
             self.action.hide()
         else:
             self.finish(_("Installed in your {} box. It has nothing to show in the menu.").format(
-                boxes.title(boxes.box_for(self.info["kind"]))))
+                boxes.title(boxes.file_box(self.info["kind"]))))
             self.action.hide()
 
     def on_open(self, _button):
@@ -257,7 +262,7 @@ class Installer(Gtk.ApplicationWindow):
 
     def on_remove(self, _button):
         self.start(_("Removing {}…").format(self.info["package"]))
-        self.in_background(lambda: boxes.remove_app(boxes.box_for(self.info["kind"]), self.info["package"],
+        self.in_background(lambda: boxes.remove_app(boxes.file_box(self.info["kind"]), self.info["package"],
                                                     self.log), self.removed)
 
     def removed(self, _result, error):

@@ -7,7 +7,7 @@
 
 Name:           unfold
 Version:        1.0.8
-Release:        2.indomitusos%{?dist}
+Release:        3.indomitusos%{?dist}
 Summary:        Archive manager (XApp)
 License:        GPL-3.0-or-later
 URL:            https://github.com/xapp-project/unfold
@@ -62,6 +62,9 @@ for f in %{buildroot}%{_datadir}/applications/*.desktop; do desktop-file-validat
 %license LICENSES/GPL-3.0-or-later.txt
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.0.8-3.indomitusos
+- Suggest Armory for the archives it can't open
+
 * Wed Dec 23 2026 IndomitusOS <hello@indomitusgroup.com> - 1.0.8-2.indomitusos
 - Open rar archives, with bsdtar
 

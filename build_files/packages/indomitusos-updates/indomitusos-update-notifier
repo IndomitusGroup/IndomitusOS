@@ -27,7 +27,7 @@ APPS_EVERY = 2 * DAY
 
 WELCOME = ["indomitusos-welcome", "--page", "first-steps"]
 RESTART = ["cinnamon-session-quit", "--reboot"]          # asks before restarting
-BAZAAR = ["flatpak", "run", "io.github.kolunmi.Bazaar"]
+ARMORY = ["indomitusos-armory", "--updates"]
 
 
 def load(path):
@@ -96,9 +96,9 @@ def decide(status, state, now):
     if apps > 0 and due("apps", APPS_EVERY):
         state["apps"] = now
         return {"title": "App updates available",
-                "body": f"{apps} app update{'s are' if apps != 1 else ' is'} ready to install in Bazaar. "
+                "body": f"{apps} app update{'s are' if apps != 1 else ' is'} ready to install in Armory. "
                         "No restart needed.",
-                "button": "Open Bazaar", "command": BAZAAR}
+                "button": "Open Armory", "command": ARMORY}
     return None
 
 

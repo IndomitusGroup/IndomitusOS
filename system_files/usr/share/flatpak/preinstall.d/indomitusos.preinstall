@@ -9,11 +9,6 @@
 Branch=stable
 IsRuntime=false
 
-# Bazaar: software center for Flatpak apps (Flathub)
-[Flatpak Preinstall io.github.kolunmi.Bazaar]
-Branch=stable
-IsRuntime=false
-
 # Celluloid: video and music player (mpv-based). The Flathub build has full
 # codec support, which Fedora's own mpv and Celluloid RPMs don't.
 [Flatpak Preinstall io.github.celluloid_player.Celluloid]
@@ -27,11 +22,6 @@ IsRuntime=false
 
 # Warehouse: manage Flatpak apps, their data, and older versions.
 [Flatpak Preinstall io.github.flattool.Warehouse]
-Branch=stable
-IsRuntime=false
-
-# DistroShelf: manage app boxes (Distrobox containers) in full detail.
-[Flatpak Preinstall com.ranfdev.DistroShelf]
 Branch=stable
 IsRuntime=false
 

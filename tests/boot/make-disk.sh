@@ -10,7 +10,12 @@ mkdir -p "$(dirname "${DISK}")"
 if [[ "${UID}" -ne 0 ]]; then
     podman save --quiet "${IMAGE}" | sudo podman load --quiet
 fi
-truncate -s 24G "${DISK}"
+# App boxes and LibreOffice need a lot of room in the VM. The file only takes up
+# what's written to it, but mustn't be able to fill the machine it's on.
+ROOM=$(( $(df --output=avail -BG "$(dirname "${DISK}")" | tail -n 1 | tr -dc 0-9) - 6 ))
+(( ROOM > 60 )) && ROOM=60
+(( ROOM < 24 )) && ROOM=24
+truncate -s "${ROOM}G" "${DISK}"
 sudo podman run --rm --privileged --pid=host --pull=never \
     --security-opt label=type:unconfined_t \
     -v /dev:/dev -v /var/lib/containers:/var/lib/containers \

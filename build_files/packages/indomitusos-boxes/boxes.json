@@ -1,9 +1,9 @@
 {
-    "_comment": "App boxes IndomitusOS can set up (Distrobox containers, run by rootless Podman). images: tried in order. packages: installed during setup. (Every box also gets the graphics libraries in GRAPHICS in boxes.py.) setup: run as the user once, afterwards. extra: a script in this folder that installs something as root, and updates it whenever the box is updated.",
+    "_comment": "App boxes IndomitusOS can set up (Distrobox containers, run by rootless Podman). images: tried in order. packages: installed during setup. (Every box also gets the graphics libraries in GRAPHICS in boxes.py.) setup: run as the user once, afterwards. extra: a script in this folder that installs something as root, and updates it whenever the box is updated; extra_title names it. quiet: set up by itself when it's needed, so it isn't offered in Welcome and gets no terminal in the menu.",
     "boxes": {
         "ubuntu-apps": {
             "title": "Ubuntu apps",
-            "summary": "For apps that only come as a .deb package, and for the apt command.",
+            "summary": "For apps from Ubuntu, and for the apt command.",
             "icon": "package-x-generic",
             "kind": "deb",
             "images": ["quay.io/toolbx/ubuntu-toolbox:26.04", "docker.io/library/ubuntu:26.04"],
@@ -11,7 +11,7 @@
         },
         "fedora-apps": {
             "title": "Fedora apps",
-            "summary": "For apps that only come as an .rpm package, and for the dnf command.",
+            "summary": "For apps from Fedora, and for the dnf command.",
             "icon": "package-x-generic",
             "kind": "rpm",
             "images": ["quay.io/fedora/fedora-toolbox:45", "registry.fedoraproject.org/fedora-toolbox:45"],
@@ -23,6 +23,24 @@
             "icon": "package-x-generic",
             "kind": "deb",
             "images": ["quay.io/toolbx-images/debian-toolbox:13", "docker.io/library/debian:13"],
+            "packages": []
+        },
+        "deb-files": {
+            "title": "Downloaded .deb apps",
+            "summary": "For .deb packages you download yourself, kept apart from the apps that come from Ubuntu.",
+            "icon": "package-x-generic",
+            "kind": "deb",
+            "quiet": true,
+            "images": ["quay.io/toolbx/ubuntu-toolbox:26.04", "docker.io/library/ubuntu:26.04"],
+            "packages": []
+        },
+        "rpm-files": {
+            "title": "Downloaded .rpm apps",
+            "summary": "For .rpm packages you download yourself, kept apart from the apps that come from Fedora.",
+            "icon": "package-x-generic",
+            "kind": "rpm",
+            "quiet": true,
+            "images": ["quay.io/fedora/fedora-toolbox:45", "registry.fedoraproject.org/fedora-toolbox:45"],
             "packages": []
         },
         "development": {
@@ -38,6 +56,7 @@
                 "librsvg2-dev", "libxdo-dev", "libgtk-4-dev", "libgtksourceview-5-dev", "libvte-2.91-gtk4-dev", "rpm"
             ],
             "extra": "install-node.sh",
+            "extra_title": "Node.js",
             "setup": "rustup show active-toolchain >/dev/null 2>&1 || rustup default stable"
         }
     }

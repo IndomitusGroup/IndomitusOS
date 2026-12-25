@@ -32,7 +32,7 @@ cp -avf /ctx/system_files/. /
 # but IndomitusOS doesn't ship. Add a package name here to drop it.
 #   dnfdragora: a traditional package manager GUI; useless on an image system
 #   firewall-config: firewalld's settings app; IndomitusOS uses ufw + Gufw
-#   gnome-software: Bazaar is the app store here
+#   gnome-software: Armory is the app store here
 #   PackageKit-command-not-found: offers to install packages, which can't work
 #     on an image system; indomitusos-boxes has its own hint for this
 #   gnome-calendar: replaced by Mint's Calendar (clockenstein, built below)
@@ -405,6 +405,10 @@ INDIEDIT_DESKTOP=/usr/share/applications/com.indomitusgroup.indiedit.desktop
     for type in application/vnd.debian.binary-package application/x-deb application/x-debian-package \
             application/x-rpm application/x-redhat-package-manager; do
         echo "${type}=com.indomitusgroup.InstallPackage.desktop"
+    done
+    # "Install" on Flathub's website
+    for type in application/vnd.flatpak.ref x-scheme-handler/flatpak+https x-scheme-handler/appstream; do
+        echo "${type}=com.indomitusgroup.Armory.desktop"
     done
 } >> /usr/share/applications/mimeapps.list
 

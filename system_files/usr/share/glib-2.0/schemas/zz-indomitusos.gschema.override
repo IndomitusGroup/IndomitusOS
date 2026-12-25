@@ -58,7 +58,7 @@ exec='velocitty'
 exec-arg='--'
 
 # Tells apps that follow the system's light/dark choice (GTK 4, libadwaita
-# and Flatpak apps such as Bazaar) to use their dark style.
+# and Flatpak apps such as Flatseal) to use their dark style.
 [org.x.apps.portal]
 color-scheme='prefer-dark'
 

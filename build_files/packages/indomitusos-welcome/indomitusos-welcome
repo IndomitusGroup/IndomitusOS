@@ -21,8 +21,6 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, GLib, Gtk, Gio  # noqa: E402
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.environ.get("INDOMITUSOS_BOXES_DATA", "/usr/share/indomitusos-boxes"))
-import boxes  # noqa: E402  (from the indomitusos-boxes package)
 
 APP_ID = "com.indomitusgroup.Welcome"
 DATA_DIR = os.environ.get("INDOMITUSOS_WELCOME_DATA", "/usr/share/indomitusos-welcome")
@@ -348,9 +346,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             _("Recommended apps"),
             _("A few well-regarded free apps to get you started. They install from "
               "Flathub as Flatpaks, which run separated from the rest of the system. "
-              "Bazaar, in the menu, has thousands more."),
+              "Armory, in the menu, has thousands more."),
             self.apps.get("recommended", [])), "recommended", _("Recommended apps"))
-        self.stack.add_titled(self.boxes_page(), "boxes", _("App boxes"))
         self.stack.add_titled(self.help_page(), "help", _("Help & links"))
 
     def load_apps(self):
@@ -376,8 +373,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         box.pack_start(wrapped(_(
             "The system itself is a signed image that updates as one piece. An update "
             "either installs completely or not at all, and if one ever causes trouble, "
-            "the previous version is still in the boot menu. Your apps come from "
-            "Flathub and run in their own sandboxes.")), False, False, 0)
+            "the previous version is still in the boot menu. Get your apps from Armory: "
+            "most run in their own sandboxes, and none of them change the system.")), False, False, 0)
         box.pack_start(wrapped(_(
             "Start with First steps to check that everything is set up, then add the "
             "apps you want.")), False, False, 0)
@@ -455,7 +452,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
                 self.cfg["apps-ready-shown"] = True
                 save_config(self.cfg)
                 n = Gio.Notification.new(_("Your apps are ready"))
-                n.set_body(_("Bazaar, Celluloid and the other included apps are installed."))
+                n.set_body(_("Celluloid, LibreOffice and the other included apps are installed."))
                 self.get_application().send_notification("apps-ready", n)
             return False
 
@@ -467,7 +464,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         elif state == "failed":
             title = _("Some apps didn't install")
             detail = _("IndomitusOS will try again at the next restart. You can also "
-                       "install them from Bazaar.")
+                       "install them from Armory.")
         elif done:
             # The installer finished, but an app's repository couldn't be reached.
             title = _("Some apps aren't installed yet")
@@ -550,6 +547,10 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         if has_usb_device(*DELL_FPRINT_USB):
             lb.add(Row("fingerprint-symbolic", _("Fingerprint reader"),
                        _("Supported. Add your fingerprint in Users and Groups.")))
+
+        lb.add(Row("com.indomitusgroup.AppBoxes", _("App boxes"),
+                   _("Where apps from .deb and .rpm packages run. Update them, or repair one that stopped working."),
+                   _("Open"), lambda _r: self.launch(["indomitusos-app-boxes"])))
 
         sync_row = Row("emblem-synchronizing-symbolic", _("Syncthing file sync"),
                        _("On.") if syncthing_enabled() else
@@ -746,143 +747,6 @@ class WelcomeWindow(Gtk.ApplicationWindow):
 
         run_in_background(["flatpak", "install", "--system", "--noninteractive", "-y",
                            row.app.get("remote", "flathub"), app_id], done)
-
-    # -- App boxes ----------------------------------------------------------
-    def boxes_page(self):
-        scroller, box = page_box(_("App boxes"), _(
-            "Most apps are best installed from Bazaar. For everything else there are app boxes: "
-            "small Linux systems that run alongside this one, where .deb and .rpm packages, apt "
-            "and dnf work as usual. Double-click a package to install it, or type dnf install "
-            "in the terminal. What you install shows up in the menu like any other app."))
-        lb = new_listbox()
-        box.pack_start(lb, False, False, 0)
-        self.box_rows = {}
-        for name, recipe in boxes.recipes().items():
-            row = Row(recipe["icon"], recipe["title"], recipe["summary"], _("Set up"), None)
-            row.summary = recipe["summary"]
-            self.rebind(row, lambda r, n=name: self.on_set_up_box(r, n))
-            self.box_rows[name] = row
-            lb.add(row)
-
-        lb = new_listbox()
-        box.pack_start(lb, False, False, 6)
-        self.box_updates = Row("software-update-available", _("Box updates"),
-                               _("You're told when there are any."), _("Update now"), self.on_update_boxes)
-        lb.add(self.box_updates)
-        self.box_auto = Row("system-software-update", _("Automatic box updates"), "", _("Turn on"),
-                            self.on_box_auto)
-        lb.add(self.box_auto)
-        self.docker_row = Row("network-server", _("Docker tools"), "", _("Turn on"), self.on_docker)
-        lb.add(self.docker_row)
-
-        self.box_apps_title = wrapped(_("Installed from packages:"))
-        self.box_apps_title.set_no_show_all(True)
-        box.pack_start(self.box_apps_title, False, False, 0)
-        self.box_apps = new_listbox()
-        self.box_apps.set_no_show_all(True)
-        box.pack_start(self.box_apps, False, False, 0)
-        # Look again whenever the page is opened: boxes change outside this window too.
-        scroller.connect("map", lambda _w: self.refresh_boxes())
-        self.show_box_settings()
-        return scroller
-
-    def refresh_boxes(self):
-        def worker():
-            result = ({b["name"] for b in boxes.list_boxes()}, boxes.installed_apps(),
-                      boxes.update_status())
-            GLib.idle_add(self.show_boxes, *result)
-        threading.Thread(target=worker, daemon=True).start()
-
-    def show_boxes(self, present, apps, updates):
-        for name, row in self.box_rows.items():
-            if name in present:
-                row.status.set_text(_("Ready."))
-                row.button.set_label(_("Open terminal"))
-                self.rebind(row, lambda _r, n=name: self.launch(["indomitusos-box", "terminal", n]))
-            elif not row.spinner.get_property("active"):
-                row.status.set_text(row.summary)
-                row.button.set_label(_("Set up"))
-                self.rebind(row, lambda r, n=name: self.on_set_up_box(r, n))
-        waiting = sum(n for name, n in updates["counts"].items() if name in present)
-        failed = [boxes.title(name) for name in updates["failed"] if name in present]
-        self.box_updates.button.set_sensitive(bool(present))
-        if waiting:
-            self.box_updates.status.set_text(_("{} updates are available.").format(waiting))
-        if failed:
-            self.box_updates.status.set_text(
-                _("The last check didn't work for: {}.").format(", ".join(failed)))
-        for child in self.box_apps.get_children():
-            self.box_apps.remove(child)
-        for where, app in apps:
-            row = Row("package-x-generic", app["name"],
-                      _("Version {} in {}").format(app["version"], boxes.title(where)), _("Remove"),
-                      lambda r, w=where, p=app["package"]: self.on_remove_box_app(r, w, p))
-            self.box_apps.add(row)
-            row.show_all()
-        self.box_apps.set_visible(bool(apps))
-        self.box_apps_title.set_visible(bool(apps))
-        return False
-
-    def box_work(self, row, text, work, finished):
-        """Run work() in the background; show what it reports in the row."""
-        row.busy(True)
-        row.status.set_text(text)
-
-        def done(error):
-            row.busy(False)
-            row.status.set_text(error or finished)
-            if not error:
-                self.refresh_boxes()
-
-        def worker():
-            try:
-                work(lambda _line: None)
-                error = None
-            except boxes.BoxError as e:
-                error = str(e)
-            GLib.idle_add(done, error)
-        threading.Thread(target=worker, daemon=True).start()
-
-    def on_set_up_box(self, row, name):
-        self.box_work(row, _("Setting up… This takes a few minutes, and you can keep using your computer."),
-                      lambda log: boxes.ensure_box(name, log), _("Ready."))
-
-    def on_update_boxes(self, row):
-        self.box_work(row, _("Updating…"), lambda log: boxes.update_boxes(None, log),
-                      _("Everything in your boxes is up to date."))
-
-    def on_remove_box_app(self, row, where, package):
-        self.box_work(row, _("Removing…"), lambda log: boxes.remove_app(where, package, log), _("Removed."))
-
-    def show_box_settings(self):
-        auto = boxes.config().get("auto_update", False)
-        self.box_auto.status.set_text(
-            _("On. Your boxes update themselves daily, but not on metered connections.") if auto
-            else _("Off. You're told when there are updates."))
-        self.box_auto.button.set_label(_("Turn off") if auto else _("Turn on"))
-        code, _out, _err = run(["systemctl", "--user", "is-enabled", "--quiet", "podman.socket"])
-        self.docker_on = code == 0
-        self.docker_row.status.set_text(
-            _("On. Tools that look for Docker find Podman instead. New terminals pick it up.")
-            if self.docker_on else
-            _("The docker command already works, using Podman. Turn this on if a tool needs to "
-              "connect to Docker itself, such as an editor or a test suite."))
-        self.docker_row.button.set_label(_("Turn off") if self.docker_on else _("Turn on"))
-
-    def on_box_auto(self, _row):
-        boxes.set_config(auto_update=not boxes.config().get("auto_update", False))
-        self.show_box_settings()
-
-    def on_docker(self, row):
-        row.busy(True)
-
-        def done(code, out):
-            row.busy(False)
-            self.show_box_settings()
-            if code != 0:
-                row.status.set_text(_("Didn't change: {}").format(last_line(out)))
-        run_in_background(["systemctl", "--user", "disable" if self.docker_on else "enable", "--now",
-                           "podman.socket"], done)
 
     # -- Help ---------------------------------------------------------------
     def help_page(self):

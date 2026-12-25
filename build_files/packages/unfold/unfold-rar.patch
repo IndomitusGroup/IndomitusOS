@@ -26,7 +26,7 @@ index 002fe9e..db97203 100644
 +    except Error as error:
 +        # bsdtar can't say which it is: it stops the same way for both
 +        raise Error(_("This rar archive can't be opened. It may be damaged, protected by a password, or one part "
-+                      "of a larger archive.\nTo open those kinds, use another app from Bazaar.")) from error
++                      "of a larger archive.\nTo open those kinds, use another app from Armory.")) from error
 +
 +
 +def run(args, cwd=None, password=None, protect=False, cancelled=None, progress=None, total=0, counter="wchar",

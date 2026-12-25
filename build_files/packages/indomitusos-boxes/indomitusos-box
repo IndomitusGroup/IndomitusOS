@@ -12,6 +12,7 @@
   indomitusos-box remove-app NAME        remove one of them
   indomitusos-box update [BOX...]        update boxes (all, if none is named)
   indomitusos-box check [--notify]       look for updates
+  indomitusos-box rebuild BOX            make a broken box again, with its apps
   indomitusos-box delete BOX             delete a box and everything in it
   indomitusos-box apt ... | dnf ...      run apt or dnf in its box"""
 
@@ -68,6 +69,18 @@ def package_manager(tool, args):
     kind = {"apt": "deb", "dnf": "rpm"}[tool]
     box = boxes.box_for(kind)
     action = next((a for a in args if not a.startswith("-")), "")
+    if action in ("install", "in"):
+        # Downloaded files have a box of their own.
+        files = [a for a in args if a.endswith((".deb", ".rpm")) and os.path.exists(a)]
+        for path in files:
+            info = boxes.read_package(path)
+            if not ask(f"Install {info['package']} {info['version']} in your "
+                       f"{boxes.title(boxes.file_box(info['kind']))} box?"):
+                return 1
+            boxes.install_file(info, say)
+        args = [a for a in args if a not in files]
+        if files and all(a == action or a.startswith("-") for a in args):
+            return 0
     if not args or args == ["--help"]:
         say(f"IndomitusOS updates as a whole, so {tool} doesn't change the system itself.\n"
             f"Here it works in your {boxes.title(box)} box, and what you install becomes\n"
@@ -96,18 +109,14 @@ def package_manager(tool, args):
             real = boxes.find_package(box, kind, name)
             if real and real != name:
                 boxes.forget_app(box, real)
-    # Files are named by where they are in the box, which shares the home folder.
-    full = [os.path.abspath(a) if a.endswith((".deb", ".rpm")) and os.path.exists(a) else a for a in args]
     tty = sys.stdin.isatty() and sys.stdout.isatty()
     if action in ("install", "in"):
         boxes.add_graphics(box, say)
     if tool == "apt" and action == "install":
         subprocess.run(boxes.enter(box, "sudo", "apt-get", "update", "-qq", tty=tty))
-    code = subprocess.run(boxes.enter(box, "sudo", tool, *full, tty=tty)).returncode
+    code = subprocess.run(boxes.enter(box, "sudo", tool, *args, tty=tty)).returncode
     if code == 0 and action in ("install", "in"):
         for name in names():
-            if name.endswith((".deb", ".rpm")):
-                name = boxes.read_package(name)["package"]
             name = name.split("=")[0].split("/")[0].split(":")[0]
             real = boxes.find_package(box, kind, name)
             if real:
@@ -197,7 +206,9 @@ def check(notify):
         answer = notification("App box updates available",
                               f"{sum(counts.values())} update(s) for: "
                               f"{', '.join(boxes.title(n) for n in counts)}.",
-                              "--action=update=Update now")
+                              "--action=update=Update now", "--action=show=Show them")
+        if answer == "show":
+            subprocess.Popen(["indomitusos-armory", "--updates"], start_new_session=True)
         if answer != "update":
             return 0
     try:
@@ -226,7 +237,7 @@ def main(args):
         for name, box in there.items():
             say(f"{name:16} {boxes.title(name)} ({box['state']})")
         for name, recipe in boxes.recipes().items():
-            if name not in there:
+            if name not in there and not recipe.get("quiet"):
                 say(f"{name:16} {recipe['title']} (not set up; {recipe['summary']})")
         return 0
     if command == "create" and len(rest) == 1:
@@ -270,6 +281,14 @@ def main(args):
         return 0
     if command == "check":
         return check("--notify" in rest)
+    if command == "rebuild" and len(rest) == 1:
+        if ask(f"Make {boxes.title(rest[0])} again from scratch and put its apps back? This takes a few "
+               "minutes and closes its open apps. Your own files stay."):
+            lost = boxes.rebuild_box(rest[0], say)
+            say(f"{boxes.title(rest[0])} is rebuilt.")
+            if lost:
+                say("Couldn't put back: " + ", ".join(lost))
+        return 0
     if command == "delete" and len(rest) == 1:
         if ask(f"Delete {boxes.title(rest[0])} and everything installed in it? "
                "Your own files stay."):

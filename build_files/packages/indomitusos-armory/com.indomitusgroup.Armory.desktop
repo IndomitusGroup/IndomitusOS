@@ -3,10 +3,16 @@ Type=Application
 Name=Armory
 GenericName=App Store
 Comment=Find and install apps from Flathub, Fedora, Debian and Ubuntu
-Exec=indomitusos-armory
+Exec=indomitusos-armory %u
+MimeType=application/vnd.flatpak.ref;x-scheme-handler/flatpak+https;x-scheme-handler/appstream;
+Actions=updates;
 Icon=com.indomitusgroup.Armory
 Terminal=false
 Categories=System;PackageManager;GTK;
 Keywords=software;app;apps;store;install;remove;package;deb;rpm;apt;dnf;flatpak;
 StartupNotify=true
 StartupWMClass=com.indomitusgroup.Armory
+
+[Desktop Action updates]
+Name=Updates
+Exec=indomitusos-armory --updates

@@ -11,7 +11,7 @@
             "pix.desktop",
             "com.indomitusgroup.indiedit.desktop",
             "org.x.velocitty.desktop",
-            "io.github.kolunmi.Bazaar.desktop:flatpak",
+            "com.indomitusgroup.Armory.desktop",
             "cinnamon-settings.desktop",
             "org.x.superlight.desktop"
         ]

@@ -225,7 +225,9 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
             >/tmp/app.log 2>&1 </dev/null
         code=$?
         # 124 means it was still open. Some hand over to a copy that's already
-        # running and end normally.
+        # running and end normally. Gufw asks for a password first, which only
+        # works for someone who signed in themselves, so that counts as opening.
+        grep -q 'textual authentication agent' /tmp/app.log && code=0
         if [[ ${code} -ne 124 && ${code} -ne 137 && ${code} -ne 0 ]]; then
             BROKEN+=("${app} (exit ${code}: $(grep -v '^$' /tmp/app.log | tail -n 1 | cut -c1-200))")
         fi
@@ -287,6 +289,24 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
             warn "Armory couldn't install an app from ${source^}: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
         fi
     done
+    say "NOTE free disk space: $(df -h --output=avail /var | tail -n 1)"
+    # A downloaded package goes into a box of its own, and comes back when
+    # that box is made again.
+    if OUT="$(as_tester distrobox enter --no-tty --name ubuntu-apps -- sh -c 'cd ~ && apt-get download cowsay' &&
+            as_tester bash -c 'indomitusos-box install ~/cowsay_*.deb' &&
+            as_tester indomitusos-box rebuild deb-files)" \
+            && as_tester distrobox enter --no-tty --name deb-files -- test -x /usr/games/cowsay \
+            && [[ -x "${HOME_DIR}/.local/bin/cowsay" ]]; then
+        pass "a downloaded package installs in a box of its own, and survives a rebuild of it"
+    else
+        warn "installing a downloaded package and rebuilding its box didn't work: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
+    fi
+    # What Armory and App Boxes show: whether there are updates
+    if OUT="$(as_tester indomitusos-box check)"; then
+        pass "app boxes can be checked for updates"
+    else
+        warn "app boxes couldn't be checked for updates: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
+    fi
     # Apps in boxes need to read the desktop's theme and icons.
     for source in fedora debian ubuntu; do
         UNREADABLE="$(as_tester distrobox enter --no-tty --name "${source}-apps" -- sh -c \

@@ -1,0 +1,452 @@
+#!/usr/bin/python3
+# App Boxes: looks after the boxes that apps from .deb and .rpm packages run
+# in. See what's in them, update them, open a terminal, and make a broken one
+# again.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import gettext
+import os
+import subprocess
+import sys
+import threading
+import traceback
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.environ.get("INDOMITUSOS_BOXES_DATA", "/usr/share/indomitusos-boxes"))
+import boxes  # noqa: E402
+
+gettext.textdomain("indomitusos-boxes")
+_ = gettext.gettext
+APP_ID = "com.indomitusgroup.AppBoxes"
+
+
+def label(text="", wrap=True, dim=False, **more):
+    widget = Gtk.Label(label=text, xalign=0, wrap=wrap, **more)
+    if wrap:
+        widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    else:
+        widget.set_ellipsize(Pango.EllipsizeMode.END)
+    if dim:
+        widget.get_style_context().add_class("dim-label")
+    return widget
+
+
+def bold(text):
+    widget = label(wrap=False)
+    widget.set_markup(f"<b>{GLib.markup_escape_text(text)}</b>")
+    return widget
+
+
+def in_background(work, done):
+    """Run work() in a thread, then done(result, error) on the GTK thread."""
+    def worker():
+        try:
+            result, error = work(), None
+        except boxes.BoxError as e:
+            result, error = None, str(e)
+        except Exception as e:   # shown rather than leaving the window stuck
+            traceback.print_exc()
+            result, error = None, _("Something unexpected went wrong: {}").format(e)
+        GLib.idle_add(lambda: done(result, error) and False)
+    threading.Thread(target=worker, daemon=True).start()
+
+
+class Card(Gtk.ListBoxRow):
+    """A box, or one that can be set up."""
+
+    def __init__(self, window, name, present):
+        super().__init__(activatable=False)
+        self.window, self.name, self.present, self.job = window, name, present, None
+        recipe = boxes.recipes().get(name, {})
+        self.recipe = recipe
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        outer.set_border_width(12)
+        line = Gtk.Box(spacing=12)
+        icon = Gtk.Image.new_from_icon_name(recipe.get("icon", "package-x-generic"), Gtk.IconSize.DND)
+        icon.set_pixel_size(40)
+        line.pack_start(icon, False, False, 0)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, valign=Gtk.Align.CENTER)
+        words.pack_start(bold(boxes.title(name)), False, False, 0)
+        self.status = label("" if present else recipe.get("summary", ""), dim=True, max_width_chars=60)
+        words.pack_start(self.status, False, False, 0)
+        line.pack_start(words, True, True, 0)
+
+        self.buttons = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
+        if present:
+            self.update = Gtk.Button(label=_("Update"), no_show_all=True)
+            self.update.get_style_context().add_class("suggested-action")
+            self.update.connect("clicked", lambda _b: self.do_update())
+            self.buttons.pack_start(self.update, False, False, 0)
+            terminal = Gtk.Button(label=_("Open terminal"))
+            terminal.connect("clicked", lambda _b: window.launch(boxes.terminal_command(name)))
+            self.buttons.pack_start(terminal, False, False, 0)
+            self.buttons.pack_start(self.menu(), False, False, 0)
+        else:
+            start = Gtk.Button(label=_("Set up"))
+            start.connect("clicked", lambda _b: self.do_set_up())
+            self.buttons.pack_start(start, False, False, 0)
+        line.pack_end(self.buttons, False, False, 0)
+        outer.pack_start(line, False, False, 0)
+
+        self.working = Gtk.Box(spacing=12, no_show_all=True)
+        self.bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER)
+        self.working.pack_start(self.bar, True, True, 0)
+        self.stop = Gtk.Button(label=_("Cancel"))
+        self.stop.connect("clicked", self.on_stop)
+        self.working.pack_start(self.stop, False, False, 0)
+        outer.pack_start(self.working, False, False, 0)
+        self.details = Gtk.Expander(label=_("Details"), no_show_all=True)
+        self.text = Gtk.TextView(editable=False, cursor_visible=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        scroll = Gtk.ScrolledWindow(min_content_height=160, shadow_type=Gtk.ShadowType.IN)
+        scroll.add(self.text)
+        self.details.add(scroll)
+        outer.pack_start(self.details, False, False, 0)
+
+        self.apps = Gtk.Expander(no_show_all=True)
+        self.app_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8, margin_start=18)
+        self.apps.add(self.app_list)
+        outer.pack_start(self.apps, False, False, 0)
+        self.add(outer)
+        for box in (self.working, self.details):
+            for child in box.get_children():
+                child.show_all()
+
+    def menu(self):
+        button = Gtk.MenuButton(tooltip_text=_("More"))
+        button.add(Gtk.Image.new_from_icon_name("open-menu-symbolic", Gtk.IconSize.BUTTON))
+        button.get_accessible().set_name(_("More"))
+        menu = Gtk.Menu(halign=Gtk.Align.END)
+        choices = [(_("Rebuild…"), self.on_rebuild)] if self.recipe else []
+        choices += [(_("Stop"), self.on_stop_box), (_("Delete…"), self.on_delete)]
+        for text, handler in choices:
+            item = Gtk.MenuItem(label=text)
+            item.connect("activate", lambda _i, h=handler: h())
+            menu.append(item)
+            if handler == self.on_stop_box:
+                self.stop_item = item
+        menu.show_all()
+        button.set_popup(menu)
+        return button
+
+    # -- What it says -------------------------------------------------------
+    def show(self, box, apps, updates):
+        """Fill in what's known about the box now."""
+        if self.job:
+            return
+        self.apps_here = apps
+        count = updates["counts"].get(self.name, 0)
+        ngettext = gettext.ngettext
+        facts = [ngettext("{} app", "{} apps", len(apps)).format(len(apps)) if apps else _("No apps yet")]
+        if self.name in updates["failed"]:
+            facts.append(_("couldn't be checked for updates"))
+        elif count:
+            facts.append(ngettext("{} update", "{} updates", count).format(count))
+        elif self.name in updates["counts"]:
+            facts.append(_("up to date"))
+        facts.append(_("running") if box["state"] == "running" else _("not running"))
+        self.status.set_text(" · ".join(facts))
+        self.update.set_visible(count > 0)
+        self.stop_item.set_sensitive(box["state"] == "running")
+        for child in self.app_list.get_children():
+            child.destroy()
+        for app in apps:
+            line = Gtk.Box(spacing=10)
+            line.pack_start(label(app["name"], wrap=False), False, False, 0)
+            line.pack_start(label(app["version"], wrap=False, dim=True), True, True, 0)
+            remove = Gtk.Button(label=_("Remove"))
+            remove.connect("clicked", lambda _b, a=app: self.on_remove(a))
+            line.pack_end(remove, False, False, 0)
+            self.app_list.pack_start(line, False, False, 0)
+        self.app_list.show_all()
+        self.apps.set_label(_("Apps"))
+        self.apps.set_visible(bool(apps))
+
+    # -- Doing things -------------------------------------------------------
+    def work(self, text, work, finished=None):
+        """Do work(job) in the background, showing how it goes on the card."""
+        job = self.job = boxes.Job(on_line=lambda _l: self.tell(), on_progress=self.tell)
+        self.told, self.shown, self.doing = False, 0, text
+        self.window.working += 1
+        self.status.set_text(text)
+        self.text.get_buffer().set_text("")
+        self.buttons.set_sensitive(False)
+        self.apps.set_sensitive(False)
+        self.working.show()
+        self.details.show()
+        self.details.set_expanded(False)
+        GLib.timeout_add(120, lambda: self.job is job and (job.fraction is None and self.bar.pulse(), True)[1])
+
+        def done(result, error):
+            self.report()
+            self.job = None
+            self.window.working -= 1
+            self.buttons.set_sensitive(True)
+            self.apps.set_sensitive(True)
+            self.working.hide()
+            if error and not job.cancelled:
+                self.status.set_text(error)
+                self.details.set_expanded(True)
+                self.window.ended(self, error)
+                return
+            self.details.hide()
+            said = finished(result) if finished and not error else ""
+            self.window.refresh()
+            self.window.ended(self, None, said)
+        in_background(lambda: work(job), done)
+
+    def tell(self):
+        if not self.told:
+            self.told = True
+            GLib.timeout_add(100, self.report)
+
+    def report(self):
+        self.told, job = False, self.job
+        if not job:
+            return False
+        end = len(job.lines)
+        new, self.shown = job.lines[self.shown:end], end
+        if new:
+            text = self.text.get_buffer()
+            text.insert(text.get_end_iter(), "".join(line + "\n" for line in new))
+            self.text.scroll_to_mark(text.create_mark(None, text.get_end_iter(), False), 0, False, 0, 0)
+        if job.fraction is not None:
+            self.bar.set_fraction(job.fraction)
+        self.stop.set_sensitive(job.can_cancel and not job.cancelled)
+        self.status.set_text(_("Stopping…") if job.cancelled else self.doing)
+        return False
+
+    def on_stop(self, _button):
+        job = self.job
+        if job:
+            threading.Thread(target=job.cancel, daemon=True).start()
+            self.tell()
+
+    def do_set_up(self):
+        self.work(_("Setting up. This takes a few minutes, and you can keep using your computer."),
+                  lambda job: boxes.ensure_box(self.name, job))
+
+    def do_update(self):
+        self.work(_("Updating…"), lambda job: boxes.update_boxes([self.name], job))
+
+    def on_remove(self, app):
+        if self.window.ask(_("Remove {}?").format(app["name"]), _("Your files and its settings stay."), _("Remove")):
+            self.work(_("Removing {}…").format(app["name"]),
+                      lambda job: boxes.remove_app(self.name, app["package"], job))
+
+    def on_rebuild(self):
+        if self.window.ask(
+                _("Rebuild {}?").format(boxes.title(self.name)),
+                _("Use this if apps in this box stopped working. The box is made again from scratch and its apps are "
+                  "put back, which takes a few minutes. Close them first.\n\nYour files and the apps' settings stay, as "
+                  "they're in your home folder. If something goes wrong, the box you have now is kept."), _("Rebuild")):
+            self.work(_("Rebuilding. This takes a few minutes."), lambda job: boxes.rebuild_box(self.name, job),
+                      lambda lost: _("Couldn't put back: {}. Install them again to get them back.").format(
+                          ", ".join(lost)) if lost else "")
+
+    def on_stop_box(self):
+        if self.window.ask(_("Stop {}?").format(boxes.title(self.name)),
+                           _("Its open apps are closed. It starts again when you open one."), _("Stop")):
+            self.work(_("Stopping…"), lambda _job: boxes.capture(["podman", "stop", "--time", "10", self.name], timeout=60))
+
+    def on_delete(self):
+        apps = ", ".join(a["name"] for a in self.apps_here[:8]) + (_(" and more") if len(self.apps_here) > 8 else "")
+        text = (_("This removes its apps: {}.").format(apps) + " ") if apps else ""
+        if self.window.ask(_("Delete {}?").format(boxes.title(self.name)), text + _("Your own files stay."), _("Delete")):
+            self.work(_("Deleting…"), lambda job: boxes.delete_box(self.name, job))
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title=_("App Boxes"))
+        self.set_icon_name(APP_ID)
+        self.set_default_size(760, 640)
+        self.working, self.cards, self.checking = 0, {}, False
+        bar = Gtk.HeaderBar(show_close_button=True, title=_("App Boxes"))
+        self.check = Gtk.Button(label=_("Check for updates"))
+        self.check.connect("clicked", lambda _b: self.on_check())
+        bar.pack_start(self.check)
+        self.set_titlebar(bar)
+
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        page.set_border_width(24)
+        scroll.add(page)
+        self.add(scroll)
+        page.pack_start(label(_(
+            "Apps that aren't Flatpaks run in app boxes: small Linux systems next to this one. Armory and downloaded "
+            ".deb and .rpm files use them without you having to think about it. If apps in one of them stop working, "
+            "rebuild it here."), dim=True), False, False, 0)
+        self.note = label(no_show_all=True)
+        page.pack_start(self.note, False, False, 0)
+        self.mine_title, self.mine = bold(_("Your boxes")), self.rows()
+        self.other_title, self.others = bold(_("Boxes you can add")), self.rows()
+        self.none = label(_("None yet. Installing an app from Fedora, Debian or Ubuntu in Armory sets one up."), dim=True,
+                          no_show_all=True)
+        for widget in (self.mine_title, self.none, self.mine, self.other_title, self.others):
+            page.pack_start(widget, False, False, 0)
+
+        page.pack_start(bold(_("Settings")), False, False, 0)
+        settings = self.rows()
+        self.auto = self.setting(settings, _("Update boxes automatically"),
+                                 _("Every day, but not on metered connections. When this is off, you're told instead."),
+                                 self.on_auto)
+        self.docker = self.setting(settings, _("Docker tools"),
+                                   _("The docker command already works, using Podman. Turn this on if a tool needs to "
+                                     "connect to Docker itself, such as an editor or a test suite."), self.on_docker)
+        page.pack_start(settings, False, False, 0)
+        self.loading = True
+        self.auto.set_active(bool(boxes.config().get("auto_update", False)))
+        self.docker.set_active(self.docker_on())
+        self.loading = False
+        self.connect("delete-event", self.on_close)
+        self.connect("focus-in-event", lambda *_a: self.refresh() and False)    # boxes change elsewhere too
+        self.refresh()
+
+    @staticmethod
+    def rows():
+        rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        rows.get_style_context().add_class("frame")
+        return rows
+
+    @staticmethod
+    def setting(rows, title, text, handler):
+        row = Gtk.ListBoxRow(activatable=False)
+        line = Gtk.Box(spacing=12)
+        line.set_border_width(12)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        words.pack_start(bold(title), False, False, 0)
+        words.pack_start(label(text, dim=True, max_width_chars=60), False, False, 0)
+        line.pack_start(words, True, True, 0)
+        switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        switch.get_accessible().set_name(title)
+        switch.connect("notify::active", handler)
+        line.pack_end(switch, False, False, 0)
+        row.add(line)
+        rows.add(row)
+        return switch
+
+    # -- What's there -------------------------------------------------------
+    def refresh(self):
+        in_background(lambda: (boxes.list_boxes(), boxes.installed_apps(), boxes.update_status()), self.fill)
+
+    def fill(self, result, _error):
+        if not result:
+            return
+        found, apps, updates = result
+        present = {b["name"]: b for b in found}
+        offered = [n for n, r in boxes.recipes().items() if n not in present and not r.get("quiet")]
+        for name in list(self.cards):
+            card = self.cards[name]
+            if not card.job and card.present != (name in present) or (name not in present and name not in offered):
+                if not card.job:
+                    card.destroy()
+                    del self.cards[name]
+        for rows, names in ((self.mine, list(present)), (self.others, offered)):
+            for name in names:
+                if name not in self.cards:
+                    card = self.cards[name] = Card(self, name, name in present)
+                    rows.add(card)
+                    card.show_all()
+        for name, box in present.items():
+            if self.cards[name].present:
+                self.cards[name].show(box, [a for where, a in apps if where == name], updates)
+        self.mine.set_visible(bool(self.mine.get_children()))
+        self.none.set_visible(not present)
+        for widget in (self.others, self.other_title):
+            widget.set_visible(bool(self.others.get_children()))
+        self.check.set_sensitive(bool(present) and not self.checking)
+
+    def on_check(self):
+        self.checking = True
+        self.check.set_sensitive(False)
+        self.check.set_label(_("Checking…"))
+
+        def done(_result, error):
+            self.checking = False
+            self.check.set_label(_("Check for updates"))
+            self.say(error or "")
+            self.refresh()
+        in_background(boxes.check_updates, done)
+
+    # -- Settings -----------------------------------------------------------
+    def on_auto(self, switch, _property):
+        if not self.loading:
+            boxes.set_config(auto_update=switch.get_active())
+
+    @staticmethod
+    def docker_on():
+        return boxes.capture(["systemctl", "--user", "is-enabled", "--quiet", "podman.socket"], timeout=20)[0] == 0
+
+    def on_docker(self, switch, _property):
+        if self.loading:
+            return
+        action = "enable" if switch.get_active() else "disable"
+        code = boxes.capture(["systemctl", "--user", action, "--now", "podman.socket"], timeout=60)[0]
+        self.say(_("The Docker setting couldn't be changed.") if code else "")
+        if code:
+            self.loading = True
+            switch.set_active(self.docker_on())
+            self.loading = False
+
+    # -- Small things -------------------------------------------------------
+    def say(self, text):
+        self.note.set_text(text)
+        self.note.set_visible(bool(text))
+
+    def ask(self, question, text, yes):
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                   text=question, secondary_text=text)
+        dialog.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
+        dialog.add_button(yes, Gtk.ResponseType.OK)
+        answer = dialog.run()
+        dialog.destroy()
+        return answer == Gtk.ResponseType.OK
+
+    def launch(self, command):
+        try:
+            subprocess.Popen(command, start_new_session=True)
+        except OSError as e:
+            self.say(str(e))
+
+    def ended(self, card, error, said=""):
+        """A card's work is done; tell people who have gone to do something else."""
+        if said:
+            self.say(said)
+        if not self.is_active():
+            note = Gio.Notification.new(_("{} needs a look").format(boxes.title(card.name)) if error else
+                                        _("{}: finished").format(boxes.title(card.name)))
+            note.set_body(error or said or "")
+            self.get_application().send_notification(card.name, note)
+        if not self.working and not self.get_visible():
+            if error or said:
+                self.present()
+            else:
+                GLib.timeout_add(500, lambda: self.destroy() and False)
+
+    def on_close(self, *_args):
+        if self.working:    # finish quietly; opening App Boxes again shows it
+            self.hide()
+            return True
+        return False
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID)
+
+    def do_activate(self):
+        window = next(iter(self.get_windows()), None)
+        if not window:
+            window = Window(self)
+            window.show_all()
+        window.present()
+
+
+if __name__ == "__main__":
+    GLib.set_prgname(APP_ID)
+    sys.exit(App().run(sys.argv))

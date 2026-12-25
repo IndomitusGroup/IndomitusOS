@@ -11,7 +11,7 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Base | Fedora's own bare bootable image, `quay.io/fedora/fedora-bootc:45`, which Fedora rebuilds daily. `build_files/scripts/base.sh` adds what a desktop needs under it: the newest packages and kernel, hardware support and firmware, networking, sound, printing, Flatpak, containers, and video and audio codecs from [negativo17](https://negativo17.org/). It checks that all of it is there and stops the build if something is missing |
 | Desktop | Cinnamon 6.8, Wayland session by default, X11 session still available |
 | Login | LightDM with slick-greeter, the same login screen Linux Mint uses, and Mint's Login Window settings app (lightdm-settings) |
-| Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Fifteen wallpapers, nine with the IndomitusOS shield and six with Indomitus Group's winged guardian (`system_files/usr/share/backgrounds/indomitusos/`, IndomitusOS 1 by default, also on the login screen), replace Fedora's. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Pinned to the dock for new users: Firefox, indiMailbox, Files, LibreOffice Writer and Calc, Document Viewer, Pix, indiEdit, Velocitty, Bazaar, System Settings and System Monitor; the ones installed on first boot appear as they arrive (`build_files/scripts/dock-defaults.py`). Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it |
+| Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Fifteen wallpapers, nine with the IndomitusOS shield and six with Indomitus Group's winged guardian (`system_files/usr/share/backgrounds/indomitusos/`, IndomitusOS 1 by default, also on the login screen), replace Fedora's. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Pinned to the dock for new users: Firefox, indiMailbox, Files, LibreOffice Writer and Calc, Document Viewer, Pix, indiEdit, Velocitty, Armory, System Settings and System Monitor; the ones installed on first boot appear as they arrive (`build_files/scripts/dock-defaults.py`). Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it |
 | Classic look | Indomitus Classic, an optional 1990s-style look: a switch in Welcome (First steps), or `indomitus-classic on` and `off`. It also moves the close button to the left, keeps scroll bars visible and switches to light mode, and puts everything back when turned off. The theme alone is in System Settings > Themes. GTK 3 Flatpaks follow it; newer GNOME apps and the login screen keep their own look. Source and how to change it: `build_files/packages/indomitus-classic-theme/` |
 | Welcome | IndomitusOS Welcome opens at login until turned off: checks updates, the firewall, Secure Boot, graphics and the fingerprint reader; one-click installs of the indiSuite apps and recommended apps from Flathub; help links. Source in `build_files/packages/indomitusos-welcome/`; the app lists are in its `apps.json` |
 | Passwords | Kept in the oo7 keyring, which your login password unlocks. Passwords and Keys (Seahorse) shows what's stored |
@@ -21,7 +21,7 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Firewall | ufw, on by default (incoming connections refused, outgoing allowed), with Gufw to manage it, as on Linux Mint. Replaces Fedora's firewalld. |
 | Tools | fastfetch (with the IndomitusOS shield logo; see `branding/fastfetch-logo.py`), btop, Lynis, ClamAV (signature updates on; scans only on request, see Virus scanning), Distrobox and Podman (see App boxes; `docker` runs Podman), Syncthing (off until a user enables it), git |
 | Command line | Vim, Micro (the default editor) and Nano; tmux, htop, ripgrep, fd, fzf, bat, wget, rsync, 7zip, dig, inxi, strace, smartctl and more; zsh and fish. The full list is `CLI_PKGS` in `build_files/build.sh` |
-| Apps | Flathub added on first boot; Bazaar (software center), Celluloid (video player), Flatseal (Flatpak permissions), Warehouse (Flatpak manager), DistroShelf (box manager), Warpinator (local file sharing) and LibreOffice installed from Flathub on first boot, along with indiMailbox, with progress shown in the welcome app (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. |
+| Apps | Flathub added on first boot; Celluloid (video player), Flatseal (Flatpak permissions), Warehouse (Flatpak manager), Warpinator (local file sharing) and LibreOffice installed from Flathub on first boot, along with indiMailbox, with progress shown in the welcome app (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. |
 | Updates | Signed with cosign; installed systems reject unsigned images |
 
 ### Images
@@ -133,7 +133,7 @@ systemctl status clamav-freshclam           # virus signature updates running
 flatpak remotes                             # flathub and indomitus listed
 rpm -q indiedit                             # part of the image
 flatpak info com.indomitusgroup.indimailbox # installed on first boot
-flatpak list --app                          # Bazaar (io.github.kolunmi.Bazaar) installed
+flatpak list --app                          # Firefox and the other included apps
 sudo lynis audit system                     # baseline score to compare against later phases
 bootc status                                # image, signature policy, rollback target
 mokutil --sb-state                          # should print: SecureBoot enabled
@@ -195,11 +195,12 @@ To update one, change `Version` and `commit` in its spec and add a changelog ent
 
 ## Armory
 
-**Armory** (`build_files/packages/indomitusos-armory/`) is one store for apps from Flathub, Fedora, Debian and Ubuntu. It's a preview: Bazaar stays the main store until this one does everything Bazaar does.
+**Armory** (`build_files/packages/indomitusos-armory/`) is one store for apps from Flathub, Fedora, Debian and Ubuntu. It opens when someone clicks Install on Flathub's website, too. Not there yet: browsing add-ons for Flatpak apps.
 
 - **One entry per app.** The same app from several places is shown once, with the best source chosen: a Flatpak, then Fedora, then Ubuntu's own supported packages, then Debian, then Ubuntu's community packages. People can pick another.
 - **Boxes stay out of sight.** An app from a repository goes into that repository's app box, which is set up on the first install. All apps from the same place share one box.
 - **The list ships in the image.** `build-catalog.py` makes it in every build from what the repositories publish, checked against their signatures, so searching works offline and tells no one what you search for. If a repository can't be reached, the build shows a warning and leaves its apps out. Flathub's list is Flatpak's own. Screenshots are only downloaded when an app's page is opened.
+- **Updates:** one page for Flatpaks (through Flatpak's own library, `flatpaks.py`) and boxes. A box is updated as a whole. Installs and updates show real progress and can be cancelled until files are being put in place. `indomitusos-armory --updates` opens it.
 - **Some apps are hidden or marked.** `rules.json` lists what's hidden: disk tools, drivers, VPNs and parts of other desktops, which can't work from a box. Apps with a driver or background service say so on their page. The apps on the front page are in the same file.
 - **In the terminal:** `indomitusos-armory --stats`, `--search WORDS` and `--install SOURCE NAME`.
 
@@ -209,12 +210,14 @@ When a box moves to a new release in `boxes.json`, change it in `build-catalog.p
 
 Software that isn't on Flathub runs in app boxes: Distrobox containers, run by Podman without administrator rights. The `indomitusos-boxes` package (`build_files/packages/indomitusos-boxes/`) hides the container part:
 
-- **Double-click a `.deb` or `.rpm`** to install it in the Ubuntu or Fedora box and add it to the menu. The window suggests the Flatpak when there is one (`flatpaks.json`), and warns about packages with drivers or background services, which can't work from a box.
+- **Double-click a `.deb` or `.rpm`** to install it in a box for downloaded packages and add it to the menu. Those are kept apart from Armory's apps, because a downloaded package can bring anything along. The window suggests the Flatpak when there is one (`flatpaks.json`), and warns about packages with drivers or background services, which can't work from a box.
 - **`dnf install NAME`** (Fedora) and **`apt install NAME`** (Ubuntu) work in the terminal, with or without `sudo` for apt. The hint for an unknown command suggests dnf, which also finds a package by the name of its program, or the Development tools box for what's in it. Programs they add can be run from the system directly. A command the system, another box or the user already has is never replaced; `indomitusos-box run BOX COMMAND` runs the box's own copy. If an image update later adds a command a box provides, the box's is put aside at the next login, and comes back if the system loses it again (after a rollback, say).
-- **Ready-made boxes** are in Welcome > App boxes and in `boxes.json`: Ubuntu apps, Fedora apps, Debian apps, and Development tools (Rust, Node.js 24, Python, C/C++, GTK and Tauri libraries on Debian 13).
+- **App Boxes**, in the menu, shows the boxes and their apps, updates them, opens a terminal in them and has the settings.
+- **Rebuild** (in App Boxes, or `indomitusos-box rebuild BOX`) makes a broken box again and puts its apps back, including downloaded ones, which are kept in `~/.local/share/indomitusos-boxes/packages`. The old box is only deleted once the new one works; one that's interrupted is undone at the next login.
+- **Ready-made boxes** are in App Boxes and in `boxes.json`: Ubuntu apps, Fedora apps, Debian apps, and Development tools (Rust, Node.js 24, Python, C/C++, GTK and Tauri libraries on Debian 13).
 - **Updates:** boxes are checked daily, with a notification, or updated automatically if the user turns that on. Not on metered connections. A box that can't be checked is reported as such, with a notification after three failed days or the first failed automatic update.
 - **Terminals:** each box has a menu entry, and right-clicking in a folder offers Open in Box.
-- **Docker:** `docker` and `docker compose` run Podman. Welcome has a switch for tools that connect to Docker's socket.
+- **Docker:** `docker` and `docker compose` run Podman. App Boxes has a switch for tools that connect to Docker's socket.
 
 Boxes are ordinary Distrobox containers, so DistroShelf, `distrobox` and `podman` manage the same ones. `indomitusos-box` without arguments lists every command.
 
@@ -280,7 +283,7 @@ Change `FEDORA_VERSION` in the `Containerfile`, push, test the build, then let i
 ## Roadmap
 
 1. ✅ **Phase 1:** booting, signed Cinnamon image
-2. **Phase 2:** ✅ Mint-like defaults (theme, panel, applets), ✅ a Flatpak store front (Bazaar), ✅ welcome app, ✅ indiSuite apps as optional Flatpaks
+2. **Phase 2:** ✅ Mint-like defaults (theme, panel, applets), ✅ an app store (Armory), ✅ welcome app, ✅ indiSuite apps as optional Flatpaks
 3. ✅ **Phase 3:** hardening (see **Security** below), update notifications with optional automatic downloads
 4. **Phase 4:** ✅ automatic boot test before publishing, daily `:testing` and weekly `:stable` tags, Nvidia image (its driver can't be in the image everyone uses)
 5. **Phase 5:** dogfooding, benchmarks against LMDE 7, public preview
