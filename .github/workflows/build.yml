@@ -165,6 +165,8 @@ jobs:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
         run: |
           set -euox pipefail
+          # For the "update size" step; not worth failing over.
+          skopeo inspect --raw "docker://${IMAGE_REGISTRY}/${IMAGE_NAME}:${DEFAULT_TAG}" > "${RUNNER_TEMP}/previous.json" || true
           for tag in ${ALIAS_TAGS}; do
             podman push --digestfile=/tmp/digestfile ${IMAGE_NAME}:${tag} ${IMAGE_REGISTRY}/${IMAGE_NAME}:${tag}
           done
@@ -172,6 +174,15 @@ jobs:
           digest=$(< /tmp/digestfile)
 
           echo "digest=${digest}" >> $GITHUB_OUTPUT
+
+      - name: Update size
+        if: ${{ steps.push-image.outputs.digest != '' }}
+        continue-on-error: true
+        env:
+          DIGEST: ${{ steps.push-image.outputs.digest }}
+        run: |
+          skopeo inspect --raw "docker://${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}" > "${RUNNER_TEMP}/published.json"
+          .github/scripts/update-size.py "${RUNNER_TEMP}/previous.json" "${RUNNER_TEMP}/published.json" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       # This section is optional and only needs to be enabled if you plan on distributing
       # your project for others to consume. You will need to create a public and private key

@@ -3,7 +3,7 @@
 #
 #   indomitusos-security status          what's on right now
 #   indomitusos-security strict on|off   the opt-in strict level
-#   indomitusos-security malloc on|off   hardened memory allocator (experimental)
+#   indomitusos-security malloc on|off   hardened memory allocator (for testing only)
 #
 # Standard hardening is always on. Strict adds protections that can get in
 # the way of some uses (kernel debugging, new USB devices, a few apps), so
@@ -41,6 +41,18 @@ malloc_state() {
     elif grep -qx "${MALLOC_LIGHT}" "${PRELOAD}" 2>/dev/null; then echo light
     else echo off
     fi
+}
+
+malloc_warning() {
+    cat <<'EOF'
+The hardened allocator is for testing only. On current versions of IndomitusOS
+the login screen (LightDM) doesn't start with it on, so you couldn't sign in.
+
+To test it anyway:   sudo indomitusos-security malloc on --test
+To undo it then:     press Ctrl+Alt+F3, sign in there, and run
+                     sudo indomitusos-security malloc off
+                     sudo systemctl restart lightdm
+EOF
 }
 
 set_malloc() {   # light | full | off
@@ -159,12 +171,11 @@ case "${1:-status}" in
     malloc)
         need_root malloc "${2:-}"
         case "${2:-}" in
-            on) if [[ "$(level)" == strict ]]; then set_malloc full; else set_malloc light; fi
+            on) if [[ "${3:-}" != --test ]]; then malloc_warning; exit 1; fi
+                if [[ "$(level)" == strict ]]; then set_malloc full; else set_malloc light; fi
                 echo "Hardened memory allocator on. Programs started from now on use it."
-                echo
-                echo "EXPERIMENTAL: this has stopped the login screen from starting. If that happens"
-                echo "after a restart, press Ctrl+Alt+F3, log in, and run:"
-                echo "    sudo indomitusos-security malloc off && sudo reboot" ;;
+                echo "The login screen won't start with it on. To undo it: Ctrl+Alt+F3, sign in, then"
+                echo "    sudo indomitusos-security malloc off && sudo systemctl restart lightdm" ;;
             off) set_malloc off
                  echo "Hardened memory allocator off. Programs started from now on use the standard one." ;;
             *) die "use: indomitusos-security malloc on|off" ;;

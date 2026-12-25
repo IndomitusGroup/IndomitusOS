@@ -2,7 +2,7 @@
 # the opt-in strict level. Every file lives next to this spec.
 
 Name:           indomitusos-hardening
-Version:        1.0.0
+Version:        1.0.1
 Release:        1.indomitusos%{?dist}
 Summary:        IndomitusOS security and privacy settings
 License:        GPL-3.0-or-later
@@ -70,5 +70,9 @@ install -Dm0755 %{SOURCE9} %{buildroot}%{_bindir}/indomitusos-security
 %{_bindir}/indomitusos-security
 
 %changelog
+* Thu Dec 24 2026 IndomitusOS <hello@indomitusgroup.com> - 1.0.1-1.indomitusos
+- The hardened allocator needs --test to turn on, because LightDM doesn't
+  start with it
+
 * Mon Dec 21 2026 IndomitusOS <hello@indomitusgroup.com> - 1.0.0-1.indomitusos
 - First version

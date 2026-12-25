@@ -168,15 +168,16 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | Package | Version | Why |
 |---|---|---|
 | Xviewer | 3.4.21 | Mint's image viewer; not in Fedora 45 |
+| Pix | 3.4.15 | Mint's photo organizer; not in Fedora 45, whose `pix` is an unrelated KDE program. Built without web uploads (they need an unmaintained library) and disc burning |
 | Gufw | 26.04 | Firewall settings app for ufw, as on Linux Mint; not in Fedora 45 |
 | Clockenstein | 2.0.9 | Mint's Calendar and Alarms apps; not in Fedora 45 |
 | python3-caldav | 1.6.0 | CalDAV library Calendar needs; not in Fedora 45. Held at 1.x, the series Mint ships, because Calendar uses an API that 2.x deprecates |
 | python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
 | python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
-| indomitusos-welcome | 1.2.0 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
+| indomitusos-welcome | 1.4.1 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | hardened_malloc | git d84693b | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
-| indomitusos-hardening | 1.0.0 | IndomitusOS security settings and the `indomitusos-security` command |
-| indomitusos-updates | 1.0.0 | Update checks, notifications and optional automatic downloads |
+| indomitusos-hardening | 1.0.1 | IndomitusOS security settings and the `indomitusos-security` command |
+| indomitusos-updates | 1.1.0 | Update checks, notifications and optional automatic downloads |
 | indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |
 | webapp-manager | 1.4.10 | Mint's Web Apps; not in Fedora 45 |
@@ -223,11 +224,11 @@ sudo ufw allow 21027/udp      # Syncthing local discovery
 
 | Part | Size | Notes |
 |---|---|---|
-| Root filesystem | Rest of the disk | ext4, not btrfs. Set in `system_files/usr/lib/bootc/install/50-indomitusos.toml`, which the installer, disk images and `bootc install` all read. System rollback doesn't depend on btrfs: bootc keeps the previous version and offers it in the boot menu. |
+| Root filesystem | Rest of the disk | ext4, not btrfs. Set in `system_files/usr/lib/bootc/install/50-indomitusos.toml`, which disk images and `bootc install` read; the installer has its own (see below). System rollback doesn't depend on btrfs: bootc keeps the previous version and offers it in the boot menu. |
 | `/boot` | 2 GiB | Fedora's default since Fedora 43, pinned in `disk_config/disk.toml` for disk images. IndomitusOS keeps only the current and previous system versions (plus a downloaded update, if one is waiting), so this is several times what it uses. |
 | Swap | zram + 4 GiB file | No swap partition. zram (compressed swap in RAM, Fedora's default) is used first; `/var/swap/swapfile` is created on first boot as overflow, if the disk has room. On btrfs it gets its own subvolume. Change `SIZE_GIB` in `system_files/usr/libexec/indomitusos-swapfile` for a different size. |
 
-The installer's **Automatic** partitioning takes its default filesystem from the same bootc install config, so it should also choose ext4. Check this on the first ISO test: after installing, `findmnt -no FSTYPE /sysroot` should print `ext4`. If it prints `btrfs`, choose **Custom** partitioning and ext4 until the installer itself is customized.
+The installer doesn't read that bootc setting, and Fedora's default for it is btrfs. `branding/installer/99-indomitusos.conf`, which the build adds to the ISO, makes **Automatic** partitioning use ext4, with one big root filesystem and no separate `/home`. ISOs made before 25 December 2026 install btrfs, which works but keeps btrfs until the computer is reinstalled. To check: `findmnt -no FSTYPE /sysroot`.
 
 Hibernation isn't supported: with Secure Boot on, the kernel's lockdown mode disables it.
 
@@ -240,6 +241,24 @@ Hibernation isn't supported: with Secure Boot on, the kernel's lockdown mode dis
 **Urgent fix:** Actions → Build container image → Run workflow.
 
 **If something stalls:** a check on the Indomitus server (`indomitusos-watch`, daily) sends an email when the published image or its base gets too old, or when GitHub has switched off the daily build, which it does after 60 days without activity in the repository. `sudo indomitusos-watch --status` shows the current state.
+
+### Urgent security updates
+
+Fixes arrive with the daily build either way. When a flaw is serious enough that users should restart soon, add it to `build_files/security-notices.json` and push:
+
+```json
+{
+  "id": "2026-12-dirty-wrap",
+  "why": "Fixes a flaw in the Linux kernel (Dirty Wrap) that lets anyone with an account on this computer take full control of it.",
+  "package": "kernel-core",
+  "fixed": "7.3.9",
+  "cve": ["CVE-2026-145930"]
+}
+```
+
+`why` is what users read, so keep it short and plain. The build checks that the image really has that version of the package; if Fedora hasn't released it yet, the notice waits (with a warning in the build log) and goes out with the first build that has the fix. Each image carries its list in `/usr/share/indomitusos/security-notices.json` and in the label `com.indomitusgroup.security-notices`, which is covered by its signature. An installed system calls an update urgent when the list has something its own doesn't, so only computers that still need the fix are told. Remove entries after about a year.
+
+Use it sparingly: for flaws being used in attacks, or that let someone take over a computer. App updates (Firefox included) come separately and don't need this.
 
 ## Moving to a new Fedora release
 
@@ -281,11 +300,14 @@ ptrace, no kexec, io_uring off, strict reverse-path filtering, no SysRq, FireWir
 (devices connected when strict is turned on are allowed, new ones blocked until allowed). Restart to finish.
 `indomitusos-security strict off` reverses it.
 
-**hardened_malloc (experimental, off by default):** installed, but with it on, LightDM didn't start.
-`sudo indomitusos-security malloc on` turns it on for testing; `malloc off` turns it off again.
+**hardened_malloc (for testing only, off):** installed, but with it on, LightDM doesn't start (last tried
+on the Fedora 45 base, 24 December 2026). `sudo indomitusos-security malloc on --test` turns it on;
+`malloc off` turns it off again.
 
-**Updates:** `indomitusos-update-check.timer` checks every 6 hours and a desktop notification
-announces system and app updates. Automatic downloads are off by default; the switch in Welcome to
+**Updates:** `indomitusos-update-check.timer` checks every 6 hours. A system update that fixes something
+urgent is announced right away with the reason, then daily until the restart (see **Urgent security
+updates** above). Others are announced at most once a week, or, with automatic downloads, only once one
+has waited a week. App updates are announced at most every other day. Automatic downloads are off by default; the switch in Welcome to
 IndomitusOS (or `AUTO_DOWNLOAD=yes` in `/etc/indomitusos/updates.conf`) turns them on. They skip
 metered connections and never restart the computer. bootc's own auto-update timer, which would
 reboot by itself, is masked.

@@ -49,3 +49,9 @@ find /boot -mindepth 1 -delete
 # Updating systemd in a container gives the image a machine ID, and every
 # computer would then have the same one. Empty means: make one at first boot.
 : > /etc/machine-id
+
+# Files the build made or changed get the same date every time. Images are sent
+# in pieces, and a piece whose files only have a new date would be downloaded
+# again with every daily update. (Installed systems never see these dates.)
+find /usr /etc -xdev -newer /tmp/indomitusos-build-start \
+    -exec touch --no-create --no-dereference --date="2026-01-01 00:00 UTC" {} +

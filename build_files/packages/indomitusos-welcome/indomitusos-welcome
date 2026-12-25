@@ -495,8 +495,14 @@ class WelcomeWindow(Gtk.ApplicationWindow):
 
         ref, version = booted_image()
         status = _("Version {}").format(version) if version else _("Version unknown")
-        state = update_status().get("system")
-        if state == "staged":
+        updates = update_status()
+        state = updates.get("system")
+        reasons = " ".join(n.get("why", "") for n in updates.get("urgent") or [])
+        if reasons and state in ("staged", "available"):
+            status = _("Important security update. {}").format(reasons) + " " + (
+                _("It's downloaded; restart to use it.") if state == "staged"
+                else _("Click Check now to download it."))
+        elif state == "staged":
             status += ". " + _("An update is downloaded; restart to use it.")
         elif state == "available":
             status += ". " + _("An update is available.")

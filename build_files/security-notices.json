@@ -1,0 +1,9 @@
+[
+  {
+    "id": "2026-12-dirty-wrap",
+    "why": "Fixes a flaw in the Linux kernel (Dirty Wrap) that lets anyone with an account on this computer take full control of it.",
+    "package": "kernel-core",
+    "fixed": "7.3.9",
+    "cve": ["CVE-2026-145930"]
+  }
+]

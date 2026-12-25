@@ -1,45 +1,138 @@
-#!/bin/bash
-# Shows a desktop notification when indomitusos-update-check found updates
-# (run in the user's session by indomitusos-update-notifier.timer). Each
-# situation is announced once, not every time the timer runs.
-set -uo pipefail
+#!/usr/bin/python3
+"""Tells the user about updates that indomitusos-update-check found (run in the
+user's session by indomitusos-update-notifier.timer). Nothing restarts the
+computer, so what matters is when it's worth saying something:
 
-STATUS=/run/indomitusos/updates.json
-STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/indomitusos"
-LAST="${STATE_DIR}/last-update-notice"
-[[ -r "${STATUS}" ]] || exit 0
+  urgent system updates   right away, with the reason, then once a day until
+                          the computer is restarted into them
+  other system updates    at most once a week. If updates download by
+                          themselves, only once one has waited a week
+  app updates             at most every other day
+"""
+import html
+import json
+import os
+import subprocess
+import sys
+import time
 
-system="$(jq -r '.system' "${STATUS}")"
-flatpaks="$(jq -r '.flatpak_updates' "${STATUS}")"
-key="${system}:${flatpaks}"
-mkdir -p "${STATE_DIR}"
-[[ "$(cat "${LAST}" 2>/dev/null)" == "${key}" ]] && exit 0
-echo "${key}" > "${LAST}"
+STATUS = os.environ.get("INDOMITUSOS_UPDATES_STATUS", "/run/indomitusos/updates.json")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                     "indomitusos", "update-notices.json")
+HOUR = 3600
+DAY = 24 * HOUR
+URGENT_EVERY = DAY
+ROUTINE_EVERY = 7 * DAY
+APPS_EVERY = 2 * DAY
 
-title="" body=""
-case "${system}" in
-    staged)
-        title="Update ready"
-        body="An IndomitusOS update has been downloaded. Restart when convenient to start using it." ;;
-    available)
-        title="IndomitusOS update available"
-        body="Download it from Welcome to IndomitusOS. You can also turn on automatic downloads there." ;;
-esac
-if [[ -z "${title}" && "${flatpaks}" -gt 0 ]]; then
-    title="App updates available"
-    body="${flatpaks} app update(s) are ready to install in Bazaar."
-fi
-[[ -n "${title}" ]] || exit 0
+WELCOME = ["indomitusos-welcome", "--page", "first-steps"]
+RESTART = ["cinnamon-session-quit", "--reboot"]          # asks before restarting
+BAZAAR = ["flatpak", "run", "io.github.kolunmi.Bazaar"]
 
-if [[ "${system}" == available ]]; then
-    action="$(timeout 900 notify-send --app-name="IndomitusOS" --icon=software-update-available \
-        --action=open="Open" "${title}" "${body}" 2>/dev/null || true)"
-    [[ "${action}" == open ]] && setsid indomitusos-welcome --page first-steps >/dev/null 2>&1 &
-elif [[ "${flatpaks}" -gt 0 && "${system}" != staged ]]; then
-    action="$(timeout 900 notify-send --app-name="IndomitusOS" --icon=software-update-available \
-        --action=open="Open Bazaar" "${title}" "${body}" 2>/dev/null || true)"
-    [[ "${action}" == open ]] && setsid flatpak run io.github.kolunmi.Bazaar >/dev/null 2>&1 &
-else
-    notify-send --app-name="IndomitusOS" --icon=software-update-available "${title}" "${body}"
-fi
-exit 0
+
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save(state):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE + ".new", "w", encoding="utf-8") as f:
+        json.dump(state, f)
+    os.replace(STATE + ".new", STATE)
+
+
+def decide(status, state, now):
+    """What to show now, if anything; updates state to match."""
+    def due(what, every):
+        last = state.get(what, 0)
+        # A time in the future means the clock was wrong; don't wait for it.
+        return last > now or now - last >= every
+
+    system = status.get("system")
+    if state.get("booted") != status.get("booted"):
+        # Restarted into another version: start counting again.
+        state.update(booted=status.get("booted"), waiting_since=now)
+    if system not in ("available", "staged"):
+        state["waiting_since"] = now
+    waiting = now - state.get("waiting_since", now)
+    if waiting < 0:
+        state["waiting_since"], waiting = now, 0
+
+    urgent = status.get("urgent") or []
+    if urgent and system in ("available", "staged"):
+        key = system + ":" + ",".join(sorted(n["id"] for n in urgent))
+        if state.get("urgent_key") == key and not due("urgent", URGENT_EVERY):
+            return None
+        state.update(urgent_key=key, urgent=now, routine=now)
+        reasons = [n["why"] for n in urgent[:3]]
+        if len(urgent) > 3:
+            reasons.append(f"And {len(urgent) - 3} more.")
+        if system == "staged":
+            return {"title": "Security update: restart soon", "critical": True,
+                    "body": "\n".join(reasons) + "\nIt's downloaded and starts working when you restart.",
+                    "button": "Restart…", "command": RESTART}
+        return {"title": "Important security update", "critical": True,
+                "body": "\n".join(reasons) + "\nDownload it in Welcome to IndomitusOS, then restart when you can.",
+                "button": "Open", "command": WELCOME}
+
+    if system == "available" and due("routine", ROUTINE_EVERY):
+        state["routine"] = now
+        return {"title": "IndomitusOS update available",
+                "body": "No hurry. Download it in Welcome to IndomitusOS, or turn on automatic downloads there.",
+                "button": "Open", "command": WELCOME}
+    if system == "staged" and waiting >= ROUTINE_EVERY and due("routine", ROUTINE_EVERY):
+        state["routine"] = now
+        return {"title": "Update waiting",
+                "body": "An IndomitusOS update has been ready for a week or more. "
+                        "It starts working the next time you restart.",
+                "button": "Restart…", "command": RESTART}
+
+    apps = status.get("flatpak_updates") or 0
+    if apps > 0 and due("apps", APPS_EVERY):
+        state["apps"] = now
+        return {"title": "App updates available",
+                "body": f"{apps} app update{'s are' if apps != 1 else ' is'} ready to install in Bazaar. "
+                        "No restart needed.",
+                "button": "Open Bazaar", "command": BAZAAR}
+    return None
+
+
+def show(notice):
+    urgent = notice.get("critical")
+    cmd = ["notify-send", "--app-name=IndomitusOS",
+           "--icon=" + ("security-high" if urgent else "software-update-available"),
+           "--urgency=" + ("critical" if urgent else "normal"),
+           "--action=go=" + notice["button"], notice["title"], html.escape(notice["body"], quote=False)]
+    try:
+        # Waits for the button; critical notices stay on screen until dismissed.
+        answer = subprocess.run(cmd, capture_output=True, text=True, check=False,
+                                timeout=6 * HOUR if urgent else HOUR // 4).stdout.strip()
+    except subprocess.TimeoutExpired:
+        return
+    if answer == "go":
+        # Started as a unit of its own: anything left in this service is
+        # stopped when the service ends.
+        subprocess.run(["systemd-run", "--user", "--collect", "--quiet", "--", *notice["command"]], check=False)
+
+
+def main():
+    status = load(STATUS)
+    if not status:
+        return 0
+    state = load(STATE)
+    before = dict(state)
+    notice = decide(status, state, int(time.time()))
+    if state != before:
+        save(state)
+    if notice:
+        show(notice)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

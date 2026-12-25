@@ -3,7 +3,8 @@
 #
 # Anaconda (the installer) reads images/product.img from its boot media at
 # start-up and lays its files over its own, so this replaces Fedora's
-# sidebar logo and backgrounds without rebuilding the installer. The ISO's
+# sidebar logo and backgrounds, and sets ext4 as the default filesystem
+# (99-indomitusos.conf), without rebuilding the installer. The ISO's
 # boot setup (BIOS, UEFI, Secure Boot) is kept exactly as it was.
 #
 # Usage: brand-iso.sh <install.iso>      (the ISO is replaced in place)
@@ -23,6 +24,7 @@ fi
 # product.img: a gzipped cpio archive of the files to lay over the installer.
 mkdir -p "${WORK}/root/usr/share/anaconda/pixmaps"
 cp "${HERE}"/pixmaps/*.png "${WORK}/root/usr/share/anaconda/pixmaps/"
+install -Dm0644 "${HERE}/99-indomitusos.conf" "${WORK}/root/etc/anaconda/conf.d/99-indomitusos.conf"
 (cd "${WORK}/root" && find . | cpio --quiet -o -H newc | gzip -9) > "${WORK}/product.img"
 
 xorriso -indev "${ISO}" -outdev "${WORK}/branded.iso" \

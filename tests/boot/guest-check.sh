@@ -88,6 +88,13 @@ UPDATE="$(bootc switch --mutate-in-place --enforce-container-sigpolicy --transpo
     "${SCOPE}/indomitusos:latest" 2>&1 && timeout 180 bootc upgrade --check 2>&1)"
 if grep -qE '^(Update available|No changes)' <<< "${UPDATE}"; then
     pass "checking for updates works, with the signature verified"
+    if CHECK="$(/usr/libexec/indomitusos-update-check 2>&1)" \
+            && [[ "$(jq -r .system /run/indomitusos/updates.json 2>/dev/null)" =~ ^(available|none)$ ]] \
+            && ! grep -q "Couldn't read" <<< "${CHECK}"; then
+        pass "the update checker works"
+    else
+        warn "the update checker has a problem: $(tail -n 2 <<< "${CHECK}" | tr '\n' ' ')"
+    fi
     cp "${KEY}" /root/real-key.pub
     openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl ec -pubout -out "${KEY}" 2>/dev/null
     WRONG="$(timeout 180 bootc upgrade --check 2>&1)"
@@ -117,6 +124,19 @@ for account in root lightdm polkitd; do
 done
 
 # --- Reported, but doesn't stop publishing --------------------------------
+# Fedora's installer writes an fstab line for "/", which this disk doesn't have
+# (bootc made it, without the installer). It must not make a service fail.
+cp /etc/fstab /root/fstab 2>/dev/null || : > /root/fstab
+echo "UUID=$(findmnt -no UUID /sysroot) / ext4 defaults 1 1" >> /etc/fstab
+systemctl restart systemd-remount-fs.service 2>/dev/null
+if systemctl is-failed --quiet systemd-remount-fs.service; then
+    warn "systemd-remount-fs fails with the fstab the installer writes"
+    systemctl reset-failed systemd-remount-fs.service
+else
+    pass "the fstab the installer writes doesn't make a service fail"
+fi
+cat /root/fstab > /etc/fstab
+
 for unit in systemd-resolved chronyd tuned cups.socket avahi-daemon ModemManager systemd-oomd; do
     systemctl is-active --quiet "${unit}" || warn "${unit} isn't running"
 done
@@ -147,6 +167,36 @@ if useradd -m tester && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpa
         pass "the terminal prompt shows the home folder as ~"
     else
         warn "the terminal prompt shows the home folder as ${PROMPT:-nothing}"
+    fi
+
+    # Open every app in the image and see that it stays open. The settings for
+    # reaching the desktop come from a program that's already running in it.
+    SESSION=()
+    while IFS= read -r -d '' line; do
+        [[ "${line}" == [A-Za-z_]*=* ]] && SESSION+=("${line}")
+    done < <(cat "/proc/$(pgrep -u tester -o '^(csd-|nemo-desktop)')/environ" 2>/dev/null)
+    BROKEN=()
+    TRIED=0
+    for app in pix xed xreader xviewer nemo velocitty indiedit superlight clockenstein-calendar bulky \
+            sticky thingy unfold xepub webapp-manager clockenstein-clocks gufw cinnamon-settings \
+            indomitusos-welcome; do
+        if ! command -v "${app}" >/dev/null; then BROKEN+=("${app} (not installed)"); continue; fi
+        TRIED=$((TRIED + 1))
+        timeout --kill-after=3 8 runuser -u tester -- env -i "${SESSION[@]}" "${app}" \
+            >/tmp/app.log 2>&1 </dev/null
+        code=$?
+        # 124 means it was still open. Some hand over to a copy that's already
+        # running and end normally.
+        if [[ ${code} -ne 124 && ${code} -ne 137 && ${code} -ne 0 ]]; then
+            BROKEN+=("${app} (exit ${code}: $(grep -v '^$' /tmp/app.log | tail -n 1 | cut -c1-200))")
+        fi
+    done
+    if (( ${#SESSION[@]} == 0 )); then
+        warn "couldn't open the apps: no running desktop to open them in"
+    elif (( ${#BROKEN[@]} == 0 )); then
+        pass "${TRIED} apps open"
+    else
+        for app in "${BROKEN[@]}"; do warn "app doesn't open: ${app}"; done
     fi
 
     # App boxes, the way a user would: set up a box, install a program with

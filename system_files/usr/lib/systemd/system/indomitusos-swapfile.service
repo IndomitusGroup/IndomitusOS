@@ -14,6 +14,8 @@ Conflicts=shutdown.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/libexec/indomitusos-swapfile
+# On btrfs the folder is a new subvolume, which starts without an SELinux label.
+ExecStart=-/usr/sbin/restorecon -F /var/swap
 # SELinux only allows swapping to files labeled swapfile_t.
 ExecStart=-/usr/bin/chcon -t swapfile_t /var/swap/swapfile
 

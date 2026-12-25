@@ -147,6 +147,11 @@ rechunk $target_image=image_name $tag=default_tag:
     trap 'rm -f "${CHUNKAH_CONFIG_FILE}"; rm -rf "${CHUNKAH_OUTPUT_DIR}"' EXIT
     podman inspect "${target_image}:${tag}" > "${CHUNKAH_CONFIG_FILE}"
 
+    # IndomitusOS: the serious flaws this image fixes, as a label, so installed
+    # systems can tell users why an update is urgent before downloading it.
+    NOTICES="$(podman run --rm --network=none --entrypoint cat "${target_image}:${tag}" \
+        /usr/share/indomitusos/security-notices.json | jq -c .)"
+
     podman run --rm \
       --mount=type=image,src="${target_image}:${tag}",target=/chunkah \
       -v "${CHUNKAH_CONFIG_FILE}:/chunkah-config.json:ro,Z" \
@@ -158,6 +163,7 @@ rechunk $target_image=image_name $tag=default_tag:
       --max-layers 128 \
       --prune /sysroot/ \
       --label ostree.commit- --label ostree.final-diffid- \
+      --label "com.indomitusgroup.security-notices=${NOTICES}" \
       --config /chunkah-config.json \
       --output oci:/run/out/chunked
 

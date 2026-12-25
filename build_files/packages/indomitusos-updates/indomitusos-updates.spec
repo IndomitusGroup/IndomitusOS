@@ -3,7 +3,7 @@
 # IndomitusOS. Every file lives next to this spec.
 
 Name:           indomitusos-updates
-Version:        1.0.0
+Version:        1.1.0
 Release:        1.indomitusos%{?dist}
 Summary:        IndomitusOS update notifications and optional automatic downloads
 License:        GPL-3.0-or-later
@@ -19,13 +19,15 @@ Source7:        indomitusos-update-notifier.timer
 Source8:        org.indomitusgroup.indomitusos.policy
 BuildArch:      noarch
 
+BuildRequires:  python3
 BuildRequires:  systemd-rpm-macros
 
 Requires:       bootc
 Requires:       flatpak
-Requires:       jq
 Requires:       libnotify
 Requires:       polkit
+Requires:       python3
+Requires:       skopeo
 
 %description
 Checks for IndomitusOS system updates and Flatpak app updates every few
@@ -49,6 +51,9 @@ install -Dm0644 %{SOURCE6} %{buildroot}%{_userunitdir}/indomitusos-update-notifi
 install -Dm0644 %{SOURCE7} %{buildroot}%{_userunitdir}/indomitusos-update-notifier.timer
 install -Dm0644 %{SOURCE8} %{buildroot}%{_datadir}/polkit-1/actions/org.indomitusgroup.indomitusos.policy
 
+%check
+python3 -m py_compile %{SOURCE0} %{SOURCE1}
+
 %files
 %{_libexecdir}/indomitusos-update-check
 %{_libexecdir}/indomitusos-update-notifier
@@ -62,5 +67,10 @@ install -Dm0644 %{SOURCE8} %{buildroot}%{_datadir}/polkit-1/actions/org.indomitu
 %{_datadir}/polkit-1/actions/org.indomitusgroup.indomitusos.policy
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.0-1.indomitusos
+- Updates that fix something urgent are announced right away, with the reason;
+  others at most once a week
+- Notification buttons open their app reliably
+
 * Mon Dec 21 2026 IndomitusOS <hello@indomitusgroup.com> - 1.0.0-1.indomitusos
 - First version

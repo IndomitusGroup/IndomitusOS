@@ -10,6 +10,9 @@
 # everything that's missing at once.
 set -euo pipefail
 
+# Used at the end of the build to find the files the build made (boot-files.sh).
+touch /tmp/indomitusos-build-start
+
 section() { printf '\n=== %s ===\n' "$*"; }
 
 HOOKS=/usr/lib/kernel/install.d
@@ -159,7 +162,7 @@ PACKAGES=(
     ptouch-driver splix
     # Graphics and sound
     xorg-x11-server-Xorg xorg-x11-server-Xwayland xorg-x11-drv-libinput
-    xorg-x11-xauth xhost mesa-dri-drivers mesa-vulkan-drivers libva-utils
+    xorg-x11-xauth xhost xinput mesa-dri-drivers mesa-vulkan-drivers libva-utils
     pipewire-alsa pipewire-pulseaudio pipewire-libs-extra wireplumber rtkit
     ffmpegthumbnailer libfdk-aac libva-intel-media-driver intel-vaapi-driver
     libheif heif-pixbuf-loader
@@ -256,6 +259,17 @@ else
     for feature in "${features[@]}"; do authselect enable-feature "${feature}"; done
 fi
 authselect current
+
+# Fedora's base is made for servers, and lists failed services every time a
+# terminal opens. On a desktop that's noise the user can't act on.
+for pkg in console-login-helper-messages-profile console-login-helper-messages; do
+    rpm -q "${pkg}" >/dev/null 2>&1 || continue
+    if rpm -e --test "${pkg}"; then
+        rpm -e "${pkg}"
+    else
+        echo "::warning::Keeping ${pkg}: other packages need it (see above)"
+    fi
+done
 
 # Printing to printers shared by Windows computers.
 if [[ -x /usr/libexec/samba/cups_backend_smb && ! -e /usr/lib/cups/backend/smb ]]; then

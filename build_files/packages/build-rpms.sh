@@ -28,9 +28,12 @@ for spec in "${specs[@]}"; do
     cp -a "$(dirname "${spec}")"/. "${top}/SOURCES/"
     spectool -g -C "${top}/SOURCES" "${spec}"
     dnf -y builddep "${spec}"
+    # The build date is the changelog's, not today's. Otherwise every package
+    # here looks new in every image, and users download it again every day.
     rpmbuild -bb "${spec}" \
         --define "_topdir ${top}" \
         --define "_rpmdir ${OUT}" \
+        --define "use_source_date_epoch_as_buildtime 1" \
         --define "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm"
 done
 

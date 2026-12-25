@@ -32,6 +32,9 @@ cp -avf /ctx/system_files/. /
 # but IndomitusOS doesn't ship. Add a package name here to drop it.
 #   dnfdragora: a traditional package manager GUI; useless on an image system
 #   firewall-config: firewalld's settings app; IndomitusOS uses ufw + Gufw
+#   gnome-software: Bazaar is the app store here
+#   PackageKit-command-not-found: offers to install packages, which can't work
+#     on an image system; indomitusos-boxes has its own hint for this
 #   gnome-calendar: replaced by Mint's Calendar (clockenstein, built below)
 #   xawtv (old TV viewer), xfburn (disc burner), shotwell (photo manager;
 #     Pix covers this)
@@ -47,6 +50,8 @@ UNWANTED_PKGS=(
     zoitechat
     pidgin
     firewall-config
+    'gnome-software*'
+    PackageKit-command-not-found
     gnome-calendar
     mpv
     celluloid
@@ -116,15 +121,14 @@ done
 # ---------------------------------------------------------------------------
 # The core apps and the XApp portal (which Flatpak apps use for file pickers
 # and similar dialogs under Cinnamon) must be there; the build fails without them.
-dnf5 -y install \
-    xed \
-    xreader \
-    pix \
-    velocitty \
-    xdg-desktop-portal-xapp
+XAPPS=(xed xreader velocitty xdg-desktop-portal-xapp)
+dnf5 -y install "${XAPPS[@]}"
+# dnf also accepts the name of a program, whatever package it's in: "pix" once
+# brought in an unrelated KDE app. So check that these are the real packages.
+rpm -q "${XAPPS[@]}"
 
 # Apps that Fedora doesn't package, built by IndomitusOS from source
-# (build_files/packages/): Xviewer, Gufw, Mint's Calendar (clockenstein)
+# (build_files/packages/): Xviewer, Pix, Gufw, Mint's Calendar (clockenstein)
 # with the three Python libraries it needs, Web Apps (webapp-manager), Bulky,
 # Thingy, Sticky, Xepub, Superlight and Unfold. Development and debug packages
 # are left out.
@@ -139,7 +143,7 @@ done
 shopt -u nullglob
 test ${#LOCAL_RPMS[@]} -gt 0
 dnf5 -y install "${LOCAL_RPMS[@]}"
-rpm -q xviewer gufw clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme \
+rpm -q xviewer pix gufw clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme \
     webapp-manager bulky thingy sticky xepub superlight unfold indomitusos-backgrounds \
     hardened_malloc indomitusos-hardening indomitusos-updates indomitusos-boxes indomitus-classic-theme
 
@@ -224,6 +228,9 @@ CLI_PKGS=(
     zsh fish
 )
 dnf5 -y install "${CLI_PKGS[@]}"
+for pkg in "${CLI_PKGS[@]}"; do
+    rpm -q "${pkg}" >/dev/null 2>&1 || echo "Command-line tools: ${pkg} is provided by $(rpm -q --whatprovides "${pkg}" 2>&1 | head -n 1)"
+done
 for command in vim micro nano tmux htop tree rg fd fzf bat curl wget rsync zip unzip 7z \
         dig traceroute whois inxi lshw lspci lsusb lsof strace smartctl nvme zsh fish; do
     command -v "${command}" >/dev/null || { echo "Missing command: ${command}" >&2; exit 1; }
@@ -338,6 +345,10 @@ INDIEDIT_DESKTOP=/usr/share/applications/com.indomitusgroup.indiedit.desktop
     sed -n 's/^MimeType=//p' "${INDIEDIT_DESKTOP}" | tr ';' '\n' | sort -u \
         | grep -vxE '|text/plain|text/x-log|text/html|application/x-desktop' \
         | sed "s/\$/=$(basename "${INDIEDIT_DESKTOP}")/"
+    # Double-clicked pictures open in Xviewer, as on Linux Mint. Pix, for
+    # organizing them, would otherwise get them too.
+    sed -n 's/^MimeType=//p' /usr/share/applications/xviewer.desktop | tr ';' '\n' | sort -u \
+        | grep '^image/' | sed 's/$/=xviewer.desktop/'
     # Packages open in the app box installer, not in an archive manager.
     for type in application/vnd.debian.binary-package application/x-deb application/x-debian-package \
             application/x-rpm application/x-redhat-package-manager; do
@@ -601,6 +612,12 @@ if [[ -n "${loops}" ]]; then
     echo "${loops}" >&2
     exit 1
 fi
+
+# Which serious flaws this image has the fix for (build_files/security-notices.json).
+# "just rechunk" copies the list into a label, where systems can read it before
+# they download the image, and tell users why the update is urgent.
+python3 /ctx/scripts/security-notices.py /ctx/security-notices.json \
+    /usr/share/indomitusos/security-notices.json
 
 # The files the computer starts from. After everything that installs packages.
 /ctx/scripts/boot-files.sh

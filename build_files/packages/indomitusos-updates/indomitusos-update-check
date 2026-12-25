@@ -1,57 +1,188 @@
-#!/bin/bash
-# Checks for IndomitusOS system and Flatpak updates (run by
-# indomitusos-update-check.timer). By default it only checks; the desktop
-# then shows a notification. If automatic downloads are on
-# (/etc/indomitusos/updates.conf, or the switch in Welcome to IndomitusOS),
-# it also downloads them: the system update is staged and used at the next
-# restart, and Flatpak apps are updated. Nothing ever restarts the computer.
-set -uo pipefail
+#!/usr/bin/python3
+"""Checks for IndomitusOS system and Flatpak updates (run by
+indomitusos-update-check.timer). By default it only checks; the desktop then
+shows a notification. If automatic downloads are on
+(/etc/indomitusos/updates.conf, or the switch in Welcome to IndomitusOS), it
+also downloads them: the system update is staged and used at the next restart,
+and Flatpak apps are updated. Nothing ever restarts the computer.
 
-CONF=/etc/indomitusos/updates.conf
-OUT_DIR=/run/indomitusos
-OUT="${OUT_DIR}/updates.json"
+It also finds out whether a system update fixes something urgent. Every image
+carries a list of the serious flaws it has fixed, in a label that's part of the
+signed image. Those this system's own list doesn't have are the reason to
+restart soon. See build_files/security-notices.json in the repository.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
 
-auto=no
-if [[ -r "${CONF}" ]] && grep -qx 'AUTO_DOWNLOAD=yes' "${CONF}"; then
-    auto=yes
-fi
+CONF = os.environ.get("INDOMITUSOS_UPDATES_CONF", "/etc/indomitusos/updates.conf")
+OUT = os.environ.get("INDOMITUSOS_UPDATES_STATUS", "/run/indomitusos/updates.json")
+OWN_NOTICES = os.environ.get("INDOMITUSOS_NOTICES", "/usr/share/indomitusos/security-notices.json")
+LABEL = "com.indomitusgroup.security-notices"
 
-# Don't download on metered connections (phone hotspots, capped plans).
-metered=no
-m="$(busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
-       org.freedesktop.NetworkManager Metered 2>/dev/null | awk '{print $2}')"
-[[ "${m}" == 1 || "${m}" == 3 ]] && metered=yes
-download=no
-[[ "${auto}" == yes && "${metered}" == no ]] && download=yes
 
-staged() { bootc status --json 2>/dev/null | jq -e '.status.staged != null' >/dev/null; }
+def run(*cmd):
+    """(exit code, output) of a command."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    except OSError as e:
+        return 127, "", str(e)
+    return p.returncode, p.stdout, p.stderr
 
-if staged; then
-    system=staged
-elif out="$(bootc upgrade --check 2>&1)"; then
-    if grep -q 'Update available' <<<"${out}"; then
-        system=available
-        if [[ "${download}" == yes ]]; then
-            if bootc upgrade --quiet; then system=staged; else system=error; fi
-        fi
-    else
-        system=none
-    fi
-else
-    echo "${out}" >&2
-    system=error
-fi
 
-flatpak_updates="$(flatpak remote-ls --updates --system --app --columns=application 2>/dev/null | grep -c . || true)"
-if [[ "${download}" == yes && "${flatpak_updates}" -gt 0 ]]; then
-    if flatpak update --system --noninteractive -y >/dev/null; then flatpak_updates=0; fi
-fi
+def log(text):
+    print(text, file=sys.stderr)
 
-mkdir -p "${OUT_DIR}"
-jq -n --arg system "${system}" --argjson flatpak "${flatpak_updates:-0}" \
-      --arg auto "${auto}" --arg metered "${metered}" --argjson checked "$(date +%s)" \
-      '{checked: $checked, system: $system, flatpak_updates: $flatpak,
-        auto_download: ($auto == "yes"), metered: ($metered == "yes")}' > "${OUT}.new"
-chmod 0644 "${OUT}.new"
-mv "${OUT}.new" "${OUT}"
-cat "${OUT}"
+
+def read_notices(text):
+    """{id: why} from a notice list, leaving out anything malformed."""
+    try:
+        return {n["id"][:60]: n["why"][:200] for n in json.loads(text or "[]")}
+    except (ValueError, TypeError, KeyError):
+        return {}
+
+
+def own_notices():
+    try:
+        with open(OWN_NOTICES, encoding="utf-8") as f:
+            return read_notices(f.read())
+    except OSError:
+        return {}
+
+
+class System:
+    """What bootc knows about this system's images."""
+
+    def __init__(self):
+        _code, out, _err = run("bootc", "status", "--json")
+        try:
+            host = json.loads(out)
+        except ValueError:
+            host = {}
+        self.status = host.get("status") or {}
+        image = ((host.get("spec") or {}).get("image") or {}).get("image") or ""
+        self.repo = re.sub(r"(@sha256:\w+|:[\w.-]+)$", "", image)
+
+    def digest(self, slot):
+        entry = self.status.get(slot) or {}
+        return (entry.get("image") or {}).get("imageDigest") or ""
+
+    def notices(self, digest):
+        """The fixes an image says it has, or None if that can't be read now.
+        The digest comes from bootc, which checked the image's signature, and
+        everything read here has to match it."""
+        for slot in ("booted", "staged"):
+            entry = self.status.get(slot) or {}
+            for image in (entry.get("cachedUpdate"), entry.get("image")):
+                # Newer versions of bootc have the labels in the status itself.
+                if image and image.get("imageDigest") == digest and "labels" in image:
+                    return read_notices(image["labels"].get(LABEL))
+        if not (self.repo and digest):
+            return {}
+        code, out, err = run("skopeo", "inspect", "--config", f"docker://{self.repo}@{digest}")
+        if code != 0:
+            log(f"Couldn't read the update's security notices: {err.strip()}")
+            return None
+        try:
+            config = json.loads(out).get("config") or {}
+        except ValueError:
+            return {}
+        return read_notices((config.get("Labels") or {}).get(LABEL))
+
+
+def conf_auto():
+    try:
+        with open(CONF, encoding="utf-8") as f:
+            return any(line.strip() == "AUTO_DOWNLOAD=yes" for line in f)
+    except OSError:
+        return False
+
+
+def on_metered():
+    """Phone hotspots and capped plans, as far as NetworkManager can tell."""
+    _code, out, _err = run("busctl", "get-property", "org.freedesktop.NetworkManager",
+                           "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "Metered")
+    return out.split()[1:2] in (["1"], ["3"])
+
+
+def previous():
+    try:
+        with open(OUT, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def check_system(download):
+    """(state, digest of the update, {id: why} of what it urgently fixes)"""
+    own = own_notices()
+    last = previous()
+    system = System()
+
+    def urgent(digest):
+        notices = system.notices(digest)
+        if notices is None:         # offline: what was found out before still holds
+            notices = read_notices(json.dumps(last.get("urgent"))) if last.get("update") == digest else {}
+        return {k: v for k, v in notices.items() if k not in own}
+
+    staged = system.digest("staged")
+    code, out, err = run("bootc", "upgrade", "--check")
+    if code != 0:
+        log((err or out).strip())
+        # Offline, for example. An update that's already here is still ready.
+        return ("staged", staged, urgent(staged)) if staged else ("error", "", {})
+    if "Update available" not in out:
+        return ("staged", staged, urgent(staged)) if staged else ("none", "", {})
+    system = System()               # now with what the check found
+    found = re.search(r"Digest:\s*(sha256:[0-9a-f]{64})", out)
+    newest = found.group(1) if found else ""
+    if staged and staged == newest:
+        return "staged", staged, urgent(staged)
+    if download:
+        code, out, err = run("bootc", "upgrade", "--quiet")
+        if code != 0:
+            log((err or out).strip())
+        system = System()
+        staged = system.digest("staged")
+        if staged:
+            return "staged", staged, urgent(staged)
+        return "error", "", {}
+    if staged:
+        # Something newer than the downloaded update. Only worth another
+        # download now if it urgently fixes something that one doesn't.
+        ready = urgent(staged)
+        fixes = urgent(newest)
+        if not set(fixes) - set(ready):
+            return "staged", staged, ready
+        return "available", newest, fixes
+    return "available", newest, urgent(newest)
+
+
+def main():
+    auto = conf_auto()
+    metered = on_metered()
+    download = auto and not metered
+    state, digest, urgent = check_system(download)
+
+    _code, out, _err = run("flatpak", "remote-ls", "--updates", "--system", "--app", "--columns=application")
+    apps = sum(1 for line in out.splitlines() if line.strip())
+    if download and apps and run("flatpak", "update", "--system", "--noninteractive", "-y")[0] == 0:
+        apps = 0
+
+    result = {"checked": int(time.time()), "system": state, "update": digest,
+              "booted": System().digest("booted"),
+              "urgent": [{"id": k, "why": v} for k, v in urgent.items()],
+              "flatpak_updates": apps, "auto_download": auto, "metered": metered}
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    with open(OUT + ".new", "w", encoding="utf-8") as f:
+        json.dump(result, f, indent=1)
+    os.chmod(OUT + ".new", 0o644)
+    os.replace(OUT + ".new", OUT)
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()
