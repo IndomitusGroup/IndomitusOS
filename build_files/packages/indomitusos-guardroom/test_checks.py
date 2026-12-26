@@ -14,6 +14,21 @@ from checks import CHOSEN, GOOD, LOOK, NOTE, UNKNOWN
 
 IMAGE = "ghcr.io/indomitusgroup/indomitusos"
 RULES = "kernel.kptr_restrict = 2\n-dev.tty.legacy_tiocsti = 0\nkernel.yama.ptrace_scope = 1\nvm.max_map_count = 1048576\n"
+ZONE = """{name}{about}
+  target: {target}
+  icmp-block-inversion: no
+  interfaces: {interfaces}
+  sources: 
+  services: {services}
+  ports: {ports}
+  protocols: 
+  forward: no
+  masquerade: no
+  forward-ports: 
+  source-ports: 
+  icmp-blocks: 
+  rich rules: {rules}
+"""
 FLATHUB_APP = "[Application]\nname={}\n\n[Context]\nshared=network;\nfilesystems={}\n\n[Session Bus Policy]\n{}\n"
 
 
@@ -27,7 +42,7 @@ class System(unittest.TestCase):
         os.environ.pop("XDG_DATA_HOME", None)
         self.said = {
             "rpm-ostree status": self.deployment(f"ostree-unverified-registry:{IMAGE}:latest"),
-            "systemctl show": {"ufw.service": "active", "sshd.service": "inactive", "clamav-freshclam.service": "active"},
+            "systemctl show": {"firewalld.service": "active", "sshd.service": "inactive", "clamav-freshclam.service": "active"},
             "ss": "udp UNCONN 0 0 0.0.0.0:5353 0.0.0.0:*\nudp UNCONN 0 0 [::]:5353 [::]:*\n"
                   "udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\ntcp LISTEN 0 9 127.0.0.1:631 0.0.0.0:*\n"
                   "tcp LISTEN 0 9 [::1]:631 [::]:*\n",
@@ -48,8 +63,12 @@ class System(unittest.TestCase):
             "default": [{"type": "reject"}],
             "transports": {"docker": {IMAGE: [{"type": "sigstoreSigned", "keyPath": "/x"}],
                                       "": [{"type": "insecureAcceptAnything"}]}}}))
-        self.put("/etc/ufw/ufw.conf", "# x\nENABLED=yes\nLOGLEVEL=low\n")
-        self.put("/etc/default/ufw", 'IPV6=yes\nDEFAULT_INPUT_POLICY="DROP"\n')
+        self.zones()
+        self.put("/usr/lib/firewalld/services/syncthing.xml", '<service><port protocol="tcp" port="22000"/>'
+                 '<port port="21027" protocol="udp"/></service>')
+        self.put("/usr/lib/firewalld/services/ssh.xml", '<service><port protocol="tcp" port="22"/></service>')
+        self.put("/usr/lib/firewalld/services/samba.xml", '<service><include service="samba-client"/><port protocol="tcp" port="445"/></service>')
+        self.put("/usr/lib/firewalld/services/samba-client.xml", '<service><include service="samba"/><port protocol="udp" port="137-138"/></service>')
         self.put("/sys/firmware/efi/efivars/SecureBoot-8be4df61", b"\x06\0\0\0\x01")
         self.put("/usr/share/lightdm/lightdm.conf.d/50.conf", "[Seat:*]\n#autologin-user=\nuser-session=x\n")
         self.put("/etc/lightdm/lightdm.conf", "[Seat:*]\n# autologin-user = nobody\n")
@@ -73,6 +92,16 @@ class System(unittest.TestCase):
     def drop(self, path):
         full = self.root + path
         (shutil.rmtree if os.path.isdir(full) else os.unlink)(full)
+
+    def zones(self, public="", home="", ports="", target="default", rules="", more=""):
+        self.said["firewall-cmd --get-default-zone"] = "public\n"
+        zone = lambda name, about="", target="default", interfaces="", services="", ports="", rules="": ZONE.format(  # noqa: E731
+            name=name, about=about, target=target, interfaces=interfaces, services="dhcpv6-client " + services, ports=ports,
+            rules=rules)
+        self.said["firewall-cmd --list-all-zones"] = "\n".join((
+            zone("block", target="%%REJECT%%"), zone("home", services=home), zone("trusted", target="ACCEPT"),
+            zone("work", services="ssh mdns"),      # Fedora's, and not used by any network
+            zone("public", " (default, active)", target, "wlp1s0", public, ports, rules), more))
 
     def status(self, **more):
         self.put("/run/indomitusos/updates.json", json.dumps(
@@ -172,14 +201,32 @@ class System(unittest.TestCase):
 
     # -- Network ------------------------------------------------------------
     def test_firewall(self):
-        self.put("/etc/default/ufw", 'DEFAULT_INPUT_POLICY="ACCEPT"\n')
-        self.expect(checks.firewall, LOOK)
-        self.put("/etc/ufw/ufw.conf", "ENABLED=no\n")
+        self.expect(checks.firewall, GOOD, "Nothing has been opened")
+        self.zones(public="syncthing", home="syncthing localsend", ports="8080/tcp")
+        self.expect(checks.firewall, NOTE, "every network: port 8080 (TCP) and Syncthing", "home network: LocalSend")
+        self.zones(rules="\n\trule family=\"ipv4\" accept\n\trule service name=\"ftp\" accept")
+        self.expect(checks.firewall, NOTE, "2 detailed rules")
+        self.zones(target="ACCEPT")
+        self.expect(checks.firewall, LOOK, "public")
+        self.expect(checks.open_ports, LOOK, "doesn't protect")
+        # Containers' own networks aren't an opening
+        self.zones(more=ZONE.format(name="docker", about=" (active)", target="ACCEPT", interfaces="docker0", services="", ports="",
+                                    rules=""))
+        self.expect(checks.firewall, GOOD)
+        self.said["firewall-cmd --list-all-zones"] = None
+        self.expect(checks.firewall, UNKNOWN)       # it runs, but doesn't say
+        self.said["systemctl show"]["firewalld.service"] = "failed"
         self.expect(checks.firewall, LOOK, "off")
         self.expect(checks.open_ports, LOOK, "5353")
-        self.put("/etc/ufw/ufw.conf", "ENABLED=yes\n")
-        self.said["systemctl show"]["ufw.service"] = "failed"
-        self.expect(checks.firewall, LOOK, "off")
+
+    def test_reach(self):
+        self.zones(public="syncthing", home="syncthing samba", ports="6000-6010/udp")
+        status = checks.firewall_status()
+        for protocol, port, where in (("tcp", 22000, "everywhere"), ("udp", 22000, ""), ("tcp", 445, "home"), ("udp", 137, "home"),
+                                      ("udp", 6005, "everywhere"), ("tcp", 6005, ""), ("tcp", 22, "")):
+            self.assertEqual(checks.reach(status, protocol, port), where, (protocol, port))
+        self.said["ss"] = 'tcp LISTEN 0 5 *:22000 *:* users:(("syncthing",pid=1,fd=3))\ntcp LISTEN 0 5 *:8000 *:*\n'
+        self.expect(checks.open_ports, NOTE, "reach 1 of them", "Port 22000 (TCP): syncthing – open on every network")
 
     def test_ports(self):
         found = self.expect(checks.open_ports, NOTE, "1 port", "Port 5353 (UDP)")
@@ -191,6 +238,8 @@ class System(unittest.TestCase):
 
     def test_remote(self):
         self.said["systemctl show"]["sshd.socket"] = "active"
+        self.expect(checks.remote_login, NOTE, "doesn't let anyone")
+        self.zones(home="ssh")
         self.expect(checks.remote_login, LOOK)
         self.said["ps"] += "rustdesk\nXvnc\n"
         self.expect(checks.screen_sharing, LOOK, "RustDesk and VNC")
@@ -209,6 +258,10 @@ class System(unittest.TestCase):
     def test_starting(self):
         self.put("/sys/firmware/efi/efivars/SecureBoot-8be4df61", b"\x06\0\0\0\x00")
         self.expect(checks.secure_boot, LOOK, "Off")
+        self.drop("/sys/firmware/efi/efivars/SecureBoot-8be4df61")
+        self.expect(checks.secure_boot, UNKNOWN)
+        self.put("/sys/firmware/efi/efivars/BootOrder-8be4df61", b"\x07\0\0\0\0\0")
+        self.expect(checks.secure_boot, NOTE, "doesn't offer it")
         self.drop("/sys/firmware/efi")
         self.expect(checks.secure_boot, NOTE, "BIOS")
         self.said["findmnt"], self.said["lsblk"] = "/dev/vda3\n", "part\ndisk\n"
@@ -285,6 +338,7 @@ class System(unittest.TestCase):
     # -- Choices ------------------------------------------------------------
     def test_choices(self):
         self.said["systemctl show"]["sshd.service"] = "active"
+        self.zones(public="ssh")
         found = checks.check("remote-login", checks.remote_login)
         self.assertEqual(found.state, LOOK)
         checks.choose("remote-login", found.mark)

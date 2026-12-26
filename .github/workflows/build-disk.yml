@@ -23,6 +23,7 @@ on:
       - './disk_config/iso.toml'
       - './.github/workflows/build-disk.yml'
       - './branding/installer/**'
+      - './branding/name-disk-image.sh'
 
 env:
   IMAGE_NAME: ${{ github.event.repository.name }} # output of build.yml, keep in sync
@@ -101,6 +102,9 @@ jobs:
           test -n "${ISO}"
           sudo ./branding/installer/brand-iso.sh "${ISO}"
           sudo chown "${USER_UID}:${USER_GID}" "${ISO}"
+
+      - name: Name the image and make its checksum
+        run: ./branding/name-disk-image.sh "${{ steps.build.outputs.output-directory }}" "${IMAGE_REGISTRY}/${IMAGE_NAME}:${DEFAULT_TAG}"
 
       - name: Upload disk images and Checksum to Job Artifacts
         if: inputs.upload-to-s3 != true && github.event_name != 'pull_request'

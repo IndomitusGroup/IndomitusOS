@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- IndomitusOS: unlike Fedora's, nothing is open here, not even SSH. The one
+     entry lets the network give this computer an IPv6 address. -->
+<zone>
+  <short>Other networks</short>
+  <description>Every network that isn't marked as home. Other devices can't reach this computer, except for what's opened here.</description>
+  <service name="dhcpv6-client"/>
+</zone>

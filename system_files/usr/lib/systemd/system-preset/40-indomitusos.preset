@@ -1,7 +1,6 @@
 # IndomitusOS service defaults. systemd applies presets on a system's first
 # boot; this file comes before Fedora's own presets, so its choices win.
-enable ufw.service
-disable firewalld.service
+enable firewalld.service
 enable lightdm.service
 enable clamav-freshclam.service
 enable indomitusos-scan.socket

@@ -35,7 +35,7 @@ else
 fi
 shot login-screen
 
-for unit in lightdm NetworkManager ufw; do
+for unit in lightdm NetworkManager firewalld; do
     if systemctl is-active --quiet "${unit}.service"; then
         pass "${unit} is running"
     else
@@ -49,12 +49,43 @@ else
     fail "SELinux isn't enforcing"
 fi
 
-UFW="$(LC_ALL=C ufw status verbose 2>&1)"
-if grep -q '^Status: active' <<< "${UFW}" && grep -q 'deny (incoming)' <<< "${UFW}" \
-        && ! grep -q 'ALLOW IN' <<< "${UFW}"; then
+# The firewall: on, nothing open in either zone, and really so. The last part
+# makes a second "computer" (a network namespace) and tries to connect from it.
+zone_is_closed() {
+    local zone="$1" about
+    about="$(LC_ALL=C firewall-cmd "--zone=${zone}" --list-all 2>&1)"
+    grep -qx '  target: default' <<< "${about}" && grep -qx '  services: dhcpv6-client' <<< "${about}" \
+        && ! grep -qE '^  (ports|protocols|forward-ports|source-ports|rich rules): *[^ ]|^\s+rule ' <<< "${about}"
+}
+if [[ "$(firewall-cmd --state 2>&1)" == running && "$(firewall-cmd --get-default-zone)" == public ]] \
+        && zone_is_closed public && zone_is_closed home; then
     pass "the firewall is on with no ports open"
 else
-    fail "the firewall is off or has open ports: $(tr '\n' ' ' <<< "${UFW}")"
+    fail "the firewall is off or has open ports: $(LC_ALL=C firewall-cmd --list-all 2>&1 | tr '\n' ' ')"
+fi
+from_outside() { ip netns exec other-computer curl -s -o /dev/null --max-time 4 http://198.51.100.1:8099/; }
+if ip netns add other-computer && ip link add fwtest0 type veth peer name fwtest1 netns other-computer \
+        && ip addr add 198.51.100.1/24 dev fwtest0 && ip link set fwtest0 up \
+        && ip -n other-computer addr add 198.51.100.2/24 dev fwtest1 && ip -n other-computer link set fwtest1 up; then
+    mkdir -p /tmp/fwtest
+    python3 -m http.server 8099 --bind 198.51.100.1 --directory /tmp/fwtest >/dev/null 2>&1 3>&- &
+    SERVER=$!
+    sleep 4
+    if ! curl -s -o /dev/null --max-time 4 http://198.51.100.1:8099/; then
+        warn "couldn't test the firewall: the test server didn't start"
+    elif from_outside; then
+        fail "another computer can reach a closed port"
+    else
+        pass "another computer can't reach a program that's listening"
+        SAID="$(/usr/libexec/indomitusos-firewall open 8099/tcp everywhere 2>&1)"
+        if from_outside; then pass "opening a port works"; else warn "opening a port doesn't work: ${SAID}"; fi
+        /usr/libexec/indomitusos-firewall open 8099/tcp closed
+        if from_outside || ! zone_is_closed public; then fail "a port that was closed again is still open"; fi
+    fi
+    kill "${SERVER}"
+    ip link del fwtest0
+else
+    warn "couldn't test the firewall from outside"
 fi
 
 KERNELS="$(ls /usr/lib/modules)"
@@ -217,7 +248,7 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
     BROKEN=()
     TRIED=0
     for app in pix xed xreader xviewer nemo velocitty indiedit superlight clockenstein-calendar bulky \
-            sticky thingy unfold xepub webapp-manager clockenstein-clocks gufw cinnamon-settings \
+            sticky thingy unfold xepub webapp-manager clockenstein-clocks cinnamon-settings \
             indomitusos-welcome indomitusos-armory indomitusos-app-boxes indomitusos-guardroom; do
         if ! command -v "${app}" >/dev/null; then BROKEN+=("${app} (not installed)"); continue; fi
         TRIED=$((TRIED + 1))
@@ -225,9 +256,7 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
             >/tmp/app.log 2>&1 </dev/null
         code=$?
         # 124 means it was still open. Some hand over to a copy that's already
-        # running and end normally. Gufw asks for a password first, which only
-        # works for someone who signed in themselves, so that counts as opening.
-        grep -q 'textual authentication agent' /tmp/app.log && code=0
+        # running and end normally.
         if [[ ${code} -ne 124 && ${code} -ne 137 && ${code} -ne 0 ]]; then
             BROKEN+=("${app} (exit ${code}: $(grep -v '^$' /tmp/app.log | tail -n 1 | cut -c1-200))")
         fi
@@ -238,6 +267,12 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
         pass "${TRIED} apps open"
     else
         for app in "${BROKEN[@]}"; do warn "app doesn't open: ${app}"; done
+        # A crash: where in the program it happened
+        if grep -qE 'exit (139|134)' <<< "${BROKEN[*]}"; then
+            sleep 5
+            warn "crash: $(coredumpctl info --no-pager 2>/dev/null | grep -E '^ *(Command Line:|#[0-9]+ )' | tail -n 12 \
+                | tr -s ' ' | tr '\n' ';' | cut -c1-900)"
+        fi
     fi
 
     # App boxes, the way a user would: set up a box, install a program with
@@ -281,7 +316,8 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
     GUARD="$(as_tester indomitusos-guardroom --text)"
     MISSED=()
     for title in Firewall "Remote login" SELinux "Protective settings"; do
-        grep -qF "[Fine] ${title}:" <<< "${GUARD}" || MISSED+=("$(grep -F "] ${title}:" <<< "${GUARD}" || echo "${title}: nothing")")
+        grep -qF "[Fine] ${title}:" <<< "${GUARD}" || MISSED+=("$(grep -F -A5 "] ${title}:" <<< "${GUARD}" \
+            | awk 'NR == 1 || /^      / {print; next} {exit}' | tr '\n' ' ')")
     done
     while IFS= read -r line; do MISSED+=("${line}"); done < <(
         grep -F "[Couldn't check]" <<< "${GUARD}" | grep -vE '\] (System updates|Update signatures|App updates|Virus list):')

@@ -1,0 +1,250 @@
+# Guardroom's Firewall page: which programs other devices may reach, and from
+# which networks. Changes go through indomitusos-firewall, which asks for a
+# password.
+# SPDX-License-Identifier: GPL-3.0-or-later
+import gettext
+import re
+import subprocess
+import threading
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib, Gtk, Pango  # noqa: E402
+
+import checks  # noqa: E402
+
+_ = gettext.gettext
+HELPER = "/usr/libexec/indomitusos-firewall"
+PLACES = (("closed", _("Closed")), ("home", _("On my home network")), ("everywhere", _("Everywhere")))
+# What people connect to, not what a VPN or a virtual machine makes
+KINDS = {"802-3-ethernet": "network-wired-symbolic", "802-11-wireless": "network-wireless-symbolic",
+         "gsm": "network-cellular-signal-good-symbolic", "bluetooth": "bluetooth-symbolic"}
+
+
+def networks():
+    """[(uuid, name, icon, zone)] of the networks that are connected now"""
+    code, out = checks.run("nmcli", "--terse", "--fields", "UUID,TYPE,NAME", "connection", "show", "--active")
+    found = []
+    for line in out.splitlines() if code == 0 else []:
+        uuid, kind, name = (line.split(":", 2) + ["", ""])[:3]
+        if kind in KINDS:
+            zone = checks.run("nmcli", "--get-values", "connection.zone", "connection", "show", "uuid", uuid)[1].strip()
+            found.append((uuid, re.sub(r"\\(.)", r"\1", name), KINDS[kind], zone))
+    return found
+
+
+def look():
+    """Everything the page shows. Takes a moment, so not in the window's thread."""
+    return checks.firewall_status(), networks()
+
+
+def text(words, dim=False, bold=False, big=False):
+    label = Gtk.Label(xalign=0, wrap=True, max_width_chars=60)
+    label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    label.set_text(words)
+    if bold:
+        label.set_markup(f"<b>{GLib.markup_escape_text(words)}</b>")
+    for name, on in (("dim-label", dim), ("guard-title", big)):
+        if on:
+            label.get_style_context().add_class(name)
+    return label
+
+
+class Page(Gtk.ScrolledWindow):
+    """changed() is called after something was changed, tell(title, text) to
+    explain that it wasn't."""
+
+    def __init__(self, changed, tell):
+        super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.changed, self.tell, self.busy = changed, tell, False
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.box.set_border_width(24)
+        self.add(self.box)
+        self.refresh()
+
+    def refresh(self):
+        def work():
+            found = look()
+            GLib.idle_add(lambda: self.show_state(*found) and False)
+        threading.Thread(target=work, daemon=True).start()
+
+    # -- Showing ------------------------------------------------------------
+    def show_state(self, status, connected):
+        if self.busy:       # it's refreshed again afterwards
+            return
+        position = self.get_vadjustment().get_value()
+        for child in self.box.get_children():
+            child.destroy()
+        on = bool(status and status["on"])
+        self.box.pack_start(self.heading(status), False, False, 0)
+        if on:
+            opened = checks.openings(status)
+            self.section(_("Your networks"), _("Mark a network as home only if you trust everyone who's on it. "
+                                               "A café, a hotel or a school isn't one."))
+            if connected:
+                self.rows(self.network(*n, status) for n in connected)
+            else:
+                self.box.pack_start(text(_("No network is connected."), dim=True), False, False, 0)
+            self.section(_("What other devices can reach"), _("This computer can always reach others. This is about others "
+                                                             "reaching it, and you rarely need it."))
+            if "home" in opened.values() and not any(self.is_home(n[3], status) for n in connected):
+                self.box.pack_start(text(_("You aren't on a home network now, so what's open there is closed at the moment."),
+                                         dim=True), False, False, 0)
+            others = sorted((w for w in opened if w not in checks.SERVICES), key=lambda w: checks.called(w).casefold())
+            self.rows([self.opening(w, *checks.SERVICES[w], opened) for w in checks.SERVICES]
+                      + [self.opening(w, checks.called(w)[0].upper() + checks.called(w)[1:], _("Opened by you, or by a program "
+                                                                                              "with administrator rights."), opened)
+                         for w in others])
+            more = Gtk.Button(label=_("Open a port…"), halign=Gtk.Align.START)
+            more.connect("clicked", self.on_port)
+            self.box.pack_start(more, False, False, 0)
+        self.box.show_all()
+        GLib.idle_add(lambda: self.get_vadjustment().set_value(position) and False)
+
+    def heading(self, status):
+        line = Gtk.Box(spacing=16)
+        if status is None:
+            icon, style, title, about = ("dialog-question-symbolic", "guard-quiet", _("Couldn't find out whether the firewall is on"),
+                                         _("Try again in a moment."))
+        elif not status["on"]:
+            icon, style, title, about = ("dialog-warning-symbolic", "guard-look", _("The firewall is off"),
+                                         _("Other devices on your network can reach every program that's listening."))
+        elif checks.lets_all_in(status):
+            icon, style, title, about = ("dialog-warning-symbolic", "guard-look", _("The firewall lets everything in"),
+                                         _("A network uses a setting (zone) that blocks nothing: {}.").format(
+                                             checks.listed(checks.lets_all_in(status))))
+        else:
+            icon, style, title = "object-select-symbolic", "guard-good", _("The firewall is on")
+            about = (_("Other devices can only reach what you've opened here.") if checks.openings(status) else
+                     _("Other devices can't reach anything on this computer."))
+        image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG)
+        image.get_style_context().add_class(style)
+        line.pack_start(image, False, False, 0)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
+        words.pack_start(text(title, big=True), False, False, 0)
+        words.pack_start(text(about, dim=True), False, False, 0)
+        line.pack_start(words, True, True, 0)
+        if status and not status["on"]:
+            turn_on = Gtk.Button(label=_("Turn on"), valign=Gtk.Align.CENTER)
+            turn_on.connect("clicked", lambda _b: self.change("on"))
+            line.pack_end(turn_on, False, False, 0)
+        return line
+
+    def section(self, title, about):
+        head = text(title, bold=True)
+        head.set_margin_top(10)
+        self.box.pack_start(head, False, False, 0)
+        self.box.pack_start(text(about, dim=True), False, False, 0)
+
+    def rows(self, rows):
+        listed = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        listed.get_style_context().add_class("frame")
+        for row in rows:
+            listed.add(row)
+        self.box.pack_start(listed, False, False, 0)
+
+    def row(self, title, about, choices, now, choose, icon=None):
+        line = Gtk.Box(spacing=14)
+        line.set_border_width(12)
+        if icon:
+            line.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR), False, False, 0)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
+        words.pack_start(text(title, bold=True), False, False, 0)
+        if about:
+            words.pack_start(text(about, dim=True), False, False, 0)
+        line.pack_start(words, True, True, 0)
+        choice = Gtk.ComboBoxText(valign=Gtk.Align.CENTER)
+        for key, name in choices:
+            choice.append(key, name)
+        choice.set_active_id(now)
+        choice.get_accessible().set_name(title)
+        choice.connect("changed", lambda c: choose(c.get_active_id()))
+        line.pack_end(choice, False, False, 0)
+        row = Gtk.ListBoxRow(activatable=False)
+        row.add(line)
+        row.choice = choice
+        return row
+
+    @staticmethod
+    def is_home(zone, status):
+        return (zone or status["default"]) == checks.HOME_ZONE
+
+    def network(self, uuid, name, icon, zone, status):
+        choices = [("home", _("Home network")), ("other", _("Other network"))]
+        now = "home" if self.is_home(zone, status) else "other"
+        if zone and zone not in (checks.HOME_ZONE, status["default"]):
+            now = zone          # set some other way, such as with firewall-cmd
+            choices.append((zone, _("Zone: {}").format(zone)))
+        return self.row(name, "", choices, now, lambda to: to == now or self.change("network", uuid, to), icon)
+
+    def opening(self, what, title, about, opened):
+        now = opened.get(what, "closed")
+        choices = list(PLACES)
+        if now not in dict(PLACES):
+            choices.append((now, _("Zone: {}").format(now)))
+        return self.row(title, about, choices, now, lambda to: to == now or self.change("open", what, to))
+
+    # -- Changing -----------------------------------------------------------
+    def change(self, *args):
+        """Run the helper. The page shows what's true afterwards, whether or
+        not the password was given."""
+        if self.busy:
+            return
+        self.busy = True
+        self.box.set_sensitive(False)
+
+        def work():
+            p = subprocess.run(["pkexec", HELPER, *args], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
+            GLib.idle_add(done, p.returncode, p.stderr.strip())
+
+        def done(code, said):
+            self.busy = False
+            self.box.set_sensitive(True)
+            if code not in (0, 126):        # 126: the password question was closed
+                self.tell(_("The firewall wasn't changed"), said.splitlines()[-1] if said else "")
+            self.refresh()
+            self.changed()
+            return False
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_port(self, _button):
+        dialog = Gtk.Dialog(title=_("Open a port"), transient_for=self.get_toplevel(), modal=True, use_header_bar=True,
+                            resizable=False)
+        dialog.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
+        ok = dialog.add_button(_("Open"), Gtk.ResponseType.OK)
+        ok.get_style_context().add_class("suggested-action")
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        grid = Gtk.Grid(row_spacing=10, column_spacing=12)
+        grid.set_border_width(18)
+        grid.attach(text(_("For a program or game that tells you which port it needs.")), 0, 0, 2, 1)
+        port = Gtk.Entry(activates_default=True, placeholder_text=_("8080, or 6000-6010"))
+        protocol, place = Gtk.ComboBoxText(), Gtk.ComboBoxText()
+        for key, name in (("tcp", "TCP"), ("udp", "UDP")):
+            protocol.append(key, name)
+        for key, name in PLACES[1:]:
+            place.append(key, name)
+        protocol.set_active_id("tcp")
+        place.set_active_id("home")
+        for i, (name, widget) in enumerate(((_("Port"), port), (_("Type"), protocol), (_("Where"), place)), 1):
+            grid.attach(text(name), 0, i, 1, 1)
+            grid.attach(widget, 1, i, 1, 1)
+            widget.set_hexpand(True)
+
+        def number():
+            found = re.fullmatch(r"\s*(\d{1,5})(?:\s*-\s*(\d{1,5}))?\s*", port.get_text())
+            if found and 1 <= int(found[1]) <= int(found[2] or found[1]) <= 65535:
+                return found[1] + (f"-{found[2]}" if found[2] else "")
+            return None
+        port.connect("changed", lambda _e: ok.set_sensitive(bool(number())))
+        ok.set_sensitive(False)
+        dialog.get_content_area().add(grid)
+        dialog.show_all()
+
+        def answered(_dialog, answer):
+            what = f"{number()}/{protocol.get_active_id()}"
+            where = place.get_active_id()
+            dialog.destroy()
+            if answer == Gtk.ResponseType.OK:
+                self.change("open", what, where)
+        dialog.connect("response", answered)

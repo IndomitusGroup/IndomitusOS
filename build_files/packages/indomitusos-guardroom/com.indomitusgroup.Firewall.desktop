@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Firewall
+Comment=Choose what other devices on your network can reach
+Exec=indomitusos-guardroom --firewall
+Icon=security-high
+Terminal=false
+Categories=System;Security;Settings;GTK;
+Keywords=firewall;port;ports;ufw;gufw;firewalld;network;block;allow;incoming;syncthing;warpinator;
+StartupNotify=true

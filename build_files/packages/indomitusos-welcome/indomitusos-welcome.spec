@@ -2,7 +2,7 @@
 # this folder (no download), so it builds from the files next to this spec.
 
 Name:           indomitusos-welcome
-Version:        1.6.0
+Version:        1.6.1
 Release:        1.indomitusos%{?dist}
 Summary:        First steps, apps and help for IndomitusOS
 License:        GPL-3.0-or-later
@@ -29,7 +29,7 @@ Requires:       bootc
 Requires:       indomitusos-updates >= 1.2.0
 Requires:       indomitusos-hardening
 Requires:       indomitusos-boxes >= 1.4.0
-Requires:       indomitusos-guardroom
+Requires:       indomitusos-guardroom >= 1.1.0
 Requires:       indomitus-classic-theme
 
 %description
@@ -66,6 +66,9 @@ desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-welco
 %{_datadir}/icons/hicolor/128x128/apps/indomitusos-welcome.png
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.1-1.indomitusos
+- The firewall is firewalld now, and opens in Guardroom
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.0-1.indomitusos
 - Open Guardroom from First steps
 - Choose when the update icon is shown; checking for updates needs no password

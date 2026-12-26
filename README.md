@@ -18,7 +18,7 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Mint apps | XApps: Xed, Xreader, Pix, Xviewer, Calendar (with Alarms), Velocitty (terminal), Web Apps, Bulky (file renamer), Thingy (document library), Sticky (notes), Xepub (e-books), Superlight (system monitor) and Unfold (archives); Warpinator (local file sharing) from Flathub. Fedora 45 packages few of these, so IndomitusOS builds them from Mint's source (see below) |
 | indiSuite | indiEdit (code editor) is part of the image, from Indomitus Group's signed DNF repository; each image build picks up the newest version. It isn't a Flatpak because its terminal, Git, builds and debugger need the system's programs. indiMailbox (email) installs on first boot from Indomitus Group's own Flatpak repository, `https://downloads.indomitusgroup.com/flatpak/`, where indiBudget is also available. Apps must be published there on the `stable` branch. Both are checked against a signing key pinned by fingerprint in `build_files/scripts/fetch-indomitus-key.sh` |
 | Browser | Firefox, set as the default. It's Mozilla's own Flatpak from Flathub, installed on first boot, so it needs an internet connection first; updates don't need a new image or a restart |
-| Firewall | ufw, on by default (incoming connections refused, outgoing allowed), with Gufw to manage it, as on Linux Mint. Replaces Fedora's firewalld. |
+| Firewall | Fedora's firewalld, on by default (incoming connections refused, outgoing allowed). Guardroom's Firewall page opens things, on the home network only or everywhere |
 | Tools | fastfetch (with the IndomitusOS shield logo; see `branding/fastfetch-logo.py`), btop, Lynis, ClamAV (signature updates on; scans only on request, see Virus scanning), Distrobox and Podman (see App boxes; `docker` runs Podman), Syncthing (off until a user enables it), git |
 | Command line | Vim, Micro (the default editor) and Nano; tmux, htop, ripgrep, fd, fzf, bat, wget, rsync, 7zip, dig, inxi, strace, smartctl and more; zsh and fish. The full list is `CLI_PKGS` in `build_files/build.sh` |
 | Apps | Flathub added on first boot; Celluloid (video player), Flatseal (Flatpak permissions), Warehouse (Flatpak manager), Warpinator (local file sharing) and LibreOffice installed from Flathub on first boot, along with indiMailbox, with progress shown in the welcome app (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. |
@@ -94,7 +94,7 @@ The image rebuilds every day at 10:05 UTC and on every push to `main`.
 
 ### From an installer ISO
 
-Go to **Actions → Build disk images → Run workflow**. The ISO is attached to the run as an artifact. The installer creates the user account and turns on signature checking.
+Go to **Actions → Build disk images → Run workflow**. The ISO is attached to the run as an artifact, named after the Fedora release and the day its system image was built, such as `IndomitusOS-45-20261225-x86_64.iso`, with its checksum. The installer creates the user account and turns on signature checking.
 
 ### Virus scanning
 
@@ -137,7 +137,7 @@ flatpak list --app                          # Firefox and the other included app
 sudo lynis audit system                     # baseline score to compare against later phases
 bootc status                                # image, signature policy, rollback target
 mokutil --sb-state                          # should print: SecureBoot enabled
-sudo ufw status verbose                     # Status: active, deny (incoming), allow (outgoing)
+firewall-cmd --list-all                     # public (default, active), services: dhcpv6-client
 swapon --show                               # /dev/zram0 (priority 100) and /var/swap/swapfile (priority 10)
 ```
 
@@ -170,18 +170,17 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 |---|---|---|
 | Xviewer | 3.4.21 | Mint's image viewer; not in Fedora 45 |
 | Pix | 3.4.15 | Mint's photo organizer; not in Fedora 45, whose `pix` is an unrelated KDE program. Built without web uploads (they need an unmaintained library) and disc burning |
-| Gufw | 26.04 | Firewall settings app for ufw, as on Linux Mint; not in Fedora 45 |
 | Clockenstein | 2.0.9 | Mint's Calendar and Alarms apps; not in Fedora 45 |
 | python3-caldav | 1.6.0 | CalDAV library Calendar needs; not in Fedora 45. Held at 1.x, the series Mint ships, because Calendar uses an API that 2.x deprecates |
 | python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
 | python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
-| indomitusos-welcome | 1.6.0 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
+| indomitusos-welcome | 1.6.1 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | hardened_malloc | git d84693b | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
 | indomitusos-hardening | 1.0.1 | IndomitusOS security settings and the `indomitusos-security` command |
 | indomitusos-updates | 1.2.0 | Update checks, the update icon, notifications and optional automatic downloads |
 | indomitusos-boxes | 1.5.1 | App boxes and the App Boxes app |
 | indomitusos-armory | 0.3.0 | Armory, the app store |
-| indomitusos-guardroom | 1.0.0 | Guardroom, the security overview |
+| indomitusos-guardroom | 1.1.0 | Guardroom, the security overview |
 | indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
 | indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |
@@ -236,7 +235,7 @@ When IndomitusOS moves to a new Fedora release, change the Fedora images in `box
 
 **Guardroom** (`build_files/packages/indomitusos-guardroom/`) shows how a computer is protected on one page: updates and their signatures, the firewall and listening programs, remote access, Secure Boot, disk encryption, logins, SELinux and the other protective settings, the virus list, what Flatpak apps can reach, and certificates someone added. Each item has a sentence in plain words and, where something can be changed, a button that opens the place for it.
 
-- **It only reads**, as the user, without administrator rights. The only things it changes itself, after asking for a password, are turning off remote login and turning on virus list updates.
+- **It only reads**, as the user, without administrator rights. The only things it changes itself, after asking for a password, are the firewall (see **Firewall** below), turning off remote login and turning on virus list updates.
 - **No score, and no "you're secure".** It says what it found. What couldn't be read is shown as such, never as fine, and the page says that it can't tell whether someone has already broken in.
 - **"This is how I want it"** stops it from pointing something out. That's kept per finding (`~/.config/indomitusos/guardroom.json`), so it comes back if something about it changes, such as another app that can open all files.
 - **`indomitusos-guardroom --text`** prints the same report. The boot test uses it too.
@@ -244,12 +243,17 @@ When IndomitusOS moves to a new Fedora release, change the Fedora images in `box
 
 ## Firewall
 
-ufw is on from the first boot and refuses all incoming connections. Apps that need to be reached from your network need a rule, added in Gufw (**Firewall Configuration** in the menu) or in a terminal. Syncthing, for example:
+Fedora's **firewalld** is on from the first boot and refuses all incoming connections. Programs that other devices need to reach are opened on the **Firewall** page in Guardroom (also in the menu by itself): Syncthing, Warpinator, LocalSend, KDE Connect and others by name, or any port. Each is closed, open on the home network, or open everywhere.
 
-```bash
-sudo ufw allow 22000          # Syncthing transfers (TCP and UDP)
-sudo ufw allow 21027/udp      # Syncthing local discovery
-```
+- **Two zones.** `home` is for networks marked as home on that page, `public` (the default) for all others. Fedora's versions have SSH and mDNS open; ours (`build_files/firewalld/`) start closed. The one entry, `dhcpv6-client`, lets a network give the computer an IPv6 address.
+- **Everyone can look, changes take a password.** Fedora Workstation lets administrators' programs open ports without asking. That's left out here, so a program can't quietly open one.
+- **Changes** go through a small helper, `indomitusos-firewall`, which runs as administrator after one password question. Everything else in Guardroom runs as the user.
+- **In a terminal**, `firewall-cmd` works as usual, for example `sudo firewall-cmd --permanent --zone=home --add-service=syncthing` and then `sudo firewall-cmd --reload`. Guardroom shows what was opened that way too.
+- **To add a program to the page**, add it to `SERVICES` in Guardroom's `checks.py` and to the list in `build_files/scripts/firewall.sh`. If firewalld doesn't know it, add a file like `localsend.xml`.
+
+The boot test connects from a second network inside the VM, and an image where a closed port can be reached isn't published.
+
+It replaced ufw and Gufw in December 2026: Fedora's ufw dates from 2016, needed several corrections and switched off one of our kernel settings.
 
 ## Disk layout
 
@@ -319,10 +323,10 @@ Change `FEDORA_VERSION` in the `Containerfile`, push, test the build, then let i
 | Firefox | Telemetry, studies, Pocket and sponsored content off; HTTPS-Only on (`/etc/firefox/policies/policies.json`, which `/usr/lib/tmpfiles.d/indomitusos-firefox.conf` passes to the Flatpak). `about:policies` in Firefox shows them |
 | Crash dumps | Not stored |
 
-**No open ports:** nothing can connect in until the user allows it in Gufw or with `sudo ufw allow`.
-This includes SSH and network discovery (mDNS and UPnP), which Fedora's ufw allows. The SSH server is
-also off: `sudo systemctl enable --now sshd` turns it on, and `sudo ufw allow ssh` lets others reach it. If printers or other
-devices aren't found automatically, `sudo ufw allow mDNS` turns discovery on.
+**No open ports:** nothing can connect in until the user opens it on Guardroom's Firewall page (see
+**Firewall** above). This includes SSH and network discovery (mDNS), which Fedora leaves open. The SSH
+server is also off: `sudo systemctl enable --now sshd` turns it on. If printers or other devices aren't
+found automatically, open "Finding printers and other devices" on that page.
 
 **Strict level (opt-in, per computer):** `sudo indomitusos-security strict on`, or the Security level
 row in Welcome to IndomitusOS. Adds kernel options `lockdown=confidentiality`,

@@ -106,10 +106,8 @@ def booted_image():
 
 
 def firewall_on():
-    conf = read_file("/etc/ufw/ufw.conf") or ""
-    enabled = any(line.strip() == "ENABLED=yes" for line in conf.splitlines())
-    code, out, _err = run(["systemctl", "is-active", "ufw.service"])
-    return enabled and out.strip() == "active"
+    _code, out, _err = run(["systemctl", "is-active", "firewalld.service"])
+    return out.strip() == "active"
 
 
 def secure_boot_state():
@@ -545,11 +543,11 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         lb.add(icon_row)
 
         if firewall_on():
-            fw = _("On. Incoming connections are blocked; outgoing are allowed.")
+            fw = _("On. Other devices can't reach this computer, except for what you open.")
         else:
-            fw = _("Off. Turn it on in Firewall Configuration.")
+            fw = _("Off. You can turn it on here.")
         lb.add(Row("security-high-symbolic", _("Firewall"), fw,
-                   _("Open"), lambda _r: self.launch(["gufw"])))
+                   _("Open"), lambda _r: self.launch(["indomitusos-guardroom", "--firewall"])))
 
         lb.add(self.security_row())
 

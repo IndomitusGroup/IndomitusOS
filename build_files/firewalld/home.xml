@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- IndomitusOS: as closed as other networks until something is opened. -->
+<zone>
+  <short>Home network</short>
+  <description>Networks marked as home. Other devices can't reach this computer, except for what's opened here.</description>
+  <service name="dhcpv6-client"/>
+</zone>

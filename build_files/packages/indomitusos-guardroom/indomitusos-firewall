@@ -1,0 +1,66 @@
+#!/usr/bin/python3
+"""Changes the firewall for Guardroom, which starts this through pkexec so that
+one password question covers everything. Only this small part has
+administrator rights.
+
+  indomitusos-firewall open WHAT closed|home|everywhere
+        WHAT is one of firewalld's services (syncthing) or a port (8080/tcp,
+        6000-6010/udp)
+  indomitusos-firewall network UUID home|other
+        whether a NetworkManager connection counts as the home network
+  indomitusos-firewall on
+"""
+# SPDX-License-Identifier: GPL-3.0-or-later
+import os
+import re
+import subprocess
+import sys
+
+HOME, OTHER = "home", "public"      # firewalld's zones; see build_files/firewalld
+ZONES = {"closed": (), "home": (HOME,), "everywhere": (HOME, OTHER)}
+SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,60}")
+PORT = re.compile(r"(\d{1,5})(?:-(\d{1,5}))?/(tcp|udp)")
+UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+# Without this service, some networks can't give the computer an address.
+KEEP = ("dhcpv6-client",)
+
+
+def run(*cmd):
+    p = subprocess.run(cmd, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+                       env={"PATH": os.environ.get("INDOMITUSOS_TEST_PATH", "/usr/bin:/usr/sbin"), "LC_ALL": "C.UTF-8"})
+    if p.returncode != 0:
+        said = [line for line in (p.stderr + p.stdout).splitlines() if line.strip()]
+        sys.exit(said[-1] if said else f"{cmd[0]} failed")
+
+
+def kind_of(what):
+    """service or port, or None if it's neither"""
+    port = PORT.fullmatch(what)
+    if port:
+        first, last = int(port[1]), int(port[2] or port[1])
+        return "port" if 1 <= first <= last <= 65535 else None
+    return "service" if SERVICE.fullmatch(what) and what not in KEEP else None
+
+
+def main(args):
+    if args == ["on"]:
+        run("systemctl", "enable", "--now", "firewalld.service")
+    elif len(args) == 3 and args[0] == "open" and args[2] in ZONES and kind_of(args[1]):
+        kind = kind_of(args[1])
+        # First for good, which also finds out whether there's such a service;
+        # then right now.
+        for when in (["--permanent"], []):
+            for zone in (HOME, OTHER):
+                action = "add" if zone in ZONES[args[2]] else "remove"
+                run("firewall-cmd", *when, f"--zone={zone}", f"--{action}-{kind}={args[1]}")
+    elif len(args) == 3 and args[0] == "network" and UUID.fullmatch(args[1]) and args[2] in ("home", "other"):
+        # Empty is the default zone. NetworkManager tells firewalld right away.
+        run("nmcli", "connection", "modify", "uuid", args[1], "connection.zone", HOME if args[2] == "home" else "")
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

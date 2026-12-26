@@ -187,32 +187,128 @@ def app_updates():
 # ---------------------------------------------------------------------------
 # Network and remote access
 # ---------------------------------------------------------------------------
-GUFW = (_("Open Firewall"), ["gufw"])
+FIREWALL_PAGE = ["indomitusos-guardroom", "--firewall"]     # the window goes there itself
+FIREWALL = (_("Open Firewall"), FIREWALL_PAGE)
+HOME_ZONE = "home"
+# Networks that virtual machines, containers and hotspots make inside this computer
+INSIDE = ("docker", "docker-forwarding", "libvirt", "libvirt-routed", "nm-shared", "netavark_zone")
+# Only lets the network give this computer an address
+HARMLESS = {"dhcpv6-client"}
 
 
-def firewall_state():
-    """True, False or None."""
-    conf = read("/etc/ufw/ufw.conf")
-    running = unit_on("ufw.service")
-    if conf is None or running is None:
+def firewall_status():
+    """What firewalld says: {"on": True, "default": zone, "zones": {name: {...}}},
+    {"on": False}, or None if that can't be found out."""
+    code, out = run("firewall-cmd", "--list-all-zones")
+    if code != 0:
+        return {"on": False} if unit_on("firewalld.service") is False else None
+    zones, zone, last = {}, None, ""
+    for line in out.splitlines():
+        if line and not line[0].isspace():
+            name, _space, about = line.partition(" ")
+            zone = zones[name] = {"active": "active" in about, "rich rules": []}
+        elif zone is not None and line.startswith("  ") and ":" in line:
+            last, _colon, value = line.strip().partition(":")
+            if last != "rich rules":
+                zone[last] = value.split()
+        elif zone is not None and line.strip() and last == "rich rules":
+            zone[last].append(line.strip())
+    code, default = run("firewall-cmd", "--get-default-zone")
+    if code != 0 or default.strip() not in zones:
         return None
-    return running and bool(re.search(r"^\s*ENABLED=yes\s*$", conf, re.M | re.I))
+    return {"on": True, "default": default.strip(), "zones": zones}
+
+
+def openings(status):
+    """{service or port: "everywhere", "home" or the names of other zones}"""
+    found = {}
+    for name, zone in status["zones"].items():
+        if name in INSIDE or not (zone["active"] or name in (status["default"], HOME_ZONE)):
+            continue
+        for what in {*zone.get("services", []), *zone.get("ports", [])} - HARMLESS:
+            found.setdefault(what, set()).add(name)
+    return {what: "everywhere" if status["default"] in zones else "home" if HOME_ZONE in zones else ", ".join(sorted(zones))
+            for what, zones in found.items()}
+
+
+SERVICES = {        # firewalld's name: (title, what opening it is for)
+    "syncthing": (_("Syncthing"), _("Your other devices can connect to this one directly, which makes syncing faster.")),
+    "warpinator": (_("Warpinator"), _("Computers on your network can send you files.")),
+    "localsend": (_("LocalSend"), _("Phones and computers on your network can send you files.")),
+    "kdeconnect": (_("KDE Connect"), _("Your phone can connect to this computer.")),
+    "mdns": (_("Finding printers and other devices"), _("Printers, speakers and computers on the network can be found by name.")),
+    "samba": (_("Shared folders"), _("Windows and other computers can open folders you share.")),
+    "steam-streaming": (_("Steam Remote Play"), _("Play this computer's games on another device.")),
+    "ssh": (_("Remote login (SSH)"), _("Sign in from another computer. Remote login also has to be turned on.")),
+}
+
+
+def called(what):
+    """syncthing -> Syncthing, 8080/tcp -> port 8080 (TCP)"""
+    if what in SERVICES:
+        return SERVICES[what][0]
+    port, _slash, protocol = what.partition("/")
+    return _("port {} ({})").format(port, protocol.upper()) if protocol else what
+
+
+def service_ports(name, seen=()):
+    """[(first, last, protocol)] of one of firewalld's services"""
+    text = read(f"/usr/lib/firewalld/services/{name}.xml") or ""
+    found = []
+    for tag in re.findall(r"<port\s[^>]*>", text):
+        port, protocol = re.search(r'port="([\d-]+)"', tag), re.search(r'protocol="(\w+)"', tag)
+        if port and protocol:
+            first, _dash, last = port[1].partition("-")
+            found.append((int(first), int(last or first), protocol[1]))
+    for other in re.findall(r'<include\s+service="([^"]+)"', text):
+        if other not in seen:
+            found += service_ports(other, (*seen, name))
+    return found
+
+
+def reach(status, protocol, port):
+    """Where the firewall lets others reach a port: "" (nowhere), "home" or "everywhere"."""
+    answer = ""
+    for what, where in openings(status).items():
+        ports, _slash, kind = what.partition("/")
+        first, _dash, last = ports.partition("-")
+        ranges = [(int(first), int(last or first), kind)] if kind else service_ports(what)
+        if any(a <= port <= b and kind == protocol for a, b, kind in ranges):
+            answer = "everywhere" if "everywhere" in (answer, where) else where
+    return answer
+
+
+def lets_all_in(status):
+    """Zones that real networks use and that block nothing."""
+    return [name for name, zone in status["zones"].items() if name not in INSIDE and zone.get("target") == ["ACCEPT"]
+            and (zone.get("interfaces") or name == status["default"])]
 
 
 def firewall():
-    on = firewall_state()
-    if on is None:
-        return Finding(UNKNOWN, _("Couldn't find out whether the firewall is on."), action=GUFW)
-    if not on:
+    status = firewall_status()
+    if status is None:
+        return Finding(UNKNOWN, _("Couldn't find out whether the firewall is on."), action=FIREWALL)
+    if not status["on"]:
         return Finding(LOOK, _("The firewall is off, so other devices on your network can reach programs that are "
-                               "listening."), action=GUFW)
-    policy = re.search(r'^\s*DEFAULT_INPUT_POLICY="?(\w+)', read("/etc/default/ufw") or "", re.M)
-    if not policy:
-        return Finding(UNKNOWN, _("The firewall is on, but its rule for incoming connections couldn't be read."), action=GUFW)
-    if policy[1].upper() == "ACCEPT":
-        return Finding(LOOK, _("The firewall is on, but lets incoming connections in."), action=GUFW, mark="accept")
-    return Finding(GOOD, _("On. It blocks incoming connections, except to ports you've opened yourself."),
-                   [_("Only an administrator can see which ports are open. They're listed in Firewall.")], GUFW)
+                               "listening."), action=FIREWALL)
+    if lets_all_in(status):
+        return Finding(LOOK, _("The firewall is on, but lets everything in on some networks."),
+                       [_("Zone: {}").format(name) for name in lets_all_in(status)], FIREWALL, mark="accept")
+    opened = openings(status)
+    everywhere = sorted((called(w) for w, where in opened.items() if where == "everywhere"), key=str.casefold)
+    home = sorted((called(w) for w, where in opened.items() if where != "everywhere"), key=str.casefold)
+    details = []
+    if everywhere:
+        details.append(_("Open on every network: {}").format(listed(everywhere)))
+    if home:
+        details.append(_("Open on some networks, such as your home network: {}").format(listed(home)))
+    rules = sum(len(z["rich rules"]) + len(z.get("forward-ports", [])) for z in status["zones"].values())
+    if rules:
+        details.append(ngettext("There's also {} detailed rule, set with firewall-cmd.",
+                                "There are also {} detailed rules, set with firewall-cmd.", rules).format(rules))
+    if details:
+        return Finding(NOTE, _("On. It blocks incoming connections, except for what's been opened."), details, FIREWALL)
+    return Finding(GOOD, _("On. It blocks all incoming connections. Nothing has been opened."), action=FIREWALL)
 
 
 PORTS = {22: "SSH", 53: "DNS", 80: _("web server"), 137: _("Windows file sharing"), 138: _("Windows file sharing"),
@@ -247,20 +343,28 @@ def open_ports():
         return Finding(UNKNOWN, _("Couldn't look for programs that are listening."))
     if not found:
         return Finding(GOOD, _("No programs are listening for connections from other devices."))
-    details, seen = [], set()
+    details, seen, reachable = [], set(), set()
+    status = firewall_status()
     for protocol, port, program in found:
         what = program or PORTS.get(port) or _("a system program or another person's")
+        where = reach(status, protocol, port) if status and status["on"] else ""
+        if where:
+            reachable.add(port)
+            what += " – " + (_("open on every network") if where == "everywhere" else _("open on your home network")
+                             if where == "home" else _("open on some networks"))
         if (port, what) not in seen:
             seen.add((port, what))
             details.append(_("Port {} ({}): {}").format(port, protocol.upper(), what))
     count = len({port for _p, port, _n in found})
     text = ngettext("Programs are listening on {} port.", "Programs are listening on {} ports.", count).format(count)
-    on = firewall_state()
-    if on:
-        return Finding(NOTE, text + " " + _("The firewall keeps other devices away from them, unless you opened the port."),
-                       details)
-    return Finding(LOOK, text + " " + (_("The firewall is off, so other devices can reach them.") if on is False else
-                                       _("Couldn't find out whether the firewall protects them.")), details, GUFW,
+    if status and status["on"] and not lets_all_in(status):
+        return Finding(NOTE, text + " " + (
+            ngettext("Other devices can reach {} of them, because it's been opened in the firewall.",
+                     "Other devices can reach {} of them, because they've been opened in the firewall.",
+                     len(reachable)).format(len(reachable)) if reachable else
+            _("The firewall keeps other devices away from them.")), details)
+    return Finding(LOOK, text + " " + (_("The firewall doesn't protect them, so other devices can reach them.") if status else
+                                       _("Couldn't find out whether the firewall protects them.")), details, FIREWALL,
                    mark=",".join(map(str, sorted({port for _p, port, _n in found}))))
 
 
@@ -268,6 +372,9 @@ def remote_login():
     on = unit_on("sshd.service", "sshd.socket")
     if on is None:
         return Finding(UNKNOWN, _("Couldn't find out whether remote login (SSH) is on."))
+    status = firewall_status()
+    if on and status and status["on"] and not lets_all_in(status) and not reach(status, "tcp", 22):
+        return Finding(NOTE, _("On, but the firewall doesn't let anyone reach it."), action=FIREWALL)
     if on:
         return Finding(LOOK, _("On. Someone who can reach this computer and knows a password can sign in from elsewhere."),
                        [_("Turning it off ends any connections that are open.")],
@@ -335,6 +442,10 @@ def secure_boot():
             return Finding(LOOK, _("Off, so a changed system could be started without anyone noticing."),
                            [_("Turn it on in your computer's own settings (UEFI). They open with a key that's shown when "
                               "it starts, often F2, F12 or Delete. IndomitusOS works with it on.")])
+    # Other settings are there, but not this one: some computers, and many
+    # virtual machines, start the newer way without having Secure Boot.
+    if files("/sys/firmware/efi/efivars/Boot*") and not files("/sys/firmware/efi/efivars/SecureBoot-*"):
+        return Finding(NOTE, _("Not available. This computer doesn't offer it."))
     return Finding(UNKNOWN, _("Couldn't find out whether Secure Boot is on."))
 
 

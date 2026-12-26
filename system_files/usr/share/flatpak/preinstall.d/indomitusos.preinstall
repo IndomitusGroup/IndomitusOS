@@ -26,8 +26,8 @@ Branch=stable
 IsRuntime=false
 
 # Warpinator: send and receive files across the local network. Linux Mint
-# publishes it on Flathub; Fedora doesn't package it. To receive files, allow
-# the "Warpinator" profile in Gufw (/etc/ufw/applications.d/warpinator).
+# publishes it on Flathub; Fedora doesn't package it. To receive files, open
+# Warpinator on Guardroom's Firewall page.
 [Flatpak Preinstall org.x.Warpinator]
 Branch=stable
 IsRuntime=false

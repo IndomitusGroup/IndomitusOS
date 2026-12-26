@@ -31,7 +31,7 @@ cp -avf /ctx/system_files/. /
 # Apps that Fedora's Cinnamon desktop group (or the base image) brings in
 # but IndomitusOS doesn't ship. Add a package name here to drop it.
 #   dnfdragora: a traditional package manager GUI; useless on an image system
-#   firewall-config: firewalld's settings app; IndomitusOS uses ufw + Gufw
+#   firewall-config: firewalld's complicated settings app; Guardroom has a simple Firewall page
 #   gnome-software: Armory is the app store here
 #   PackageKit-command-not-found: offers to install packages, which can't work
 #     on an image system; indomitusos-boxes has its own hint for this
@@ -128,7 +128,7 @@ dnf5 -y install "${XAPPS[@]}"
 rpm -q "${XAPPS[@]}"
 
 # Apps that Fedora doesn't package, built by IndomitusOS from source
-# (build_files/packages/): Xviewer, Pix, Gufw, Mint's Calendar (clockenstein)
+# (build_files/packages/): Xviewer, Pix, Mint's Calendar (clockenstein)
 # with the three Python libraries it needs, Web Apps (webapp-manager), Bulky,
 # Thingy, Sticky, Xepub, Superlight and Unfold. Development and debug packages
 # are left out.
@@ -143,7 +143,7 @@ done
 shopt -u nullglob
 test ${#LOCAL_RPMS[@]} -gt 0
 dnf5 -y install "${LOCAL_RPMS[@]}"
-rpm -q xviewer pix gufw clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme \
+rpm -q xviewer pix clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme \
     webapp-manager bulky thingy sticky xepub superlight unfold indomitusos-backgrounds \
     hardened_malloc indomitusos-hardening indomitusos-updates indomitusos-boxes indomitusos-armory indomitus-classic-theme \
     indomitusos-logos indomitusos-guardroom
@@ -314,32 +314,11 @@ grep -qx 'org.freedesktop.impl.portal.Secret=oo7-portal;' "${PORTALS}"
 test -f /usr/share/xdg-desktop-portal/portals/oo7-portal.portal
 
 # ---------------------------------------------------------------------------
-# 3a. Firewall: ufw with the Gufw app, as on Linux Mint, in place of
-#     Fedora's firewalld. On by default: incoming connections are refused,
-#     outgoing are allowed. Users open ports in Gufw or with "sudo ufw allow".
+# 3a. Firewall: Fedora's firewalld. On by default: incoming connections are
+#     refused, outgoing are allowed. Guardroom's Firewall page opens things.
 # ---------------------------------------------------------------------------
-# (Gufw itself is built from source and installed with the other local
-# packages in section 2b.)
-dnf5 -y install ufw
-sed -i 's/^DEFAULT_INPUT_POLICY=.*/DEFAULT_INPUT_POLICY="DROP"/' /etc/default/ufw
-sed -i 's/^DEFAULT_OUTPUT_POLICY=.*/DEFAULT_OUTPUT_POLICY="ACCEPT"/' /etc/default/ufw
-sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="DROP"/' /etc/default/ufw
-sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf
-grep -q '^ENABLED=yes' /etc/ufw/ufw.conf
-# No ports open by default. Fedora's ufw lets SSH and mDNS in; this closes
-# them and stops the build if it can't.
-python3 /ctx/scripts/ufw-close-ports.py
-if grep -rq '^### tuple ###' /var/lib/ufw; then
-    echo "ufw still has ports open" >&2
-    exit 1
-fi
-systemctl enable ufw.service
-# Two firewalls managing the same rules would fight, so firewalld stays off.
-# (The preset file in system_files/usr/lib/systemd/system-preset/ keeps
-# systemd from switching it back on at first boot.)
-if systemctl list-unit-files firewalld.service >/dev/null 2>&1; then
-    systemctl disable firewalld.service
-fi
+dnf5 -y install firewalld
+bash /ctx/scripts/firewall.sh /ctx/firewalld
 
 # ---------------------------------------------------------------------------
 # 3b. Firefox: Mozilla's own Flatpak, installed on first boot (see
@@ -671,20 +650,19 @@ echo "Cinnamon calendar backend default: ${gsettings_default:-unknown}"
 # Python bytecode that stays valid on the installed system. The deployed
 # image gives every file in /usr the same fixed timestamp, which makes
 # Python's usual timestamp-checked bytecode look out of date, so Python
-# recompiles on every run (slower, and it prints warnings, such as ufw's,
-# that confuse Gufw). Hash-based bytecode that isn't rechecked is right for
+# recompiles on every run (slower). Hash-based bytecode that isn't rechecked is right for
 # /usr, which never changes outside an image update.
 python3 -m compileall -q -f -j 0 --invalidation-mode unchecked-hash \
     /usr/lib/python3*/site-packages /usr/lib64/python3*/site-packages \
-    /usr/share/gufw /usr/share/clockenstein \
+    /usr/share/clockenstein \
     /usr/lib/webapp-manager /usr/lib/bulky /usr/lib/thingy /usr/lib/sticky >/dev/null || true
 python3 - <<'PYEOF'
 import glob, importlib.util, sys
-import ufw.common
-pyc = importlib.util.cache_from_source(ufw.common.__file__)
+import firewall.functions
+pyc = importlib.util.cache_from_source(firewall.functions.__file__)
 flags = int.from_bytes(open(pyc, "rb").read()[4:8], "little")
 print(f"{pyc}: flags={flags}")
-sys.exit(0 if flags == 1 else "ufw bytecode is not unchecked-hash")
+sys.exit(0 if flags == 1 else "firewalld's bytecode is not unchecked-hash")
 PYEOF
 
 # Nothing installed since may bring the old password keyring back.

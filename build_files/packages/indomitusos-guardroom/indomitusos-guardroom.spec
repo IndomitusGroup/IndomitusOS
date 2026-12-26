@@ -2,7 +2,7 @@
 # to this spec.
 
 Name:           indomitusos-guardroom
-Version:        1.0.0
+Version:        1.1.0
 Release:        1.indomitusos%{?dist}
 Summary:        See how this computer is protected, and what could be better
 License:        GPL-3.0-or-later
@@ -12,6 +12,10 @@ Source1:        checks.py
 Source2:        com.indomitusgroup.Guardroom.desktop
 Source3:        com.indomitusgroup.Guardroom.svg
 Source4:        test_checks.py
+Source5:        firewall_page.py
+Source6:        indomitusos-firewall
+Source7:        com.indomitusgroup.guardroom.policy
+Source8:        com.indomitusgroup.Firewall.desktop
 BuildArch:      noarch
 
 BuildRequires:  desktop-file-utils
@@ -20,6 +24,8 @@ BuildRequires:  python3
 
 Requires:       python3
 Requires:       python3-gobject
+Requires:       firewalld
+Requires:       NetworkManager
 Requires:       gtk3
 Requires:       hicolor-icon-theme
 Requires:       iproute
@@ -35,21 +41,27 @@ Requires:       indomitusos-updates
 Guardroom shows how a computer is protected: updates and their signatures, the
 firewall and listening programs, remote access, Secure Boot, disk encryption,
 logins, SELinux, the virus list, what Flatpak apps can reach and certificates
-that were added. It only reads and reports, without administrator rights.
+that were added. That page only reads and reports, without administrator
+rights. A second page chooses what other devices can reach through the firewall.
 
 %prep
 # Nothing to unpack.
 
 %build
-python3 -c "import ast, sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]" %{SOURCE0} %{SOURCE1}
+python3 -c "import ast, sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]" %{SOURCE0} %{SOURCE1} %{SOURCE5} %{SOURCE6}
 
 %install
 install -Dpm0755 %{SOURCE0} %{buildroot}%{_bindir}/indomitusos-guardroom
 install -Dpm0644 %{SOURCE1} %{buildroot}%{_datadir}/indomitusos-guardroom/checks.py
 install -Dpm0644 %{SOURCE2} %{buildroot}%{_datadir}/applications/com.indomitusgroup.Guardroom.desktop
 install -Dpm0644 %{SOURCE3} %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Guardroom.svg
+install -Dpm0644 %{SOURCE5} %{buildroot}%{_datadir}/indomitusos-guardroom/firewall_page.py
+install -Dpm0755 %{SOURCE6} %{buildroot}%{_libexecdir}/indomitusos-firewall
+install -Dpm0644 %{SOURCE7} %{buildroot}%{_datadir}/polkit-1/actions/com.indomitusgroup.guardroom.policy
+install -Dpm0644 %{SOURCE8} %{buildroot}%{_datadir}/applications/com.indomitusgroup.Firewall.desktop
 
 %check
+desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.Firewall.desktop
 desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.Guardroom.desktop
 PYTHONPATH=%{buildroot}%{_datadir}/indomitusos-guardroom python3 -B %{SOURCE4}
 
@@ -57,9 +69,18 @@ PYTHONPATH=%{buildroot}%{_datadir}/indomitusos-guardroom python3 -B %{SOURCE4}
 %{_bindir}/indomitusos-guardroom
 %dir %{_datadir}/indomitusos-guardroom
 %{_datadir}/indomitusos-guardroom/checks.py
+%{_datadir}/indomitusos-guardroom/firewall_page.py
+%{_libexecdir}/indomitusos-firewall
+%{_datadir}/polkit-1/actions/com.indomitusgroup.guardroom.policy
+%{_datadir}/applications/com.indomitusgroup.Firewall.desktop
 %{_datadir}/applications/com.indomitusgroup.Guardroom.desktop
 %{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Guardroom.svg
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.0-1.indomitusos
+- A Firewall page, for firewalld: what other devices can reach, and from where
+- The overview says exactly what's open, and which programs can be reached
+- Say so when a computer doesn't offer Secure Boot, instead of "couldn't check"
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.0.0-1.indomitusos
 - First version
