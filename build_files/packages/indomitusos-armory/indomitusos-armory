@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -35,11 +36,18 @@ REMOTES = {"flathub": "Flathub", "indomitus": "Indomitus Group", "fedora": "Fedo
 PAGE = 60          # apps shown before "Show more"
 SHOT_HEIGHT = 230
 CHECK_AGAIN = 3600  # seconds before boxes are checked for updates again
+LISTS_LAST = 4 * 3600   # seconds before opening Armory gets Flatpak's app lists again
 SYSTEM_STATUS = "/run/indomitusos/updates.json"
 REPOSITORIES = {"fedora": "Fedora", "debian": "Debian", "ubuntu": "Ubuntu"}
 
 
+# Stands for the version of an app that's part of IndomitusOS itself
+SYSTEM = {"src": "system"}
+
+
 def source_name(offer):
+    if offer is SYSTEM:
+        return "IndomitusOS"
     if offer["src"] == "flatpak":
         return REMOTES.get(offer["remote"], offer["remote"].capitalize())
     return REPOSITORIES[offer["src"]]
@@ -52,23 +60,25 @@ class Installed:
     """Which apps are on this computer, and how they got there."""
 
     def __init__(self):
-        self.flatpaks, self.boxed = {}, {}
-        code, out = boxes.capture(["flatpak", "list", "--app", "--columns=application,installation"], timeout=30)
+        self.flatpaks, self.origins, self.boxed = {}, {}, {}
+        code, out = boxes.capture(["flatpak", "list", "--app", "--columns=application,installation,origin"], timeout=30)
         for line in out.splitlines() if code == 0 else []:
-            app_id, _tab, where = line.partition("\t")
-            self.flatpaks[app_id.strip()] = where.strip() or "system"
+            app_id, where, origin = (part.strip() for part in (line + "\t\t").split("\t")[:3])
+            self.flatpaks[app_id], self.origins[app_id] = where or "system", origin
         for box, app in boxes.installed_apps():
             self.boxed[box, app["package"]] = app
 
     def offer(self, entry):
         """The offer an app was installed from, or None."""
-        for offer in entry.offers:
-            if offer["src"] == "flatpak":
-                if offer["id"] in self.flatpaks:
-                    return offer
-            elif (catalog.BOXES[offer["src"]], offer["pkg"]) in self.boxed:
-                return offer
-        return None
+        here = [o for o in entry.offers if (o["id"] in self.flatpaks if o["src"] == "flatpak" else
+                                            (catalog.BOXES[o["src"]], o["pkg"]) in self.boxed)]
+        # Two Flatpak sources can have the same app.
+        return next((o for o in here if o["src"] != "flatpak" or self.origins[o["id"]] in ("", o["remote"])),
+                    here[0] if here else None)
+
+    def current(self, entry):
+        """What opens now: the offer it was installed from, SYSTEM, or None."""
+        return self.offer(entry) or (SYSTEM if self.built_in(entry) else None)
 
     @staticmethod
     def built_in(entry):
@@ -90,9 +100,9 @@ class Installed:
         return name
 
 
-def install(offer, log):
+def install(offer, log, replace=False):
     if offer["src"] == "flatpak":
-        flatpaks.install(offer["remote"], offer["id"], log, _("It didn't install. The details show what went wrong."))
+        flatpaks.install(offer["remote"], offer["id"], log, _("It didn't install. The details show what went wrong."), replace)
     elif not boxes.install_package(catalog.BOXES[offer["src"]], offer["pkg"], log)["launchers"]:
         raise boxes.BoxError(_("It's installed, but couldn't be added to the menu. The details show why."))
 
@@ -101,8 +111,71 @@ def remove(offer, log):
     if offer["src"] == "flatpak":
         flatpaks.remove(offer["id"], Installed().flatpaks.get(offer["id"], "system"), log,
                         _("It couldn't be removed. The details show what went wrong."))
+        for path in glob.glob(os.path.join(boxes.BIN_DIR, "*")):    # see take_command()
+            if instead_of_system(path) == offer["id"]:
+                os.unlink(path)
     else:
         boxes.remove_app(catalog.BOXES[offer["src"]], offer["pkg"], log)
+
+
+def switch(old, new, log):
+    """Have an app from another source. The old one goes once the new one is
+    there, so there's always one that works."""
+    if new is SYSTEM:
+        remove(old, log)
+        return
+    same = old["src"] == new["src"] == "flatpak" and old["id"] == new["id"]
+    install(new, log, replace=same)
+    if old is SYSTEM:
+        take_command(new)
+    elif not same:
+        log(f"Removing the one from {source_name(old)}")
+        try:
+            remove(old, log)
+        except boxes.BoxError as e:
+            raise boxes.BoxError(_("The new one is installed, but the old one couldn't be removed. The details show why.")) from e
+        if new["src"] != "flatpak":     # its commands couldn't be added while the old one had them
+            box = catalog.BOXES[new["src"]]
+            boxes.export_package(box, boxes.recipes()[box]["kind"], new["pkg"], lambda _line: None)
+
+
+MADE_HERE = "# Made by Armory for "
+
+
+def take_command(offer):
+    """In a terminal, the system's command would still open the system's
+    version. Make it open the Flatpak that was chosen instead."""
+    if offer["src"] != "flatpak":
+        return
+    try:
+        with open(os.path.join(SYSTEM_APPS, offer["id"] + ".desktop"), encoding="utf-8") as f:
+            program = re.search(r"^Exec=([\w.+-]+)( |$)", f.read(), re.M)
+    except OSError:
+        return      # it isn't the same app to the menu either
+    mine = os.path.join(boxes.BIN_DIR, program[1]) if program else ""
+    if not program or not os.path.exists(f"/usr/bin/{program[1]}") or os.path.lexists(mine):
+        return
+    os.makedirs(boxes.BIN_DIR, exist_ok=True)
+    with open(mine, "w", encoding="utf-8") as f:
+        f.write(f"""#!/bin/sh
+{MADE_HERE}{offer['id']}: opens the Flatpak, or the system's own without it.
+for folder in /var/lib/flatpak "${{HOME}}/.local/share/flatpak"; do
+    app="${{folder}}/exports/bin/{offer['id']}"
+    [ -x "${{app}}" ] && exec "${{app}}" "$@"
+done
+exec /usr/bin/{program[1]} "$@"
+""")
+    os.chmod(mine, 0o755)
+
+
+def instead_of_system(path):
+    """The Flatpak that a command from take_command() opens, or None."""
+    try:
+        with open(path, errors="replace", encoding="utf-8") as f:
+            found = re.search(f"^{MADE_HERE}([\\w.-]+):", f.read(300), re.M)
+    except OSError:
+        return None
+    return found[1] if found else None
 
 
 # ---------------------------------------------------------------------------
@@ -188,6 +261,11 @@ def command_line(args):
         for entry in apps.search(" ".join(args[1:]))[:15]:
             print(f"{entry.name}  [{', '.join(source_name(o) for o in entry.offers)}]  {entry.summary}")
         return 0
+    if args[0] == "--refresh":
+        reached, new = catalog.refresh_flatpaks()
+        print("Couldn't get the newest app lists. Check your internet connection." if not reached else
+              "Got new app lists." if new else "The app lists are up to date.")
+        return 0 if reached else 1
     if args[0] == "--install" and len(args) == 3:
         source, name = args[1:]
         offer = next((o for e in apps.entries for o in e.offers if o["src"] == source
@@ -201,7 +279,7 @@ def command_line(args):
             print(e, file=sys.stderr)
             return 1
         return 0
-    print("Usage: indomitusos-armory [--updates | --stats | --search WORDS | --install SOURCE NAME]\n"
+    print("Usage: indomitusos-armory [--updates | --refresh | --stats | --search WORDS | --install SOURCE NAME]\n"
           "SOURCE is flatpak, fedora, debian or ubuntu.")
     return 0 if args[0] in ("-h", "--help") else 2
 
@@ -263,11 +341,12 @@ class Work(boxes.Job):
     """An install, a removal or an update. target is the app's catalog entry,
     or an Update."""
 
-    def __init__(self, target, offer, action, changed):
+    def __init__(self, target, offer, action, changed, old=None):
         super().__init__(on_line=lambda _line: self.tell(), on_progress=self.tell)
         self.entry = target.entry if isinstance(target, Update) else target
         self.key = self.entry or target.key
         self.target, self.offer, self.action, self.name = target, offer, action, target.name
+        self.old = old          # for a switch: where it came from until now
         self.state, self.error = "waiting", None
         self.changed, self.told = changed, False
 
@@ -285,6 +364,8 @@ class Work(boxes.Job):
     def run(self):
         if self.action == "update":
             self.target.run(self)
+        elif self.action == "switch":
+            switch(self.old, self.offer, self)
         else:
             (install if self.action == "install" else remove)(self.offer, self)
 
@@ -299,7 +380,7 @@ class Work(boxes.Job):
         percent = f" {round(self.fraction * 100)}%" if self.fraction else ""
         if self.phase == "download":
             return _("Downloading…") + percent
-        if self.action == "remove":
+        if self.phase == "remove" or self.action == "remove":
             return _("Removing…")
         return (_("Updating…") if self.action == "update" else _("Installing…")) + percent
 
@@ -320,8 +401,8 @@ class Jobs:
         job = self.by_key.get(key)
         return job if job and job.state in ("waiting", "working") else None
 
-    def add(self, target, offer, action):
-        job = Work(target, offer, action, self.changed)
+    def add(self, target, offer, action, old=None):
+        job = Work(target, offer, action, self.changed, old)
         if self.busy(job.key):
             return
         self.by_key[job.key] = job
@@ -430,6 +511,7 @@ class Window(Gtk.ApplicationWindow):
         self.updates, self.unchecked, self.looking, self.update_rows = None, [], False, {}
         self.log_view = self.log_lines = None
         self.wanted = None      # an app to show once the catalog is open
+        self.fresh = None       # a newer catalog, not in use yet
 
         css = Gtk.CssProvider()
         css.load_from_data(CSS)
@@ -446,6 +528,14 @@ class Window(Gtk.ApplicationWindow):
         self.search.connect("changed", self.on_search_changed)
         self.search.connect("stop-search", lambda _e: self.search.set_text(""))
         bar.set_custom_title(self.search)
+        self.again = Gtk.Button(tooltip_text=_("Look for new apps and updates"), sensitive=False)
+        self.again.get_accessible().set_name(_("Look for new apps and updates"))
+        self.again_icon = Gtk.Stack()
+        self.again_icon.add_named(Gtk.Image.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.BUTTON), "idle")
+        self.again_icon.add_named(Gtk.Spinner(), "busy")
+        self.again.add(self.again_icon)
+        self.again.connect("clicked", self.on_refresh)
+        bar.pack_end(self.again)
         self.set_titlebar(bar)
 
         body = Gtk.Box()
@@ -523,6 +613,7 @@ class Window(Gtk.ApplicationWindow):
             self.waiting.set_text(_("The catalog couldn't be opened."))
             return
         self.catalog, self.installed, remotes = result
+        self.again.set_sensitive(True)
         self.show_list()
         self.look_for_updates()
         if self.wanted:
@@ -534,16 +625,56 @@ class Window(Gtk.ApplicationWindow):
         if "flathub" not in remotes and not getattr(self, "asked", False):
             # Flatpak hasn't fetched its list yet (a new system, or offline).
             self.asked = True
-            self.in_background(lambda: catalog.refresh_flatpaks() or self.load(), self.reloaded)
-        else:
-            newest = max((os.lstat(folder).st_mtime for _r, folder in catalog.flatpak_catalogs()), default=0)
-            if newest < time.time() - 86400:   # used the next time this opens
-                self.in_background(catalog.refresh_flatpaks, lambda _r: None)
+            self.refresh()
+        elif min(catalog.flatpaks_checked().values(), default=0) < time.time() - LISTS_LAST:
+            self.refresh()
 
-    def reloaded(self, result):
-        if result and result[2] and not self.jobs.pending and self.entry is None:
-            self.catalog, self.installed, _remotes = result
-            self.show_list()
+    def on_refresh(self, _button=None):
+        if self.again.get_sensitive():
+            self.refresh(asked=True)
+
+    def refresh(self, asked=False):
+        """Get the newest app lists and show what's in them."""
+        self.again.set_sensitive(False)
+        self.again_icon.get_child_by_name("busy").start()
+        self.again_icon.set_visible_child_name("busy")
+
+        def work():
+            reached, new = catalog.refresh_flatpaks()
+            return reached, self.load() if new or asked else None
+
+        def done(result):
+            self.again.set_sensitive(True)
+            self.again_icon.get_child_by_name("busy").stop()
+            self.again_icon.set_visible_child_name("idle")
+            reached, found = result or (False, None)
+            if found:
+                self.fresh = found
+                self.use_fresh(now=asked)
+            if asked and not reached:
+                dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.INFO,
+                                           buttons=Gtk.ButtonsType.CLOSE, text=_("Couldn't get the newest app lists"),
+                                           secondary_text=_("Check your internet connection and try again."))
+                dialog.connect("response", lambda d, _r: d.destroy())
+                dialog.show()
+            elif asked:
+                self.look_for_updates(in_boxes=1 if self.view[0] == "updates" else 0)
+        self.in_background(work, done)
+
+    def use_fresh(self, now=False):
+        """Change to the newer catalog, once nothing is being installed. An
+        app's open page stays as it is, unless the person asked (now)."""
+        if not self.fresh or self.jobs.pending or (self.entry is not None and not now):
+            return
+        (self.catalog, self.installed, _remotes), self.fresh = self.fresh, None
+        open_page, position = self.entry, self.list_scroll.get_vadjustment().get_value()
+        self.show_list()
+        entry = self.catalog.by_id.get(open_page.id.casefold()) if open_page else None
+        if entry:
+            self.show_app(entry)
+            self.list_position = position
+        elif not open_page:
+            GLib.idle_add(lambda: self.list_scroll.get_vadjustment().set_value(position) and False)
 
     # -- Moving around ------------------------------------------------------
     def on_side(self, _list, row):
@@ -579,6 +710,7 @@ class Window(Gtk.ApplicationWindow):
             self.stack.set_visible_child_name("list")
             self.list_scroll.get_vadjustment().set_value(position)
             self.refresh_cards()
+            self.use_fresh()
 
     def on_key(self, _window, event):
         if event.keyval == Gdk.KEY_Left and event.state & Gdk.ModifierType.MOD1_MASK:
@@ -586,6 +718,9 @@ class Window(Gtk.ApplicationWindow):
             return True
         if event.keyval == Gdk.KEY_f and event.state & Gdk.ModifierType.CONTROL_MASK:
             self.search.grab_focus()
+            return True
+        if event.keyval == Gdk.KEY_F5 or event.keyval == Gdk.KEY_r and event.state & Gdk.ModifierType.CONTROL_MASK:
+            self.on_refresh()
             return True
         # Start typing anywhere to search.
         focused = self.get_focus()
@@ -851,7 +986,8 @@ class Window(Gtk.ApplicationWindow):
     def show_app(self, entry):
         self.list_position = self.list_scroll.get_vadjustment().get_value()
         self.entry = entry
-        self.choice = self.installed.offer(entry) or entry.offers[0]
+        self.choice = self.installed.current(entry) or entry.offers[0]
+        self.sources = ([SYSTEM] if self.installed.built_in(entry) else []) + entry.offers
         self.back.set_sensitive(True)
         box = self.app_box
         for child in box.get_children():
@@ -903,10 +1039,10 @@ class Window(Gtk.ApplicationWindow):
         line = Gtk.Box(spacing=10)
         line.pack_start(label(_("Where it comes from"), wrap=False), False, False, 0)
         picker = Gtk.ComboBoxText()
-        for number, offer in enumerate(entry.offers):
-            best = " " + _("(recommended)") if number == 0 and len(entry.offers) > 1 else ""
+        for number, offer in enumerate(self.sources):
+            best = " " + _("(recommended)") if number == 0 and len(self.sources) > 1 and offer is not SYSTEM else ""
             picker.append(str(number), source_name(offer) + best)
-        picker.set_active(next(i for i, o in enumerate(entry.offers) if o is self.choice))
+        picker.set_active(next(i for i, o in enumerate(self.sources) if o is self.choice))
         picker.connect("changed", self.on_source)
         self.picker = picker
         line.pack_start(picker, False, False, 0)
@@ -983,12 +1119,27 @@ class Window(Gtk.ApplicationWindow):
         self.pictures.load(url, show)
 
     def on_source(self, picker):
-        self.choice = self.entry.offers[int(picker.get_active_id())]
+        self.choice = self.sources[int(picker.get_active_id())]
         self.refresh_app()
+
+    def about_switching(self, old, new):
+        """What happens when the app comes from another source, in plain words."""
+        if new is SYSTEM:
+            text = _("Goes back to the version that's part of IndomitusOS, and removes the one from {}.").format(source_name(old))
+        elif old is SYSTEM and new["src"] == "flatpak" and os.path.exists(os.path.join(SYSTEM_APPS, new["id"] + ".desktop")):
+            text = _("The menu will open this one. The version that's part of IndomitusOS can't be removed, but it's out of "
+                     "the way, and you can go back to it here.")
+        elif old is SYSTEM:
+            text = _("The version that's part of IndomitusOS can't be removed, so there will be two in the menu.")
+        else:
+            text = _("The one from {} is removed once this one is installed.").format(source_name(old))
+        return text + " " + _("Your files stay, but the app may start with new settings.")
 
     def about_source(self, offer):
         """What choosing this source means, in plain words."""
         text = []
+        if offer is SYSTEM:
+            return _("It's part of the system and updated with it, which takes a restart.")
         if offer["src"] == "flatpak":
             if offer.get("verified"):
                 text.append(_("A Flatpak from {}, published by the app's own developer.").format(source_name(offer)))
@@ -1021,6 +1172,8 @@ class Window(Gtk.ApplicationWindow):
         entry, choice = self.entry, self.choice
         job, have = self.jobs.get(entry), self.installed.offer(entry)
         built_in = None if have else self.installed.built_in(entry)
+        current = self.installed.current(entry)
+        switching = current is not None and choice is not current
         for child in self.buttons.get_children():
             child.destroy()
 
@@ -1037,6 +1190,11 @@ class Window(Gtk.ApplicationWindow):
         if busy:
             self.busy_button = button(job.status(), lambda _b: None)
             self.busy_button.set_sensitive(False)
+        elif switching:
+            button(_("Switch to this one"), lambda _b: self.jobs.add(entry, choice, "switch", current), main=True)
+            launcher = self.installed.launcher(have) if have else built_in
+            if launcher:
+                button(_("Open"), lambda _b: self.open_app(launcher, have))
         elif have:
             waiting = self.update_for(have)
             if waiting and waiting.box:
@@ -1052,12 +1210,11 @@ class Window(Gtk.ApplicationWindow):
         else:
             button(_("Install"), lambda _b: self.jobs.add(entry, self.choice, "install"), main=True)
         self.buttons.show_all()
-        self.picker.set_sensitive(not busy and not have)
-        self.source_box.set_visible(not built_in)
+        self.picker.set_sensitive(not busy and len(self.sources) > 1)
 
         text = ""
         if busy:
-            if job.action == "install" and job.offer["src"] != "flatpak" \
+            if job.action in ("install", "switch") and job.offer is not SYSTEM and job.offer["src"] != "flatpak" \
                     and not self.has_box(catalog.BOXES[job.offer["src"]]):
                 text = _("This is your first app from {}, so its box is being set up too. That takes a few minutes and "
                          "only happens once. You can keep browsing.").format(source_name(job.offer))
@@ -1067,8 +1224,10 @@ class Window(Gtk.ApplicationWindow):
                 text = _("You can keep browsing, or close this window. It carries on in the background.")
         elif job and job.error:
             text = job.error
+        elif switching:
+            text = self.about_switching(current, choice)
         elif built_in:
-            text = _("This app is part of IndomitusOS and is updated with it.")
+            text = _("This app is part of IndomitusOS.")
         self.status_text.set_text(text)
         self.status_text.show()
         self.progress_line.set_visible(bool(busy))
@@ -1087,8 +1246,8 @@ class Window(Gtk.ApplicationWindow):
             self.log_lines, self.log_shown = job, 0
             self.log_view.get_buffer().set_text("")
             self.show_log(job)
-        self.source_text.set_text(self.about_source(have or choice))
-        self.show_facts(have or choice)
+        self.source_text.set_text(self.about_source(choice))
+        self.show_facts(choice)
 
     def refresh_progress(self, job):
         self.show_progress(self.progress, job)
@@ -1129,6 +1288,10 @@ class Window(Gtk.ApplicationWindow):
     def show_facts(self, offer):
         for child in self.facts.get_children():
             child.destroy()
+        if offer is SYSTEM:
+            name = self.installed.built_in(self.entry) or ""
+            code, version = boxes.capture(["rpm", "-qf", "--qf", "%{VERSION}", os.path.join(SYSTEM_APPS, name)], timeout=10)
+            offer = {"ver": version if code == 0 else "", "lic": self.entry.lic, "id": name.removesuffix(".desktop")}
         size = offer.get("size")
         rows = [(_("Version"), offer["ver"]), (_("Size"), GLib.format_size(size * 1024) if size else ""),
                 (_("License"), offer["lic"]), (_("Package"), offer.get("pkg") or offer["id"]),
@@ -1210,10 +1373,14 @@ class Window(Gtk.ApplicationWindow):
             self.count_updates()
         self.refresh_cards()
         if job.entry and self.entry is job.entry:
-            self.choice = self.installed.offer(job.entry) or self.choice
-            self.refresh_app()
+            self.choice = self.installed.current(job.entry) or self.choice
+            if self.picker.get_active_id() == str(self.sources.index(self.choice)):
+                self.refresh_app()
+            else:
+                self.picker.set_active(self.sources.index(self.choice))     # this does, too
         elif self.entry is None and self.view[0] in ("installed", "updates"):
             self.show_list()
+        self.use_fresh()
         # Several updates are one piece of news.
         if not self.is_active() and not job.state == "cancelled" and not (
                 job.action == "update" and finished and self.jobs.pending):
@@ -1222,7 +1389,7 @@ class Window(Gtk.ApplicationWindow):
                 title, text = _("{} needs a look").format(job.name), job.error
             elif job.action == "update":
                 title = _("Your apps are up to date") if not self.updates else _("{} is up to date").format(job.name)
-            elif job.action == "install":
+            elif job.action in ("install", "switch") and job.offer is not SYSTEM:
                 title, text = _("{} is ready").format(job.name), _("It's in the menu.")
             else:
                 title = _("{} was removed").format(job.name)
@@ -1260,7 +1427,7 @@ class Window(Gtk.ApplicationWindow):
         entry = self.catalog.by_id.get(name.casefold())
         if entry:
             self.show_app(entry)
-            offer = next((i for i, o in enumerate(entry.offers) if o["src"] == "flatpak" and o["id"] == name), None)
+            offer = next((i for i, o in enumerate(self.sources) if o["src"] == "flatpak" and o["id"] == name), None)
             if offer is not None and self.picker.get_sensitive():
                 self.picker.set_active(offer)
             return

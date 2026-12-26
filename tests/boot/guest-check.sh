@@ -270,9 +270,14 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
     while IFS= read -r -d '' line; do
         [[ "${line}" == [A-Za-z_]*=* ]] && SESSION+=("${line}")
     done < <(cat "/proc/$(pgrep -u tester -o '^(csd-|nemo-desktop)')/environ" 2>/dev/null)
+    if grep -qs indomitusos-file-dialogs "/proc/$(pgrep -u tester -o nemo-desktop)/maps"; then
+        pass "apps load the module for quiet Save dialogs"
+    else
+        warn "apps don't load the module for quiet Save dialogs (GTK3_MODULES: $(printf '%s\n' "${SESSION[@]}" | grep '^GTK3_MODULES=' || echo not set))"
+    fi
     BROKEN=()
     TRIED=0
-    for app in pix xed xreader xviewer nemo velocitty indiedit superlight clockenstein-calendar bulky \
+    for app in pix xed xreader xviewer nemo velocitty superlight clockenstein-calendar bulky \
             sticky thingy unfold xepub webapp-manager clockenstein-clocks cinnamon-settings \
             indomitusos-welcome indomitusos-armory indomitusos-app-boxes indomitusos-guardroom; do
         if ! command -v "${app}" >/dev/null; then BROKEN+=("${app} (not installed)"); continue; fi
@@ -383,6 +388,14 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
         fi
     done
     say "NOTE free disk space: $(df -h --output=avail /var | tail -n 1)"
+    # Something installed in a box's own terminal works when it's typed
+    if OUT="$(as_tester distrobox enter --no-tty --name ubuntu-apps -- sudo apt-get install -y -q figlet &&
+            as_tester script -qec "bash -ic 'figlet -v'" /dev/null)" && grep -q 'FIGlet Copyright' <<< "${OUT}" \
+            && as_tester "${HOME_DIR}/.local/bin/figlet" -v | grep -q 'FIGlet Copyright'; then
+        pass "typing a command that's only in a box runs it there"
+    else
+        warn "typing a command that's only in a box doesn't run it: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
+    fi
     # A downloaded package goes into a box of its own, and comes back when
     # that box is made again.
     if OUT="$(as_tester distrobox enter --no-tty --name ubuntu-apps -- sh -c 'cd ~ && apt-get download cowsay' &&
@@ -485,6 +498,19 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
         pass "Flatpak apps can use the Indomitus Classic theme"
     else
         warn "Flatpak apps can't see the Indomitus Classic theme"
+    fi
+    # So is indiEdit, from our own repository. The command in /usr/bin opens it.
+    for _ in $(seq 60); do
+        flatpak info --system com.indomitusgroup.indiedit >/dev/null 2>&1 && break
+        sleep 5
+    done
+    timeout --kill-after=3 15 runuser -u tester -- env -i "${SESSION[@]}" indiedit /etc/os-release \
+        >/tmp/app.log 2>&1 </dev/null
+    code=$?
+    if [[ ${code} -eq 124 || ${code} -eq 137 || ${code} -eq 0 ]]; then
+        pass "indiEdit installed on first boot and opens ($(flatpak info --system com.indomitusgroup.indiedit | sed -n 's/^ *Version: *//p'))"
+    else
+        warn "indiEdit isn't installed or doesn't open (exit ${code}: $(grep -v '^$' /tmp/app.log | tail -n 1 | cut -c1-200))"
     fi
     if docker --version 2>/dev/null | grep -qi podman; then
         pass "the docker command runs Podman"

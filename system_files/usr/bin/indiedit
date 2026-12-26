@@ -1,0 +1,10 @@
+#!/bin/sh
+# indiEdit is a Flatpak that installs on first boot. This makes "indiedit FILE"
+# open it from a terminal, scripts and other programs.
+app=com.indomitusgroup.indiedit
+for folder in "${XDG_DATA_HOME:-${HOME}/.local/share}/flatpak" /var/lib/flatpak; do
+    [ -x "${folder}/exports/bin/${app}" ] && exec "${folder}/exports/bin/${app}" "$@"
+done
+echo "indiEdit isn't installed yet. It installs by itself after a start with an internet connection." >&2
+echo "To get it now: flatpak install indomitus ${app}" >&2
+exit 127

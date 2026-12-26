@@ -3,7 +3,7 @@
 # Containerfile makes it with build-catalog.py in every image build.
 
 Name:           indomitusos-armory
-Version:        0.3.0
+Version:        0.4.0
 Release:        1.indomitusos%{?dist}
 Summary:        Find and install apps from Flathub, Fedora, Debian and Ubuntu
 License:        GPL-3.0-or-later
@@ -60,6 +60,13 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.Ar
 %{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Armory.svg
 
 %changelog
+* Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 0.4.0-1.indomitusos
+- A button (and F5) that looks for new apps and updates right away
+- App lists are looked at every four hours instead of daily, and new apps show
+  up without opening Armory again
+- Change where an installed app comes from, also for apps that are part of
+  IndomitusOS
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 0.3.0-1.indomitusos
 - Updates page for Flatpaks and app boxes
 - Real progress while installing, and a way to cancel

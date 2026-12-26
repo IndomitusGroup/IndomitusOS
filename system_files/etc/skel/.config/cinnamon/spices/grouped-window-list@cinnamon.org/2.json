@@ -9,7 +9,7 @@
             "org.libreoffice.LibreOffice.calc.desktop:flatpak",
             "xreader.desktop",
             "pix.desktop",
-            "com.indomitusgroup.indiedit.desktop",
+            "com.indomitusgroup.indiedit.desktop:flatpak",
             "org.x.velocitty.desktop",
             "com.indomitusgroup.Armory.desktop",
             "cinnamon-settings.desktop",

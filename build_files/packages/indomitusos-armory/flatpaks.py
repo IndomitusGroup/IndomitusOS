@@ -109,8 +109,10 @@ def _run(where, log, prepare, wrong):
         job.progress(1, can_cancel=False)
 
 
-def install(remote, app_id, log, wrong):
+def install(remote, app_id, log, wrong, replace=False):
+    """replace: also if it's installed already, from another source"""
     def prepare(transaction, _place):
+        transaction.set_reinstall(replace)
         try:
             transaction.add_install(remote, _app_ref(app_id), None)
         except GLib.Error as e:

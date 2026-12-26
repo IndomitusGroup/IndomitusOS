@@ -42,6 +42,13 @@ ASIDE = "-before-rebuild"
 # Exported commands put away because the system has its own (see tidy_exports)
 SET_ASIDE = os.path.join(STATE_DIR, "set-aside")
 SYSTEM_BIN = ("/usr/local/bin", "/usr/bin", "/usr/local/sbin", "/usr/sbin")
+# Commands that work outside their box without coming from a package that was
+# installed through this program: {command: box}. See bring().
+COMMANDS = os.path.join(STATE_DIR, "commands.json")
+# These work on the box they're in, so taking one out of it would mislead: it
+# would seem to work on the system. pip belongs to the Python it comes with.
+STAYS = re.compile(r"(apt|debconf|pacman|dnf|yum|zypper|apk|snap|flatpak|distrobox|podman|docker|systemctl|service|host-spawn"
+                   r"|dpkg-(query|reconfigure|divert|statoverride|trigger))(-.*)?|dpkg|rpm|pip[\d.]*|sudo|su")
 
 
 class BoxError(Exception):
@@ -424,6 +431,7 @@ def make_box(name, log):
     add_graphics(name, log)
     if not recipe.get("quiet"):
         write_terminal_entry(name)
+    bring_all(name, log)
 
 
 def discard(name):
@@ -476,6 +484,8 @@ def delete_box(box, log=print):
     with lock(box, log=log):
         for package in list(load_json(APPS_FILE, {}).get(box, {})):
             forget_app(box, package)
+        for command in [c for c, b in load_json(COMMANDS, {}).items() if b == box]:
+            send_back(command)
         if stream(["distrobox", "rm", "--force", box], log) != 0 and exists(box):
             raise BoxError(f"{title(box)} couldn't be deleted.")
         if os.path.exists(terminal_entry(box)):
@@ -790,6 +800,167 @@ def install_package(box, package, log=print, asked=""):
         return export_package(box, kind, package, log, asked)
 
 
+# ---------------------------------------------------------------------------
+# Commands: typed in any terminal, run in the box that has them
+# ---------------------------------------------------------------------------
+# Where a program is in a box, read from where Podman keeps the box's files. That
+# starts nothing and takes no time. A file can be in any of the box's layers, the
+# last changes first; one that was deleted has a mark in its place. Arguments: how
+# many boxes, each one's name and layers, and then the commands.
+LOOK = r"""
+count=$1; shift; boxes=
+while [ "$count" -gt 0 ]; do boxes="$boxes$1 $2
+"; shift 2; count=$((count - 1)); done
+printf %s "$boxes" | while read -r box layers; do
+    for command; do
+        for place in usr/local/bin usr/bin usr/games; do
+            IFS=:
+            for layer in $layers; do
+                file="$layer/$place/$command"
+                if [ -L "$file" ] || { [ -f "$file" ] && [ -x "$file" ]; }; then
+                    printf '=%s %s %s\n' "$box" "$command" "/$place/$command"; break 2
+                fi
+                [ -e "$file" ] && break
+            done
+        done
+        unset IFS
+    done
+done"""
+
+
+def look(commands):
+    """{box: {command: its full name in there}} for every box, even one that's
+    being rebuilt, or None if Podman didn't say."""
+    code, out = capture(["podman", "ps", "--all", "--quiet", "--filter", "label=manager=distrobox"], timeout=30)
+    if code != 0:
+        return None
+    code, out = capture(["podman", "inspect", "--type=container", *out.split()], timeout=30) if out.split() else (0, "[]")
+    try:
+        found = json.loads(out) if code == 0 else None
+    except ValueError:
+        found = None
+    if found is None:
+        return None
+    where = {c["Name"]: (c.get("GraphDriver") or {}).get("Data") or {} for c in found}
+    folders = [arg for name, data in where.items() for arg in
+               (name, ":".join(filter(None, (data.get("UpperDir"), data.get("LowerDir")))))]
+    # The files belong to the boxes' own users, which only Podman can become.
+    code, out = capture(["podman", "unshare", "sh", "-c", LOOK, "sh", str(len(where)), *folders, *commands], timeout=60)
+    if code != 0:
+        return None
+    result = {name: {} for name in where}
+    for box, command, path in (line[1:].split() for line in out.splitlines() if re.fullmatch(r"=\S+ \S+ \S+", line)):
+        result[box][command] = path
+    return result
+
+
+def having(command):
+    """[(box, path)] of the boxes with this command, the likeliest first."""
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._+-]*", command) or STAYS.fullmatch(command):
+        return []
+    made_for = [n for n, r in recipes().items() if command in r.get("commands", [])]
+    found = [(box, has[command]) for box, has in (look([command]) or {}).items()
+             if command in has and not box.endswith(ASIDE)]
+    return sorted(found, key=lambda f: (f[0] not in made_for, f[0] not in recipes(), f[0]))
+
+
+def write_command(box, path):
+    """Make a command in BIN_DIR that runs the box's one.
+
+    Like distrobox-export's, with one difference: in another box it runs that
+    box's own command, if there is one. All boxes share BIN_DIR, and gcc in one
+    box shouldn't turn into the gcc of another."""
+    mine = os.path.join(BIN_DIR, os.path.basename(path))
+    name = shlex.quote(os.path.basename(path))
+    os.makedirs(BIN_DIR, exist_ok=True)
+    with open(mine + ".new", "w") as f:
+        f.write(f"""#!/bin/sh
+# distrobox_binary
+# name: {box}
+# Runs {os.path.basename(path)} in the app box "{box}". See: indomitusos-box commands
+if [ -z "${{CONTAINER_ID}}" ]; then
+    exec distrobox-enter -n {shlex.quote(box)} -- {shlex.quote(path)} "$@"
+elif [ "${{CONTAINER_ID}}" = {shlex.quote(box)} ]; then
+    exec {shlex.quote(path)} "$@"
+fi
+for folder in /usr/local/bin /usr/bin /bin /usr/games; do
+    [ -x "${{folder}}"/{name} ] && exec "${{folder}}"/{name} "$@"
+done
+exec distrobox-host-exec {shlex.quote(mine)} "$@"
+""")
+    os.chmod(mine + ".new", 0o755)
+    os.replace(mine + ".new", mine)
+    return mine
+
+
+def in_the_way(command, box):
+    """Why a box's command can't be in BIN_DIR, or None."""
+    path = os.path.join(BIN_DIR, command)
+    owner = exported_from(path)
+    if host_has(command):
+        return "the system already has"
+    if owner is not None and owner != box:
+        return f"your {title(owner)} box already provides"
+    if owner is None and os.path.lexists(path):
+        return "you already have your own"
+    return None
+
+
+def bring(command, box=None):
+    """Make a box's command work in every terminal and for every program.
+    Returns the file that runs it."""
+    found = dict(having(command))
+    if not found or (box and box not in found):
+        raise BoxError(f"{command} isn't in {'any of your boxes' if not box else f'your {title(box)} box'}, "
+                       "or can only be used inside it.")
+    box = box or next(iter(found))
+    before = exported_from(os.path.join(BIN_DIR, command))
+    if before and before != box and load_json(COMMANDS, {}).get(command) == before:
+        send_back(command)      # someone chose the other box before, and now this one
+    why = in_the_way(command, box)
+    if why:
+        raise BoxError(f"Not added, because {why}: {command}. "
+                       f"To run this one: indomitusos-box run {box} {command}")
+    with changed_json(COMMANDS) as commands:
+        commands[command] = box
+    return write_command(box, found[box])
+
+
+def send_back(command):
+    """Only in its box again"""
+    with changed_json(COMMANDS) as commands:
+        box = commands.pop(command, None)
+    # A package that was installed through this program may still provide it.
+    if box and not any(command in app["commands"] for app in load_json(APPS_FILE, {}).get(box, {}).values()):
+        for path in (os.path.join(BIN_DIR, command), os.path.join(SET_ASIDE, command)):
+            if exported_from(path) == box:
+                os.unlink(path)
+    return box
+
+
+def box_commands():
+    """{command: box} of everything in BIN_DIR that runs in a box"""
+    found = {name: exported_from(os.path.join(BIN_DIR, name)) for name in
+             (os.listdir(BIN_DIR) if os.path.isdir(BIN_DIR) else [])}
+    return {name: box for name, box in found.items() if box}
+
+
+def bring_all(box, log=print):
+    """The commands a ready-made box is for (see boxes.json), so that editors
+    and other programs find them too. Those someone sent back stay in the box."""
+    wanted = [c for c in recipes().get(box, {}).get("commands", []) if c not in load_json(CONFIG, {}).get("sent_back", [])]
+    has = (look(wanted) or {}).get(box, {}) if wanted else {}
+    new = []
+    for command, path in has.items():
+        if not in_the_way(command, box) and exported_from(os.path.join(BIN_DIR, command)) is None:
+            with changed_json(COMMANDS) as commands:
+                commands[command] = box
+            write_command(box, path)
+            new.append(command)
+    if new:
+        log("New commands: " + ", ".join(new))
+
+
 def host_has(command):
     """True if the system itself has this command (exported ones don't count)."""
     path = os.pathsep.join(p for p in os.environ.get("PATH", "/usr/bin").split(os.pathsep)
@@ -828,15 +999,23 @@ def tidy_exports():
         for name in (n for app in apps.values() for n in app["launchers"]):
             if os.path.exists(os.path.join(LAUNCHERS, name)):
                 tidy_launcher(os.path.join(LAUNCHERS, name))
-        for command in (c for app in apps.values() for c in app["commands"]):
-            here, aside = os.path.join(BIN_DIR, command), os.path.join(SET_ASIDE, command)
-            if system_has(command):
-                if exported_from(here) is not None:
-                    os.makedirs(SET_ASIDE, exist_ok=True)
-                    os.replace(here, aside)
-                    moved.append(command)
-            elif os.path.exists(aside) and not os.path.lexists(here):
-                os.replace(aside, here)
+    brought = load_json(COMMANDS, {})
+    there = look(brought) if brought else None
+    for command, box in brought.items():
+        # Uninstalled in the box's own terminal, or the box is gone (and isn't
+        # being rebuilt right now)
+        if there is not None and box + ASIDE not in there and command not in there.get(box, {}):
+            send_back(command)
+    provided = [c for apps in load_json(APPS_FILE, {}).values() for app in apps.values() for c in app["commands"]]
+    for command in dict.fromkeys([*provided, *load_json(COMMANDS, {})]):
+        here, aside = os.path.join(BIN_DIR, command), os.path.join(SET_ASIDE, command)
+        if system_has(command):
+            if exported_from(here) is not None:
+                os.makedirs(SET_ASIDE, exist_ok=True)
+                os.replace(here, aside)
+                moved.append(command)
+        elif os.path.exists(aside) and not os.path.lexists(here):
+            os.replace(aside, here)
     return moved
 
 
@@ -880,22 +1059,16 @@ def export_package(box, kind, package, log=print, asked=""):
     free, taken = [], {}
     for c in commands[:40]:
         name = os.path.basename(c)
-        path = os.path.join(BIN_DIR, name)
-        owner = exported_from(path)
-        if host_has(name):
-            taken.setdefault("the system already has", []).append(name)
-        elif owner is not None and owner != box:
-            taken.setdefault(f"your {title(owner)} box already provides", []).append(name)
-        elif owner is None and os.path.lexists(path):
-            taken.setdefault("you already have your own", []).append(name)
+        why = in_the_way(name, box)
+        if why:
+            taken.setdefault(why, []).append(name)
         else:
             free.append(c)
     commands = free
 
-    os.makedirs(BIN_DIR, exist_ok=True)
     script = "".join(f"distrobox-export --app {shlex.quote(f)} --export-label none\n" for f in launchers)
-    script += "".join(f"distrobox-export --bin {shlex.quote(c)} --export-path {shlex.quote(BIN_DIR)}\n"
-                      for c in commands)
+    for c in commands:
+        write_command(box, c)
     said = []
     if script:
         stream(enter(box, "sh", "-c", script), said.append)
@@ -1012,6 +1185,10 @@ def forget_app(box, package):
     for path in [os.path.join(LAUNCHERS, n) for n in app["launchers"]]:
         if os.path.exists(path):
             os.unlink(path)
+    if app["commands"]:
+        with changed_json(COMMANDS) as commands:
+            for command in [c for c in app["commands"] if commands.get(c) == box]:
+                del commands[command]
     for path in [os.path.join(folder, c) for folder in (BIN_DIR, SET_ASIDE) for c in app["commands"]]:
         if exported_from(path) == box:
             os.unlink(path)
@@ -1159,6 +1336,7 @@ def _update(box, log):
     say_progress(log, 1, "install", can_cancel=False)
     add_graphics(box, log)
     refresh_apps(box, kind, log)
+    bring_all(box, log)
     return True
 
 

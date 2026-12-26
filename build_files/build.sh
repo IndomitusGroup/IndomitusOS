@@ -146,7 +146,7 @@ dnf5 -y install "${LOCAL_RPMS[@]}"
 rpm -q xviewer pix clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme \
     webapp-manager bulky thingy sticky xepub superlight unfold indomitusos-backgrounds \
     hardened_malloc indomitusos-hardening indomitusos-updates indomitusos-boxes indomitusos-armory indomitus-classic-theme \
-    indomitusos-logos indomitusos-guardroom
+    indomitusos-logos indomitusos-guardroom indomitusos-file-dialogs
 # indomitusos-logos took its place, so nothing shows Fedora's logo any more.
 if rpm -qa --qf '%{NAME}\n' | grep -E '^(fedora|generic)-logos'; then
     echo "Fedora's logos are still in the image (see above)" >&2
@@ -342,46 +342,31 @@ application/xhtml+xml=org.mozilla.firefox.desktop
 EOF
 
 # ---------------------------------------------------------------------------
-# 3c. indiEdit, from Indomitus Group's own DNF repository. A regular package
-#     rather than a Flatpak: its terminal, Git, builds, language servers and
-#     debugger run the system's programs, which a Flatpak can't see.
-#     Each image build picks up the newest version in the repository.
+# 3c. indiEdit: a Flatpak from Indomitus Group's repository, installed on first
+#     boot like Firefox, so new versions don't take a new image or a restart.
+#     It runs compilers, Git, debuggers and its terminal's shell outside its
+#     sandbox. /usr/bin/indiedit (in system_files/) opens it from a terminal.
 # ---------------------------------------------------------------------------
-INDOMITUS_KEY=/tmp/indomitus-signing-key.asc
-/ctx/scripts/fetch-indomitus-key.sh "${INDOMITUS_KEY}" --armor
-# Both the package and the repository index must be signed with that key, and
-# indiedit is the only package this repository may supply.
-cat > /etc/yum.repos.d/indomitus-build.repo <<EOF
-[indomitus-build]
-name=Indomitus Group Packages
-baseurl=https://downloads.indomitusgroup.com/rpm/packages
-enabled=1
-gpgcheck=1
-repo_gpgcheck=1
-gpgkey=file://${INDOMITUS_KEY}
-includepkgs=indiedit
-EOF
-dnf5 -y install indiedit
-# Installed systems get new versions with system updates, so they don't need it.
-rm -f /etc/yum.repos.d/indomitus-build.repo
-rpm -q indiedit
-test -f /usr/share/applications/com.indomitusgroup.indiedit.desktop
-if ldd /usr/bin/indiedit | grep 'not found'; then
-    echo "indiEdit is missing libraries (see above)" >&2
-    exit 1
-fi
+grep -q '^\[Flatpak Preinstall com.indomitusgroup.indiedit\]' /usr/share/flatpak/preinstall.d/*.preinstall
+test -x /usr/bin/indiedit
 
 # Double-clicking plain text and logs opens Xed, as on Linux Mint; source code
 # and markup opens indiEdit. (Web pages stay with Firefox, set above.)
 XED_DESKTOP="$(rpm -ql xed | grep '^/usr/share/applications/.*\.desktop$' | head -n 1)"
 test -n "${XED_DESKTOP}"
-INDIEDIT_DESKTOP=/usr/share/applications/com.indomitusgroup.indiedit.desktop
+# indiEdit isn't here yet, so this is the list from its launcher.
+INDIEDIT_TYPES=(
+    text/markdown text/x-markdown text/x-c text/x-csrc text/x-c++ text/x-c++src text/x-chdr text/x-java
+    text/x-python text/x-python3 text/x-script.python text/x-rust application/x-shellscript text/x-shellscript
+    text/x-ruby text/javascript application/javascript application/json text/css text/x-scss text/xml
+    application/xml application/toml text/x-toml application/x-yaml text/x-yaml text/x-go text/x-php
+    text/x-typescript application/typescript text/x-vue text/x-svelte text/x-lua text/x-perl text/x-diff
+    text/x-patch text/x-makefile text/x-cmake text/x-meson
+)
 {
     echo "text/plain=$(basename "${XED_DESKTOP}")"
     echo "text/x-log=$(basename "${XED_DESKTOP}")"
-    sed -n 's/^MimeType=//p' "${INDIEDIT_DESKTOP}" | tr ';' '\n' | sort -u \
-        | grep -vxE '|text/plain|text/x-log|text/html|application/x-desktop' \
-        | sed "s/\$/=$(basename "${INDIEDIT_DESKTOP}")/"
+    printf '%s=com.indomitusgroup.indiedit.desktop\n' "${INDIEDIT_TYPES[@]}"
     # Double-clicked pictures open in Xviewer, as on Linux Mint. Pix, for
     # organizing them, would otherwise get them too.
     sed -n 's/^MimeType=//p' /usr/share/applications/xviewer.desktop | tr ';' '\n' | sort -u \
@@ -460,10 +445,13 @@ test -x /usr/bin/clamscan
 # ---------------------------------------------------------------------------
 flatpak preinstall --help >/dev/null
 
-# Indomitus Group's own Flatpak repository (indiMailbox and
-# indiBudget; built from their own source repositories). Flatpak adds remotes listed in remotes.d by itself, once: if a
-# user removes it, it stays removed. The signing key is built in, so apps from
-# it are only accepted if they're signed with that key.
+# Indomitus Group's own Flatpak repository (indiEdit, indiMailbox and
+# indiBudget; built from their own source repositories). Flatpak adds remotes
+# listed in remotes.d by itself, once: if a user removes it, it stays removed.
+# The signing key is built in, so apps from it are only accepted if they're
+# signed with that key.
+INDOMITUS_KEY=/tmp/indomitus-signing-key.asc
+/ctx/scripts/fetch-indomitus-key.sh "${INDOMITUS_KEY}" --armor
 mkdir -p /usr/share/flatpak/remotes.d
 cat > /usr/share/flatpak/remotes.d/indomitus.flatpakrepo <<EOF
 [Flatpak Repo]
@@ -670,6 +658,17 @@ if [[ -e /usr/share/xdg-desktop-portal/portals/gnome-keyring.portal ]]; then
     echo "gnome-keyring is back in the image; see \"Password keyring\" above" >&2
     exit 1
 fi
+
+# Remote login must be off in the image itself, not only on a fresh install. The
+# preset turns it off the first time a system starts, which would hide it from
+# the boot test, but an update copies what's enabled here to every computer.
+for unit in sshd.service sshd.socket; do
+    if [[ "$(systemctl is-enabled "${unit}" 2>/dev/null || true)" == enabled* ]]; then
+        echo "::warning::${unit} was on in the image; turned it off"
+        systemctl disable "${unit}"
+    fi
+    [[ "$(systemctl is-enabled "${unit}" 2>/dev/null || true)" != enabled* ]]
+done
 
 # Startup loops: services that wait for each other. systemd breaks one by
 # dropping a service at random, so an image with a loop can start fine one day

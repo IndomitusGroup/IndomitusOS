@@ -1,5 +1,5 @@
 {
-    "_comment": "App boxes IndomitusOS can set up (Distrobox containers, run by rootless Podman). images: tried in order. packages: installed during setup. (Every box also gets the graphics libraries in GRAPHICS in boxes.py.) setup: run as the user once, afterwards. extra: a script in this folder that installs something as root, and updates it whenever the box is updated; extra_title names it. quiet: set up by itself when it's needed, so it isn't offered in App Boxes and gets no terminal in the menu. distros: what someone can make a box of their own from; those with a kind can be rebuilt and get the graphics libraries.",
+    "_comment": "App boxes IndomitusOS can set up (Distrobox containers, run by rootless Podman). images: tried in order. packages: installed during setup. (Every box also gets the graphics libraries in GRAPHICS in boxes.py.) setup: run as the user once, afterwards. extra: a script in this folder that installs something as root, and updates it whenever the box is updated; extra_title names it. commands: made to work outside the box from the start, for editors and such (any other command starts to when it's first typed). quiet: set up by itself when it's needed, so it isn't offered in App Boxes and gets no terminal in the menu. distros: what someone can make a box of their own from; those with a kind can be rebuilt and get the graphics libraries.",
     "distros": [
         {"title": "Arch Linux", "name": "arch", "images": ["quay.io/toolbx/arch-toolbox:latest", "docker.io/library/archlinux:latest"]},
         {"title": "openSUSE Tumbleweed", "name": "opensuse", "images": ["registry.opensuse.org/opensuse/distrobox:latest"]},
@@ -65,6 +65,8 @@
                 "libsqlite3-dev", "libgtk-3-dev", "libwebkit2gtk-4.1-dev", "libayatana-appindicator3-dev",
                 "librsvg2-dev", "libxdo-dev", "libgtk-4-dev", "libgtksourceview-5-dev", "libvte-2.91-gtk4-dev", "rpm"
             ],
+            "commands": ["cargo", "rustc", "rustfmt", "rustup", "node", "npm", "npx", "corepack", "gcc", "g++", "cc", "c++",
+                         "make", "cmake", "meson", "ninja", "gdb", "pkg-config"],
             "extra": "install-node.sh",
             "extra_title": "Node.js",
             "setup": "rustup show active-toolchain >/dev/null 2>&1 || rustup default stable"

@@ -15,6 +15,16 @@ if [ -n "${BASH_VERSION-}${ZSH_VERSION-}" ] && [ -z "${CONTAINER_ID-}" ]; then
     }
 
     _indomitusos_not_found() {
+        # Is it in one of the person's boxes? Then it runs there. The first
+        # time also puts it in ~/.local/bin, so the next one doesn't come here.
+        if /usr/libexec/indomitusos-have-box; then
+            _indomitusos_command="$(indomitusos-box bring "$1")"
+            case $? in
+                0) shift; "$_indomitusos_command" "$@"; return ;;
+                127) ;;             # not in a box either
+                *) return 127 ;;    # it said why
+            esac
+        fi
         printf '%s: command not found\n' "$1" >&2
         case "$1" in
             apt-get|aptitude) echo "Use apt here instead: apt install NAME" >&2 ;;
@@ -27,7 +37,7 @@ if [ -n "${BASH_VERSION-}${ZSH_VERSION-}" ] && [ -z "${CONTAINER_ID-}" ]; then
             node|npm|npx|corepack|cargo|rustc|rustup|gcc|g++|cc|c++|make|cmake|meson|ninja|gdb|pip|pip3|pkg-config)
                 [ -t 2 ] || return 127
                 if [ -e "${HOME}/.local/share/applications/indomitusos-box-development.desktop" ]; then
-                    echo "It's in your Development tools box. To open that: indomitusos-box terminal development" >&2
+                    echo "Your Development tools box doesn't have it, or it only works in there: indomitusos-box terminal development" >&2
                 else
                     echo "It comes with the Development tools box. To set that up: indomitusos-box create development" >&2
                 fi

@@ -9,6 +9,12 @@
 Branch=stable
 IsRuntime=false
 
+# indiEdit: text and code editor. Comes from Indomitus Group's own Flatpak
+# repository (/usr/share/flatpak/remotes.d/indomitus.flatpakrepo), not Flathub.
+[Flatpak Preinstall com.indomitusgroup.indiedit]
+Branch=stable
+IsRuntime=false
+
 # Celluloid: video and music player (mpv-based). The Flathub build has full
 # codec support, which Fedora's own mpv and Celluloid RPMs don't.
 [Flatpak Preinstall io.github.celluloid_player.Celluloid]
@@ -32,8 +38,7 @@ IsRuntime=false
 Branch=stable
 IsRuntime=false
 
-# indiMailbox: email. Comes from Indomitus Group's own Flatpak repository
-# (/usr/share/flatpak/remotes.d/indomitus.flatpakrepo), not Flathub.
+# indiMailbox: email. Comes from Indomitus Group's repository too.
 [Flatpak Preinstall com.indomitusgroup.indimailbox]
 Branch=stable
 IsRuntime=false

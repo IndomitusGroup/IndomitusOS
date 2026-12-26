@@ -3,7 +3,7 @@
 # to this spec.
 
 Name:           indomitusos-boxes
-Version:        1.5.1
+Version:        1.6.0
 Release:        1.indomitusos%{?dist}
 Summary:        Install .deb and .rpm packages and development tools in app boxes
 License:        GPL-3.0-or-later
@@ -105,6 +105,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.Ap
 %{_userunitdir}/indomitusos-boxes-tidy.service
 
 %changelog
+* Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.0-1.indomitusos
+- Any command that's in a box works in every terminal: typing it runs it there
+- The Development box's commands work everywhere from the start
+- A command from one box no longer takes the place of another box's own
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.5.1-1.indomitusos
 - Leave ordinary updates to the update icon when it's in the panel
 

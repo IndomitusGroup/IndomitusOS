@@ -6,6 +6,9 @@
 # "fedora". The check in %post catches that case too.
 contents = """
 network --hostname=indomitusos
+# Without this, the installer opens SSH in the firewall of every computer it
+# sets up. The image's own settings have nothing open.
+firewall --use-system-defaults
 
 %post
 if grep -qxE 'fedora|localhost|localhost\\.localdomain' /etc/hostname 2>/dev/null; then

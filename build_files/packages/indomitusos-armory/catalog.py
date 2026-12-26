@@ -241,12 +241,29 @@ def _save_cache(path, old, data):
         pass   # only a speed-up
 
 
+def flatpaks_checked():
+    """{source: when Flatpak last looked for a newer app list there}"""
+    found = {}
+    for base in FLATPAK_DIRS.split(os.pathsep):
+        for path in glob.glob(os.path.join(base, "appstream", "*", os.uname().machine, ".timestamp")):
+            try:
+                found.setdefault(path.split(os.sep)[-3], os.path.getmtime(path))
+            except OSError:
+                pass
+    return found
+
+
 def refresh_flatpaks():
-    """Fetch Flatpak's app lists. Needed once, on a system that never has."""
+    """Get the newest app lists from Flatpak's sources. Returns whether any
+    source could be reached, and whether anything is new."""
+    def lists():
+        return {remote: os.path.realpath(folder) for remote, folder in flatpak_catalogs()}
+    checked, before = flatpaks_checked(), lists()
     try:
         subprocess.run(["flatpak", "update", "--appstream"], stdin=subprocess.DEVNULL, capture_output=True, timeout=600)
     except (OSError, subprocess.TimeoutExpired):
         pass
+    return flatpaks_checked() != checked, lists() != before
 
 
 # ---------------------------------------------------------------------------

@@ -23,9 +23,10 @@
             "summary": "Fast, private email, inspired by Eudora. Free and open source."
         },
         {
-            "desktop": "com.indomitusgroup.indiedit.desktop",
+            "id": "com.indomitusgroup.indiedit",
+            "remote": "indomitus",
             "name": "indiEdit",
-            "summary": "Text and code editor. Free and open source. Included with IndomitusOS."
+            "summary": "Text and code editor. Free and open source."
         },
         {
             "id": "com.indomitusgroup.indibudget",

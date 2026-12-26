@@ -16,7 +16,7 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Welcome | IndomitusOS Welcome opens at login until turned off: checks updates, the firewall, Secure Boot, graphics and the fingerprint reader; one-click installs of the indiSuite apps and recommended apps from Flathub; help links. Source in `build_files/packages/indomitusos-welcome/`; the app lists are in its `apps.json` |
 | Passwords | Kept in the oo7 keyring, which your login password unlocks. Passwords and Keys (Seahorse) shows what's stored |
 | Mint apps | XApps: Xed, Xreader, Pix, Xviewer, Calendar (with Alarms), Velocitty (terminal), Web Apps, Bulky (file renamer), Thingy (document library), Sticky (notes), Xepub (e-books), Superlight (system monitor) and Unfold (archives); Warpinator (local file sharing) from Flathub. Fedora 45 packages few of these, so IndomitusOS builds them from Mint's source (see below) |
-| indiSuite | indiEdit (code editor) is part of the image, from Indomitus Group's signed DNF repository; each image build picks up the newest version. It isn't a Flatpak because its terminal, Git, builds and debugger need the system's programs. indiMailbox (email) installs on first boot from Indomitus Group's own Flatpak repository, `https://downloads.indomitusgroup.com/flatpak/`, where indiBudget is also available. Apps must be published there on the `stable` branch. Both are checked against a signing key pinned by fingerprint in `build_files/scripts/fetch-indomitus-key.sh` |
+| indiSuite | indiEdit (code editor) and indiMailbox (email) install on first boot from Indomitus Group's own Flatpak repository, `https://downloads.indomitusgroup.com/flatpak/`, where indiBudget is also available. indiEdit runs compilers, Git, debuggers and its terminal's shell outside its sandbox, and `indiedit` works in the terminal. Apps must be published there on the `stable` branch. They're checked against a signing key pinned by fingerprint in `build_files/scripts/fetch-indomitus-key.sh` |
 | Browser | Firefox, set as the default. It's Mozilla's own Flatpak from Flathub, installed on first boot, so it needs an internet connection first; updates don't need a new image or a restart |
 | Firewall | Fedora's firewalld, on by default (incoming connections refused, outgoing allowed). Guardroom's Firewall page opens things, on the home network only or everywhere |
 | Tools | fastfetch (with the IndomitusOS shield logo; see `branding/fastfetch-logo.py`), btop, Lynis, ClamAV (signature updates on; scans only on request, see Virus scanning), Distrobox and Podman (see App boxes; `docker` runs Podman), Syncthing (off until a user enables it), git |
@@ -131,8 +131,8 @@ fastfetch                                   # should report IndomitusOS (Fedora 
 echo $XDG_SESSION_TYPE                      # should print wayland
 systemctl status clamav-freshclam           # virus signature updates running
 flatpak remotes                             # flathub and indomitus listed
-rpm -q indiedit                             # part of the image
-flatpak info com.indomitusgroup.indimailbox # installed on first boot
+flatpak info com.indomitusgroup.indiedit    # installed on first boot, and so is
+flatpak info com.indomitusgroup.indimailbox # indiMailbox
 flatpak list --app                          # Firefox and the other included apps
 sudo lynis audit system                     # baseline score to compare against later phases
 bootc status                                # image, signature policy, rollback target
@@ -174,12 +174,13 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | python3-caldav | 1.6.0 | CalDAV library Calendar needs; not in Fedora 45. Held at 1.x, the series Mint ships, because Calendar uses an API that 2.x deprecates |
 | python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
 | python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
-| indomitusos-welcome | 1.6.1 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
+| indomitusos-welcome | 1.6.2 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | hardened_malloc | git d84693b | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
 | indomitusos-hardening | 1.0.1 | IndomitusOS security settings and the `indomitusos-security` command |
 | indomitusos-updates | 1.2.0 | Update checks, the update icon, notifications and optional automatic downloads |
-| indomitusos-boxes | 1.5.1 | App boxes and the App Boxes app |
-| indomitusos-armory | 0.3.0 | Armory, the app store |
+| indomitusos-boxes | 1.6.0 | App boxes and the App Boxes app |
+| indomitusos-file-dialogs | 1.0.0 | Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked |
+| indomitusos-armory | 0.4.0 | Armory, the app store |
 | indomitusos-guardroom | 1.2.0 | Guardroom, the security overview |
 | indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
 | indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
@@ -203,6 +204,8 @@ To update one, change `Version` and `commit` in its spec and add a changelog ent
 - **One entry per app.** The same app from several places is shown once, with the best source chosen: a Flatpak, then Fedora, then Ubuntu's own supported packages, then Debian, then Ubuntu's community packages. People can pick another.
 - **Boxes stay out of sight.** An app from a repository goes into that repository's app box, which is set up on the first install. All apps from the same place share one box.
 - **The list ships in the image.** `build-catalog.py` makes it in every build from what the repositories publish, checked against their signatures, so searching works offline and tells no one what you search for. If a repository can't be reached, the build shows a warning and leaves its apps out. Flathub's list is Flatpak's own. Screenshots are only downloaded when an app's page is opened.
+- **New apps:** Flatpak's app lists are fetched when Armory opens, if the last time was over four hours ago, or right away with the button at the top right (F5, or `indomitusos-armory --refresh`). What's new shows up in the open window.
+- **Switching sources:** "Where it comes from" on an app's page also works for installed apps. The new one is installed first, and then the old one is removed. The version of an app that's part of the image can't be removed, but a Flatpak with the same ID takes its place in the menu, and Armory adds a command in `~/.local/bin` so that it does in the terminal too. Choosing IndomitusOS there goes back.
 - **Updates:** one page for Flatpaks (through Flatpak's own library, `flatpaks.py`) and boxes. A box is updated as a whole. Installs and updates show real progress and can be cancelled until files are being put in place. `indomitusos-armory --updates` opens it.
 - **Some apps are hidden or marked.** `rules.json` lists what's hidden: disk tools, drivers, VPNs and parts of other desktops, which can't work from a box. Apps with a driver or background service say so on their page. The apps on the front page are in the same file.
 - **In the terminal:** `indomitusos-armory --stats`, `--search WORDS` and `--install SOURCE NAME`.
@@ -215,6 +218,7 @@ Software that isn't on Flathub runs in app boxes: Distrobox containers, run by P
 
 - **Double-click a `.deb` or `.rpm`** to install it in a box for downloaded packages and add it to the menu. Those are kept apart from Armory's apps, because a downloaded package can bring anything along. The window suggests the Flatpak when there is one (`flatpaks.json`), and warns about packages with drivers or background services, which can't work from a box.
 - **`dnf install NAME`** (Fedora) and **`apt install NAME`** (Ubuntu) work in the terminal, with or without `sudo` for apt. The hint for an unknown command suggests dnf, which also finds a package by the name of its program, or the Development tools box for what's in it. Programs they add can be run from the system directly. A command the system, another box or the user already has is never replaced; `indomitusos-box run BOX COMMAND` runs the box's own copy. If an image update later adds a command a box provides, the box's is put aside at the next login, and comes back if the system loses it again (after a rollback, say).
+- **Commands work outside their box.** Typing a command that only a box has runs it there, in the current folder. The first time also puts it in `~/.local/bin`, so scripts and editors find it from then on. If several boxes have it, the terminal asks which one once. What the Development tools box is for (`commands` in `boxes.json`) is there from the start. Tools that manage the box itself, such as `apt-cache`, stay in it. `indomitusos-box commands` lists them; `command NAME [BOX]` and `remove-command NAME` change it.
 - **App Boxes**, in the menu, shows the boxes and their apps, updates them, opens a terminal in them and has the settings.
 - **New box** (in App Boxes, or `indomitusos-box new arch`) makes a box of someone's own from another distribution (`distros` in `boxes.json`) or any container image. Apps installed in its terminal can be added to the menu from App Boxes. Those from Fedora, Debian, Ubuntu and relatives can be rebuilt; for others, delete the box and make it again.
 - **Rebuild** (in App Boxes, or `indomitusos-box rebuild BOX`) makes a broken box again and puts its apps back, including downloaded ones, which are kept in `~/.local/share/indomitusos-boxes/packages`. The old box is only deleted once the new one works; one that's interrupted is undone at the next login.
@@ -252,7 +256,7 @@ Fedora's **firewalld** is on from the first boot and refuses all incoming connec
 - **In a terminal**, `firewall-cmd` works as usual, for example `sudo firewall-cmd --permanent --zone=home --add-service=syncthing` and then `sudo firewall-cmd --reload`. Guardroom shows what was opened that way too.
 - **To add a program to the page**, add it to `SERVICES` in Guardroom's `checks.py` and to the list in `build_files/scripts/firewall.sh`. If firewalld doesn't know it, add a file like `localsend.xml`.
 
-The boot test connects from a second network inside the VM, and an image where a closed port can be reached isn't published.
+The boot test connects from a second network inside the VM, and an image where a closed port can be reached isn't published. It installs without Fedora's installer, though, which opens SSH in the firewall unless its kickstart has `firewall --use-system-defaults` (`disk_config/iso.toml`). After changing the installer, check that a fresh install says "Other devices can't reach anything on this computer" on the Firewall page.
 
 It replaced ufw and Gufw in December 2026: Fedora's ufw dates from 2016, needed several corrections and switched off one of our kernel settings.
 

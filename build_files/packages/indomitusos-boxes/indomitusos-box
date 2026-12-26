@@ -8,6 +8,9 @@
   indomitusos-box new SYSTEM [NAME]      make a box of your own, such as: new arch
   indomitusos-box terminal [BOX] [DIR]   open a terminal in a box
   indomitusos-box run BOX COMMAND ...    run one command in a box
+  indomitusos-box commands               which commands run in a box
+  indomitusos-box command NAME [BOX]     make a box's command work everywhere
+  indomitusos-box remove-command NAME    only in its box again
   indomitusos-box install FILE           install a .deb or .rpm file
   indomitusos-box apps                   what's installed in your boxes
   indomitusos-box remove-app NAME        remove one of them
@@ -125,6 +128,39 @@ def package_manager(tool, args):
             else:
                 say(f"{name} is in your {boxes.title(box)} box, but there was nothing to add to the system.")
     return code
+
+
+def bring(name):
+    """For a command that was typed but isn't on the system. If a box has it,
+    make it work everywhere and print the file that runs it."""
+    found = boxes.having(name)
+    if not found:
+        return 127
+    box = found[0][0]
+    if name in boxes.config().get("sent_back", []):     # with remove-command
+        print(f"{name} is only in your {boxes.title(box)} box: indomitusos-box run {box} {name}", file=sys.stderr)
+        return 1
+    if len(found) > 1 and sys.stdin.isatty() and sys.stderr.isatty():
+        print(f"{name} is in more than one of your boxes:", file=sys.stderr)
+        for i, (other, _path) in enumerate(found, 1):
+            print(f"  {i}) {boxes.title(other)}", file=sys.stderr)
+        print("Which one should run it from now on? [1] ", end="", file=sys.stderr, flush=True)
+        answer = sys.stdin.readline().strip() or "1"
+        if not answer.isdigit() or not 1 <= int(answer) <= len(found):
+            return 1
+        box = found[int(answer) - 1][0]
+    path = boxes.bring(name, box)
+    if sys.stderr.isatty():     # and not on its way to a file or another program
+        print(f"({name} is in your {boxes.title(box)} box. From now on it works everywhere.)", file=sys.stderr)
+    print(path)
+    return 0
+
+
+def sent_back(name, back):
+    """Remember which commands of a ready-made box someone doesn't want outside it."""
+    names = set(boxes.config().get("sent_back", []))
+    if (name in names) != back:
+        boxes.set_config(sent_back=sorted(names ^ {name}))
 
 
 def choose_box():
@@ -277,6 +313,26 @@ def main(args):
         tty = sys.stdin.isatty() and sys.stdout.isatty()
         os.execvp("distrobox", ["distrobox", "enter", *([] if tty else ["--no-tty"]),
                                 "--name", rest[0], "--", *rest[1:]])
+    if command == "bring" and len(rest) == 1:   # typed in a terminal; see zz-indomitusos-boxes.sh
+        return bring(rest[0])
+    if command == "commands":
+        for name, box in sorted(boxes.box_commands().items()):
+            say(f"{name:24} {boxes.title(box)}")
+        return 0
+    if command == "command" and len(rest) in (1, 2):
+        boxes.bring(*rest)
+        sent_back(rest[0], False)
+        say(f"{rest[0]} now works everywhere.")
+        return 0
+    if command == "remove-command" and len(rest) == 1:
+        box = boxes.send_back(rest[0])
+        if not box:
+            box = boxes.box_commands().get(rest[0])
+            raise boxes.BoxError(f"{rest[0]} came with an app in your {boxes.title(box)} box, and goes when the app does. See: "
+                                 "indomitusos-box apps" if box else f"{rest[0]} doesn't run in a box. See: indomitusos-box commands")
+        sent_back(rest[0], True)
+        say(f"{rest[0]} is only in your {boxes.title(box)} box again.")
+        return 0
     if command == "tidy" and not rest:   # run at login; see indomitusos-boxes-tidy.service
         for name in boxes.tidy_exports():
             say(f"The system now has its own {name}, so the box's is put aside.")
