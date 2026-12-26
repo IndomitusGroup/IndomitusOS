@@ -219,12 +219,16 @@ def firewall_status():
     return {"on": True, "default": default.strip(), "zones": zones}
 
 
+def in_use(status):
+    """{name: zone} of those that real networks use or can be marked as"""
+    return {name: zone for name, zone in status["zones"].items()
+            if name not in INSIDE and (zone["active"] or name in (status["default"], HOME_ZONE))}
+
+
 def openings(status):
     """{service or port: "everywhere", "home" or the names of other zones}"""
     found = {}
-    for name, zone in status["zones"].items():
-        if name in INSIDE or not (zone["active"] or name in (status["default"], HOME_ZONE)):
-            continue
+    for name, zone in in_use(status).items():
         for what in {*zone.get("services", []), *zone.get("ports", [])} - HARMLESS:
             found.setdefault(what, set()).add(name)
     return {what: "everywhere" if status["default"] in zones else "home" if HOME_ZONE in zones else ", ".join(sorted(zones))
@@ -302,7 +306,7 @@ def firewall():
         details.append(_("Open on every network: {}").format(listed(everywhere)))
     if home:
         details.append(_("Open on some networks, such as your home network: {}").format(listed(home)))
-    rules = sum(len(z["rich rules"]) + len(z.get("forward-ports", [])) for z in status["zones"].values())
+    rules = sum(len(z["rich rules"]) + len(z.get("forward-ports", [])) for z in in_use(status).values())
     if rules:
         details.append(ngettext("There's also {} detailed rule, set with firewall-cmd.",
                                 "There are also {} detailed rules, set with firewall-cmd.", rules).format(rules))

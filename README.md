@@ -180,7 +180,7 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | indomitusos-updates | 1.2.0 | Update checks, the update icon, notifications and optional automatic downloads |
 | indomitusos-boxes | 1.5.1 | App boxes and the App Boxes app |
 | indomitusos-armory | 0.3.0 | Armory, the app store |
-| indomitusos-guardroom | 1.1.0 | Guardroom, the security overview |
+| indomitusos-guardroom | 1.1.1 | Guardroom, the security overview |
 | indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
 | indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |

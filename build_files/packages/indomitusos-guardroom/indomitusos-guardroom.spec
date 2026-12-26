@@ -2,7 +2,7 @@
 # to this spec.
 
 Name:           indomitusos-guardroom
-Version:        1.1.0
+Version:        1.1.1
 Release:        1.indomitusos%{?dist}
 Summary:        See how this computer is protected, and what could be better
 License:        GPL-3.0-or-later
@@ -77,6 +77,9 @@ PYTHONPATH=%{buildroot}%{_datadir}/indomitusos-guardroom python3 -B %{SOURCE4}
 %{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Guardroom.svg
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.1-1.indomitusos
+- Don't count firewall rules of zones that no network uses
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.0-1.indomitusos
 - A Firewall page, for firewalld: what other devices can reach, and from where
 - The overview says exactly what's open, and which programs can be reached

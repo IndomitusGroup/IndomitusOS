@@ -63,27 +63,36 @@ if [[ "$(firewall-cmd --state 2>&1)" == running && "$(firewall-cmd --get-default
 else
     fail "the firewall is off or has open ports: $(LC_ALL=C firewall-cmd --list-all 2>&1 | tr '\n' ' ')"
 fi
-from_outside() { ip netns exec other-computer curl -s -o /dev/null --max-time 4 http://198.51.100.1:8099/; }
-if ip netns add other-computer && ip link add fwtest0 type veth peer name fwtest1 netns other-computer \
-        && ip addr add 198.51.100.1/24 dev fwtest0 && ip link set fwtest0 up \
-        && ip -n other-computer addr add 198.51.100.2/24 dev fwtest1 && ip -n other-computer link set fwtest1 up; then
+# (nsenter, not "ip netns exec": SELinux keeps what that starts from connecting
+# at all, which looks just like a firewall that works.)
+from_outside() {
+    nsenter --net=/run/netns/other-computer curl -s -o /dev/null --max-time 4 http://198.51.100.1:8099/ 3>&-
+}
+if ip netns add other-computer 3>&- && ip link add fwtest0 type veth peer name fwtest1 netns other-computer 3>&- \
+        && ip addr add 198.51.100.1/24 dev fwtest0 3>&- && ip link set fwtest0 up 3>&- \
+        && ip -n other-computer addr add 198.51.100.2/24 dev fwtest1 3>&- \
+        && ip -n other-computer link set fwtest1 up 3>&-; then
     mkdir -p /tmp/fwtest
     python3 -m http.server 8099 --bind 198.51.100.1 --directory /tmp/fwtest >/dev/null 2>&1 3>&- &
     SERVER=$!
     sleep 4
-    if ! curl -s -o /dev/null --max-time 4 http://198.51.100.1:8099/; then
-        warn "couldn't test the firewall: the test server didn't start"
-    elif from_outside; then
+    from_outside; CLOSED=$?
+    SAID="$(/usr/libexec/indomitusos-firewall open 8099/tcp everywhere 2>&1)"
+    from_outside; OPENED=$?
+    /usr/libexec/indomitusos-firewall open 8099/tcp closed
+    from_outside; AGAIN=$?
+    if (( CLOSED == 0 )); then
         fail "another computer can reach a closed port"
+    elif (( OPENED != 0 )); then
+        # Then being unreachable before proves nothing either.
+        warn "couldn't test the firewall from outside: an open port can't be reached either (${OPENED}) ${SAID}"
+    elif (( AGAIN == 0 )) || ! zone_is_closed public; then
+        fail "a port that was closed again is still open"
     else
-        pass "another computer can't reach a program that's listening"
-        SAID="$(/usr/libexec/indomitusos-firewall open 8099/tcp everywhere 2>&1)"
-        if from_outside; then pass "opening a port works"; else warn "opening a port doesn't work: ${SAID}"; fi
-        /usr/libexec/indomitusos-firewall open 8099/tcp closed
-        if from_outside || ! zone_is_closed public; then fail "a port that was closed again is still open"; fi
+        pass "another computer reaches a port only while it's open"
     fi
     kill "${SERVER}"
-    ip link del fwtest0
+    ip link del fwtest0 3>&-
 else
     warn "couldn't test the firewall from outside"
 fi

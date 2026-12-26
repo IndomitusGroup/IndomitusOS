@@ -100,6 +100,8 @@ class System(unittest.TestCase):
             rules=rules)
         self.said["firewall-cmd --list-all-zones"] = "\n".join((
             zone("block", target="%%REJECT%%"), zone("home", services=home), zone("trusted", target="ACCEPT"),
+            # For hotspots. NetworkManager brings it, always with this rule.
+            zone("nm-shared", services="dhcp dns ssh", rules="\n\trule priority=\"32767\" reject"),
             zone("work", services="ssh mdns"),      # Fedora's, and not used by any network
             zone("public", " (default, active)", target, "wlp1s0", public, ports, rules), more))
 
