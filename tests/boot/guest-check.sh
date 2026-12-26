@@ -97,6 +97,22 @@ else
     warn "couldn't test the firewall from outside"
 fi
 
+# Off for a while, as from Guardroom's switch, and on again by itself
+/usr/libexec/indomitusos-firewall-off 1 || fail "the firewall can't be turned off"
+OFF="$(systemctl is-active firewalld.service)/$(systemctl is-enabled firewalld.service)"
+WAITING="$(systemctl list-units --plain --no-legend 'indomitusos-firewall-on@*.timer')"
+for _ in {1..20}; do
+    sleep 4
+    [[ "$(firewall-cmd --state 2>&1)" == running ]] && break
+done
+if [[ "${OFF}" == inactive/enabled && "${WAITING}" == *" active waiting "* && "$(firewall-cmd --state 2>&1)" == running ]] \
+        && zone_is_closed public; then
+    pass "the firewall comes back on by itself"
+else
+    fail "the firewall doesn't come back on by itself (${OFF}; ${WAITING:-no timer}; now $(firewall-cmd --state 2>&1))"
+    /usr/libexec/indomitusos-firewall on
+fi
+
 KERNELS="$(ls /usr/lib/modules)"
 if [[ "${KERNELS}" == "$(uname -r)" ]]; then
     pass "the image has one kernel, and it's running"

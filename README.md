@@ -180,7 +180,7 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | indomitusos-updates | 1.2.0 | Update checks, the update icon, notifications and optional automatic downloads |
 | indomitusos-boxes | 1.5.1 | App boxes and the App Boxes app |
 | indomitusos-armory | 0.3.0 | Armory, the app store |
-| indomitusos-guardroom | 1.1.1 | Guardroom, the security overview |
+| indomitusos-guardroom | 1.2.0 | Guardroom, the security overview |
 | indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
 | indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |
@@ -248,6 +248,7 @@ Fedora's **firewalld** is on from the first boot and refuses all incoming connec
 - **Two zones.** `home` is for networks marked as home on that page, `public` (the default) for all others. Fedora's versions have SSH and mDNS open; ours (`build_files/firewalld/`) start closed. The one entry, `dhcpv6-client`, lets a network give the computer an IPv6 address.
 - **Everyone can look, changes take a password.** Fedora Workstation lets administrators' programs open ports without asking. That's left out here, so a program can't quietly open one.
 - **Changes** go through a small helper, `indomitusos-firewall`, which runs as administrator after one password question. Everything else in Guardroom runs as the user.
+- **Turning it off**, for troubleshooting, is the switch at the top of the page: for 15 minutes (the default), an hour, until a restart, or until it's turned on again. That's `indomitusos-firewall-off`, a helper of its own that asks for the password every time. A timer (`indomitusos-firewall-on@.timer`) turns it on again; after sleep, too.
 - **In a terminal**, `firewall-cmd` works as usual, for example `sudo firewall-cmd --permanent --zone=home --add-service=syncthing` and then `sudo firewall-cmd --reload`. Guardroom shows what was opened that way too.
 - **To add a program to the page**, add it to `SERVICES` in Guardroom's `checks.py` and to the list in `build_files/scripts/firewall.sh`. If firewalld doesn't know it, add a file like `localsend.xml`.
 

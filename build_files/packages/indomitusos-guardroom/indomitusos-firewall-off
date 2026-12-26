@@ -1,0 +1,51 @@
+#!/usr/bin/python3
+"""Turns the firewall off for Guardroom, which starts this through pkexec. It's
+apart from indomitusos-firewall so that it always asks for the password, even
+just after another change.
+
+  indomitusos-firewall-off MINUTES    it comes back on by itself after that long,
+                                      and if the computer restarts before then
+  indomitusos-firewall-off restart    until the computer restarts
+  indomitusos-firewall-off stay       until someone turns it on
+
+"indomitusos-firewall on" turns it on again.
+"""
+# SPDX-License-Identifier: GPL-3.0-or-later
+import os
+import re
+import subprocess
+import sys
+import time
+
+FIREWALL = "firewalld.service"
+BACK_ON = "indomitusos-firewall-on@{}.timer"    # by when, in seconds since 1970
+
+
+def run(*cmd):
+    p = subprocess.run(cmd, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+                       env={"PATH": os.environ.get("INDOMITUSOS_TEST_PATH", "/usr/bin:/usr/sbin"), "LC_ALL": "C.UTF-8"})
+    if p.returncode != 0:
+        said = [line for line in (p.stderr + p.stdout).splitlines() if line.strip()]
+        sys.exit(said[-1] if said else f"{cmd[0]} failed")
+
+
+def main(args):
+    how = args[0] if len(args) == 1 else ""
+    minutes = int(how) if re.fullmatch(r"\d{1,4}", how) else 0
+    if how not in ("restart", "stay") and not 1 <= minutes <= 1440:
+        print(__doc__, file=sys.stderr)
+        return 2
+    run("systemctl", "stop", BACK_ON.format("*"))       # from an earlier time
+    # What brings it back comes first, so that it's never off without that.
+    if how == "stay":
+        run("systemctl", "disable", FIREWALL)
+    else:
+        run("systemctl", "enable", FIREWALL)
+    if minutes:
+        run("systemctl", "start", BACK_ON.format(int(time.time()) + minutes * 60))
+    run("systemctl", "stop", FIREWALL)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -128,7 +128,7 @@ class System(unittest.TestCase):
                 said = self.said[key]
                 if said is None:
                     return 1, ""
-                if key == "systemctl show":
+                if key == "systemctl show" and isinstance(said, dict):
                     return 0, "\n\n".join(
                         "ActiveState={}\nUnitFileState={}".format(said.get(u, "inactive"),
                                                                   "enabled" if said.get(u) == "active" else "disabled")
@@ -218,7 +218,16 @@ class System(unittest.TestCase):
         self.said["firewall-cmd --list-all-zones"] = None
         self.expect(checks.firewall, UNKNOWN)       # it runs, but doesn't say
         self.said["systemctl show"]["firewalld.service"] = "failed"
-        self.expect(checks.firewall, LOOK, "off")
+        self.expect(checks.firewall, LOOK, "off", "stays off until")
+        # Stopped, but it starts with the computer, or by itself before then
+        self.said["systemctl show"] = "ActiveState=inactive\nUnitFileState=enabled\n"
+        self.expect(checks.firewall, LOOK, "off", "back on when the computer restarts")
+        soon = int(time.time()) + 600
+        timer = "indomitusos-firewall-on@{}.timer loaded active waiting Turn the firewall on again\n"
+        self.said["systemctl list-units"] = timer.format(soon - 3600) + timer.format(soon)
+        self.expect(checks.firewall, LOOK, "by itself at " + time.strftime("%H:%M", time.localtime(soon)))
+        self.said["gsettings"] = "false\n"
+        self.expect(checks.firewall, LOOK, "by itself at " + time.strftime("%-I:%M %p", time.localtime(soon)))
         self.expect(checks.open_ports, LOOK, "5353")
 
     def test_reach(self):

@@ -6,6 +6,7 @@ import gettext
 import re
 import subprocess
 import threading
+import time
 
 import gi
 
@@ -16,6 +17,9 @@ import checks  # noqa: E402
 
 _ = gettext.gettext
 HELPER = "/usr/libexec/indomitusos-firewall"
+OFF_HELPER = "/usr/libexec/indomitusos-firewall-off"
+OFF_FOR = (("15", _("For 15 minutes")), ("60", _("For an hour")), ("restart", _("Until the computer restarts")),
+           ("stay", _("Until I turn it on again")))
 PLACES = (("closed", _("Closed")), ("home", _("On my home network")), ("everywhere", _("Everywhere")))
 # What people connect to, not what a VPN or a virtual machine makes
 KINDS = {"802-3-ethernet": "network-wired-symbolic", "802-11-wireless": "network-wireless-symbolic",
@@ -57,7 +61,7 @@ class Page(Gtk.ScrolledWindow):
 
     def __init__(self, changed, tell):
         super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        self.changed, self.tell, self.busy = changed, tell, False
+        self.changed, self.tell, self.busy, self.timer, self.expected = changed, tell, False, 0, False
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.box.set_border_width(24)
         self.add(self.box)
@@ -77,6 +81,17 @@ class Page(Gtk.ScrolledWindow):
         for child in self.box.get_children():
             child.destroy()
         on = bool(status and status["on"])
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        if status is None:          # such as while it's starting
+            self.timer = GLib.timeout_add_seconds(3, self.look_again)
+        elif not on and status["back"]:
+            self.expected = True
+            self.timer = GLib.timeout_add_seconds(max(int(status["back"] - time.time()), 0) + 3, self.look_again)
+        elif self.expected:         # it came back by itself, or didn't
+            self.expected = False
+            self.changed()
         self.box.pack_start(self.heading(status), False, False, 0)
         if on:
             opened = checks.openings(status)
@@ -102,6 +117,11 @@ class Page(Gtk.ScrolledWindow):
         self.box.show_all()
         GLib.idle_add(lambda: self.get_vadjustment().set_value(position) and False)
 
+    def look_again(self):
+        self.timer = 0
+        self.refresh()
+        return False
+
     def heading(self, status):
         line = Gtk.Box(spacing=16)
         if status is None:
@@ -109,7 +129,8 @@ class Page(Gtk.ScrolledWindow):
                                          _("Try again in a moment."))
         elif not status["on"]:
             icon, style, title, about = ("dialog-warning-symbolic", "guard-look", _("The firewall is off"),
-                                         _("Other devices on your network can reach every program that's listening."))
+                                         _("Other devices on your network can reach every program that's listening.")
+                                         + " " + checks.comes_back(status))
         elif checks.lets_all_in(status):
             icon, style, title, about = ("dialog-warning-symbolic", "guard-look", _("The firewall lets everything in"),
                                          _("A network uses a setting (zone) that blocks nothing: {}.").format(
@@ -125,10 +146,11 @@ class Page(Gtk.ScrolledWindow):
         words.pack_start(text(title, big=True), False, False, 0)
         words.pack_start(text(about, dim=True), False, False, 0)
         line.pack_start(words, True, True, 0)
-        if status and not status["on"]:
-            turn_on = Gtk.Button(label=_("Turn on"), valign=Gtk.Align.CENTER)
-            turn_on.connect("clicked", lambda _b: self.change("on"))
-            line.pack_end(turn_on, False, False, 0)
+        if status:
+            switch = Gtk.Switch(active=status["on"], valign=Gtk.Align.CENTER)
+            switch.get_accessible().set_name(_("Firewall"))
+            switch.connect("notify::active", self.on_switch, status["on"])
+            line.pack_end(switch, False, False, 0)
         return line
 
     def section(self, title, about):
@@ -186,7 +208,41 @@ class Page(Gtk.ScrolledWindow):
         return self.row(title, about, choices, now, lambda to: to == now or self.change("open", what, to))
 
     # -- Changing -----------------------------------------------------------
-    def change(self, *args):
+    def on_switch(self, switch, _property, now):
+        if switch.get_active() == now:
+            return
+        if not now:
+            self.change("on")
+            return
+        dialog = Gtk.Dialog(title=_("Turn the firewall off?"), transient_for=self.get_toplevel(), modal=True,
+                            use_header_bar=True, resizable=False)
+        dialog.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
+        dialog.add_button(_("Turn off"), Gtk.ResponseType.OK).get_style_context().add_class("destructive-action")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_border_width(18)
+        box.pack_start(text(_("This helps to find out whether the firewall is what's in the way. While it's off, other "
+                              "devices on your network can reach every program that's listening.")), False, False, 0)
+        choices, first = {}, None
+        for key, name in OFF_FOR:
+            choices[key] = Gtk.RadioButton.new_with_label_from_widget(first, name)
+            first = first or choices[key]
+            box.pack_start(choices[key], False, False, 0)
+        box.pack_start(text(_("If that solves it, turn the firewall on again and open what the program needs on this page."),
+                            dim=True), False, False, 0)
+        dialog.get_content_area().add(box)
+        dialog.show_all()
+        first.grab_focus()
+
+        def answered(_dialog, answer):
+            how = next(key for key, choice in choices.items() if choice.get_active())
+            dialog.destroy()
+            if answer == Gtk.ResponseType.OK:
+                self.change(how, helper=OFF_HELPER)
+            else:
+                switch.set_active(now)
+        dialog.connect("response", answered)
+
+    def change(self, *args, helper=HELPER):
         """Run the helper. The page shows what's true afterwards, whether or
         not the password was given."""
         if self.busy:
@@ -195,7 +251,7 @@ class Page(Gtk.ScrolledWindow):
         self.box.set_sensitive(False)
 
         def work():
-            p = subprocess.run(["pkexec", HELPER, *args], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
+            p = subprocess.run(["pkexec", helper, *args], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
             GLib.idle_add(done, p.returncode, p.stderr.strip())
 
         def done(code, said):

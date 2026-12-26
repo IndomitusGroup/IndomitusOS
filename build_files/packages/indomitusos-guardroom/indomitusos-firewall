@@ -9,6 +9,8 @@ administrator rights.
   indomitusos-firewall network UUID home|other
         whether a NetworkManager connection counts as the home network
   indomitusos-firewall on
+
+Turning it off is indomitusos-firewall-off.
 """
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
@@ -44,6 +46,7 @@ def kind_of(what):
 
 def main(args):
     if args == ["on"]:
+        run("systemctl", "stop", "indomitusos-firewall-on@*.timer")     # see indomitusos-firewall-off
         run("systemctl", "enable", "--now", "firewalld.service")
     elif len(args) == 3 and args[0] == "open" and args[2] in ZONES and kind_of(args[1]):
         kind = kind_of(args[1])

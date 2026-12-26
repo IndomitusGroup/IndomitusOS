@@ -1,0 +1,11 @@
+# Started by indomitusos-firewall-off, for "turn the firewall off for 15
+# minutes". The part after the @ is the time to turn it on again, in seconds
+# since 1970. A clock time and not a delay, so that sleep doesn't extend it.
+[Unit]
+Description=Turn the firewall on again
+
+[Timer]
+OnCalendar=@%i
+AccuracySec=1s
+RemainAfterElapse=no
+Unit=firewalld.service

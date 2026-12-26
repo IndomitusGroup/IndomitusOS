@@ -15,4 +15,17 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/indomitusos-firewall</annotate>
   </action>
+  <!-- Apart, and without "_keep": a program that waits for you to give your
+       password for something else can't turn the firewall off with it. -->
+  <action id="com.indomitusgroup.guardroom.firewall-off">
+    <description>Turn the firewall off</description>
+    <message>Enter your password to turn the firewall off</message>
+    <icon_name>com.indomitusgroup.Guardroom</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/indomitusos-firewall-off</annotate>
+  </action>
 </policyconfig>

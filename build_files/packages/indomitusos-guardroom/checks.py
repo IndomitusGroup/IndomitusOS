@@ -198,10 +198,17 @@ HARMLESS = {"dhcpv6-client"}
 
 def firewall_status():
     """What firewalld says: {"on": True, "default": zone, "zones": {name: {...}}},
-    {"on": False}, or None if that can't be found out."""
+    or None if that can't be found out. When it's off: {"on": False, "back": when
+    it comes on by itself (or None), "at start": whether a restart turns it on}."""
     code, out = run("firewall-cmd", "--list-all-zones")
     if code != 0:
-        return {"on": False} if unit_on("firewalld.service") is False else None
+        code, out = run("systemctl", "show", "--property=ActiveState,UnitFileState", "firewalld.service")
+        if code != 0 or not re.search(r"^ActiveState=(inactive|failed)$", out, re.M):
+            return None
+        _code, timers = run("systemctl", "list-units", "--plain", "--no-legend", "indomitusos-firewall-on@*.timer")
+        back = [int(t) for t in re.findall(r"^indomitusos-firewall-on@(\d+)\.timer\s+loaded\s+active\s", timers, re.M)]
+        return {"on": False, "back": min((t for t in back if t > time.time()), default=None),
+                "at start": "UnitFileState=enabled" in out}
     zones, zone, last = {}, None, ""
     for line in out.splitlines():
         if line and not line[0].isspace():
@@ -217,6 +224,21 @@ def firewall_status():
     if code != 0 or default.strip() not in zones:
         return None
     return {"on": True, "default": default.strip(), "zones": zones}
+
+
+def clock(when):
+    """The time, the way the panel's clock shows it"""
+    _code, out = run("gsettings", "get", "org.cinnamon.desktop.interface", "clock-use-24h")
+    return time.strftime("%-I:%M %p" if out.strip() == "false" else "%H:%M", time.localtime(when))
+
+
+def comes_back(status):
+    """When a firewall that's off comes on again"""
+    if status["back"]:
+        return _("It comes back on by itself at {}, or when the computer restarts.").format(clock(status["back"]))
+    if status["at start"]:
+        return _("It comes back on when the computer restarts.")
+    return _("It stays off until you turn it on.")
 
 
 def in_use(status):
@@ -294,7 +316,8 @@ def firewall():
         return Finding(UNKNOWN, _("Couldn't find out whether the firewall is on."), action=FIREWALL)
     if not status["on"]:
         return Finding(LOOK, _("The firewall is off, so other devices on your network can reach programs that are "
-                               "listening."), action=FIREWALL)
+                               "listening.") + " " + comes_back(status), action=FIREWALL,
+                       mark="for now" if status["back"] or status["at start"] else "off")
     if lets_all_in(status):
         return Finding(LOOK, _("The firewall is on, but lets everything in on some networks."),
                        [_("Zone: {}").format(name) for name in lets_all_in(status)], FIREWALL, mark="accept")
