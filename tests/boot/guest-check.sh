@@ -218,7 +218,7 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
     TRIED=0
     for app in pix xed xreader xviewer nemo velocitty indiedit superlight clockenstein-calendar bulky \
             sticky thingy unfold xepub webapp-manager clockenstein-clocks gufw cinnamon-settings \
-            indomitusos-welcome indomitusos-armory; do
+            indomitusos-welcome indomitusos-armory indomitusos-app-boxes indomitusos-guardroom; do
         if ! command -v "${app}" >/dev/null; then BROKEN+=("${app} (not installed)"); continue; fi
         TRIED=$((TRIED + 1))
         timeout --kill-after=3 8 runuser -u tester -- env -i "${SESSION[@]}" "${app}" \
@@ -258,6 +258,20 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
         timeout 600 runuser -u tester -- env HOME="${HOME_DIR}" XDG_RUNTIME_DIR="/run/user/${uid}" \
             DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus" "$@" 2>&1 </dev/null
     }
+    # Guardroom sees what this test already knows, and can read what it needs
+    # to without administrator rights. The update checks may not have run yet.
+    GUARD="$(as_tester indomitusos-guardroom --text)"
+    MISSED=()
+    for title in Firewall "Remote login" SELinux "Protective settings"; do
+        grep -qF "[Fine] ${title}:" <<< "${GUARD}" || MISSED+=("$(grep -F "] ${title}:" <<< "${GUARD}" || echo "${title}: nothing")")
+    done
+    while IFS= read -r line; do MISSED+=("${line}"); done < <(
+        grep -F "[Couldn't check]" <<< "${GUARD}" | grep -vE '\] (System updates|Update signatures|App updates|Virus list):')
+    if (( ${#MISSED[@]} == 0 )); then
+        pass "Guardroom's checks work"
+    else
+        warn "Guardroom: $(printf '%s; ' "${MISSED[@]}" | tr -s ' ' | cut -c1-600)"
+    fi
     # The password keyring: only the new one may run, and an app that asks for
     # its key gets it without a question. Logging in with a password unlocks
     # it; the test user is logged in without one, so hand it over the same way.

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Guardroom
+GenericName=Security Status
+Comment=See how this computer is protected, and what could be better
+Exec=indomitusos-guardroom
+Icon=com.indomitusgroup.Guardroom
+Terminal=false
+Categories=System;Security;Settings;GTK;
+Keywords=security;firewall;encryption;ssh;remote;updates;permissions;flatpak;certificate;virus;clamav;selinux;secure boot;password;lock;privacy;
+StartupNotify=true
+StartupWMClass=com.indomitusgroup.Guardroom

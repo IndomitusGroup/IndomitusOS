@@ -11,7 +11,7 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Base | Fedora's own bare bootable image, `quay.io/fedora/fedora-bootc:45`, which Fedora rebuilds daily. `build_files/scripts/base.sh` adds what a desktop needs under it: the newest packages and kernel, hardware support and firmware, networking, sound, printing, Flatpak, containers, and video and audio codecs from [negativo17](https://negativo17.org/). It checks that all of it is there and stops the build if something is missing |
 | Desktop | Cinnamon 6.8, Wayland session by default, X11 session still available |
 | Login | LightDM with slick-greeter, the same login screen Linux Mint uses, and Mint's Login Window settings app (lightdm-settings) |
-| Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Fifteen wallpapers, nine with the IndomitusOS shield and six with Indomitus Group's winged guardian (`system_files/usr/share/backgrounds/indomitusos/`, IndomitusOS 1 by default, also on the login screen), replace Fedora's. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Pinned to the dock for new users: Firefox, indiMailbox, Files, LibreOffice Writer and Calc, Document Viewer, Pix, indiEdit, Velocitty, Armory, System Settings and System Monitor; the ones installed on first boot appear as they arrive (`build_files/scripts/dock-defaults.py`). Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it |
+| Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Fifteen wallpapers, nine with the IndomitusOS shield and six with Indomitus Group's winged guardian (`system_files/usr/share/backgrounds/indomitusos/`, IndomitusOS 1 by default, also on the login screen), replace Fedora's. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Pinned to the dock for new users: Firefox, indiMailbox, Files, LibreOffice Writer and Calc, Document Viewer, Pix, indiEdit, Velocitty, Armory, System Settings and System Monitor; the ones installed on first boot appear as they arrive (`build_files/scripts/dock-defaults.py`). Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it The boot and shutdown screen and any program that shows the system's logo get IndomitusOS's, from the `indomitusos-logos` package; Fedora's logo package isn't in the image (its logos are a trademark). |
 | Classic look | Indomitus Classic, an optional 1990s-style look: a switch in Welcome (First steps), or `indomitus-classic on` and `off`. It also moves the close button to the left, keeps scroll bars visible and switches to light mode, and puts everything back when turned off. The theme alone is in System Settings > Themes. GTK 3 Flatpaks follow it; newer GNOME apps and the login screen keep their own look. Source and how to change it: `build_files/packages/indomitus-classic-theme/` |
 | Welcome | IndomitusOS Welcome opens at login until turned off: checks updates, the firewall, Secure Boot, graphics and the fingerprint reader; one-click installs of the indiSuite apps and recommended apps from Flathub; help links. Source in `build_files/packages/indomitusos-welcome/`; the app lists are in its `apps.json` |
 | Passwords | Kept in the oo7 keyring, which your login password unlocks. Passwords and Keys (Seahorse) shows what's stored |
@@ -175,10 +175,14 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | python3-caldav | 1.6.0 | CalDAV library Calendar needs; not in Fedora 45. Held at 1.x, the series Mint ships, because Calendar uses an API that 2.x deprecates |
 | python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
 | python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
-| indomitusos-welcome | 1.4.1 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
+| indomitusos-welcome | 1.6.0 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | hardened_malloc | git d84693b | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
 | indomitusos-hardening | 1.0.1 | IndomitusOS security settings and the `indomitusos-security` command |
-| indomitusos-updates | 1.1.0 | Update checks, notifications and optional automatic downloads |
+| indomitusos-updates | 1.1.3 | Update checks, notifications and optional automatic downloads |
+| indomitusos-boxes | 1.5.0 | App boxes and the App Boxes app |
+| indomitusos-armory | 0.3.0 | Armory, the app store |
+| indomitusos-guardroom | 1.0.0 | Guardroom, the security overview |
+| indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
 | indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |
 | webapp-manager | 1.4.10 | Mint's Web Apps; not in Fedora 45 |
@@ -227,6 +231,16 @@ Node.js in the Development box comes from nodejs.org, because Debian 13's versio
 A box is not a sandbox. Apps in it can open and change everything in the user's home folder, even if the box is given a separate home. Flatpak is the safer choice whenever there is one.
 
 When IndomitusOS moves to a new Fedora release, change the Fedora images in `boxes.json` too (`boxes` and `distros`). Boxes people already have keep their old release until they delete and set them up again.
+
+## Guardroom
+
+**Guardroom** (`build_files/packages/indomitusos-guardroom/`) shows how a computer is protected on one page: updates and their signatures, the firewall and listening programs, remote access, Secure Boot, disk encryption, logins, SELinux and the other protective settings, the virus list, what Flatpak apps can reach, and certificates someone added. Each item has a sentence in plain words and, where something can be changed, a button that opens the place for it.
+
+- **It only reads**, as the user, without administrator rights. The only things it changes itself, after asking for a password, are turning off remote login and turning on virus list updates.
+- **No score, and no "you're secure".** It says what it found. What couldn't be read is shown as such, never as fine, and the page says that it can't tell whether someone has already broken in.
+- **"This is how I want it"** stops it from pointing something out. That's kept per finding (`~/.config/indomitusos/guardroom.json`), so it comes back if something about it changes, such as another app that can open all files.
+- **`indomitusos-guardroom --text`** prints the same report. The boot test uses it too.
+- **To add a check**, write a function in `checks.py` that returns a `Finding`, add it to `GROUPS`, and test it in `test_checks.py`, which every build runs.
 
 ## Firewall
 
@@ -287,7 +301,7 @@ Change `FEDORA_VERSION` in the `Containerfile`, push, test the build, then let i
 2. **Phase 2:** ✅ Mint-like defaults (theme, panel, applets), ✅ an app store (Armory), ✅ welcome app, ✅ indiSuite apps as optional Flatpaks
 3. ✅ **Phase 3:** hardening (see **Security** below), update notifications with optional automatic downloads
 4. **Phase 4:** ✅ automatic boot test before publishing, daily `:testing` and weekly `:stable` tags, Nvidia image (its driver can't be in the image everyone uses)
-5. **Phase 5:** dogfooding, benchmarks against LMDE 7, public preview
+5. **Phase 5:** dogfooding, benchmarks against LMDE 7, public preview. For the preview: give the ISO a label of its own (the build tool labels it `Fedora-S-dvd-…`, so GNOME Boxes and virt-manager take it for Fedora) together with an IndomitusOS entry in [osinfo-db](https://gitlab.com/libosinfo/osinfo-db), which is where they get names and recommended memory from. Without the entry, a new label would make them give the VM too little memory.
 
 ## Security
 

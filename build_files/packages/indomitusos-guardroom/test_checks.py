@@ -1,0 +1,307 @@
+#!/usr/bin/python3
+# Tests for Guardroom's checks, against made-up systems. Run in every build.
+# SPDX-License-Identifier: GPL-3.0-or-later
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+
+import checks
+from checks import CHOSEN, GOOD, LOOK, NOTE, UNKNOWN
+
+IMAGE = "ghcr.io/indomitusgroup/indomitusos"
+RULES = "kernel.kptr_restrict = 2\n-dev.tty.legacy_tiocsti = 0\nkernel.yama.ptrace_scope = 1\nvm.max_map_count = 1048576\n"
+FLATHUB_APP = "[Application]\nname={}\n\n[Context]\nshared=network;\nfilesystems={}\n\n[Session Bus Policy]\n{}\n"
+
+
+class System(unittest.TestCase):
+    """A healthy computer. Each test changes something."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+        checks.ROOT, checks.HOME, checks.CONFIG = self.root, "/home/pat", f"{self.root}/guardroom.json"
+        os.environ.pop("XDG_DATA_HOME", None)
+        self.said = {
+            "rpm-ostree status": self.deployment(f"ostree-unverified-registry:{IMAGE}:latest"),
+            "systemctl show": {"ufw.service": "active", "sshd.service": "inactive", "clamav-freshclam.service": "active"},
+            "ss": "udp UNCONN 0 0 0.0.0.0:5353 0.0.0.0:*\nudp UNCONN 0 0 [::]:5353 [::]:*\n"
+                  "udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\ntcp LISTEN 0 9 127.0.0.1:631 0.0.0.0:*\n"
+                  "tcp LISTEN 0 9 [::1]:631 [::]:*\n",
+            "ps": "systemd\nbash\ncinnamon\n",
+            "loginctl list-sessions": "2 1000 pat seat0 1234 user tty7 no -\nc1 990 lightdm seat0 900 greeter - no -\n",
+            "loginctl show-session": {"2": "Name=pat\nRemote=no\nRemoteHost=\nClass=user\n",
+                                      "c1": "Name=lightdm\nRemote=no\nClass=greeter\n",
+                                      "5": "Name=sam\nRemote=yes\nRemoteHost=192.168.1.9\nClass=user\n",
+                                      "6": "Name=kim\nRemote=no\nClass=user\n"},
+            "findmnt": "/dev/mapper/luks-1234[/ostree/deploy]\n",
+            "lsblk": "crypt\npart\ndisk\n",
+            "getent": "wheel:x:10:pat\n",
+        }
+        self.real, checks.run = checks.run, self.run_
+        self.addCleanup(setattr, checks, "run", self.real)
+        self.status()
+        self.put("/etc/containers/policy.json", json.dumps({
+            "default": [{"type": "reject"}],
+            "transports": {"docker": {IMAGE: [{"type": "sigstoreSigned", "keyPath": "/x"}],
+                                      "": [{"type": "insecureAcceptAnything"}]}}}))
+        self.put("/etc/ufw/ufw.conf", "# x\nENABLED=yes\nLOGLEVEL=low\n")
+        self.put("/etc/default/ufw", 'IPV6=yes\nDEFAULT_INPUT_POLICY="DROP"\n')
+        self.put("/sys/firmware/efi/efivars/SecureBoot-8be4df61", b"\x06\0\0\0\x01")
+        self.put("/usr/share/lightdm/lightdm.conf.d/50.conf", "[Seat:*]\n#autologin-user=\nuser-session=x\n")
+        self.put("/etc/lightdm/lightdm.conf", "[Seat:*]\n# autologin-user = nobody\n")
+        self.put("/sys/fs/selinux/enforce", "1")
+        self.put("/usr/lib/sysctl.d/60-indomitusos-hardening.conf", RULES)
+        self.put("/proc/sys/kernel/kptr_restrict", "2\n")
+        self.put("/proc/sys/kernel/yama/ptrace_scope", "1\n")
+        self.put("/proc/sys/dev/tty/legacy_tiocsti", "0\n")
+        self.put("/proc/sys/vm/max_map_count", "65530\n")
+        self.signatures(1)
+        self.app("org.gnome.Chess", "xdg-download;")
+        self.put("/etc/pki/ca-trust/source/anchors/.keep", "")
+        self.put("/etc/pki/ca-trust/source/README", "x")
+
+    # -- Helpers ------------------------------------------------------------
+    def put(self, path, text):
+        os.makedirs(os.path.dirname(self.root + path), exist_ok=True)
+        with open(self.root + path, "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode())
+
+    def drop(self, path):
+        full = self.root + path
+        (shutil.rmtree if os.path.isdir(full) else os.unlink)(full)
+
+    def status(self, **more):
+        self.put("/run/indomitusos/updates.json", json.dumps(
+            {"checked": int(time.time()) - 600, "system": "none", "urgent": [], "flatpak_updates": 0, **more}))
+
+    def signatures(self, days):
+        made = time.strftime("%d %b %Y %H-%M", time.localtime(time.time() - days * 86400))
+        self.put("/var/lib/clamav/daily.cvd", f"ClamAV-VDB:{made} -0500:27861:2000:90:x:y:z:1".encode().ljust(512) + b"\0")
+
+    def app(self, name, filesystems, bus=""):
+        self.put(f"/var/lib/flatpak/app/{name}/current/active/metadata", FLATHUB_APP.format(name, filesystems, bus))
+        self.put(f"/var/lib/flatpak/exports/share/applications/{name}.desktop",
+                 f"[Desktop Entry]\nName={name.rpartition('.')[2]}\n")
+
+    @staticmethod
+    def deployment(ref, days=1):
+        return json.dumps({"deployments": [{"container-image-reference": ref, "timestamp": int(time.time()) - days * 86400}]})
+
+    def run_(self, *cmd, **_more):
+        for key in (" ".join(cmd[:2]), cmd[0]):
+            if key in self.said:
+                said = self.said[key]
+                if said is None:
+                    return 1, ""
+                if key == "systemctl show":
+                    return 0, "\n\n".join(
+                        "ActiveState={}\nUnitFileState={}".format(said.get(u, "inactive"),
+                                                                  "enabled" if said.get(u) == "active" else "disabled")
+                        for u in cmd[3:])
+                return 0, said[cmd[2]] if isinstance(said, dict) else said
+        return self.real(*cmd) if cmd[0] == "openssl" else (127, "")
+
+    def expect(self, function, state, *words):
+        found = function()
+        everything = "\n".join([found.text, *found.details])
+        self.assertEqual(found.state, state, everything)
+        for word in words:
+            self.assertIn(word, everything)
+        return found
+
+    # -- Everything ---------------------------------------------------------
+    def test_healthy(self):
+        found = {n: f for _g, c in checks.check_all() for n, _t, f in c}
+        found.pop("screen-lock")        # asks the desktop, not the files
+        self.assertEqual({n: f.text for n, f in found.items() if f.state not in (GOOD, NOTE)}, {})
+
+    def test_nothing_readable(self):
+        """What can't be read is never reported as fine, or as wrong."""
+        self.said = {}
+        shutil.rmtree(self.root)
+        os.makedirs(self.root + "/sys/firmware/efi")
+        os.makedirs(self.root + "/sys/fs/selinux")
+        found = {n: f.state for _g, c in checks.check_all() for n, _t, f in c}
+        found.pop("screen-lock")
+        # No list of apps means there are none.
+        self.assertEqual({n for n, s in found.items() if s == GOOD}, {"box-apps"})
+        self.assertEqual({n for n, s in found.items() if s == LOOK}, set())
+
+    def test_broken_check(self):
+        self.assertEqual(checks.check("x", lambda: 1 / 0).state, UNKNOWN)
+
+    # -- Updates ------------------------------------------------------------
+    def test_updates(self):
+        self.expect(checks.system_updates, GOOD, "up to date", "This version was made")
+        self.status(system="staged")
+        self.expect(checks.system_updates, NOTE, "restart")
+        self.status(system="staged", urgent=[{"id": "a", "why": "Fixes a hole."}])
+        self.expect(checks.system_updates, LOOK, "Restart", "Fixes a hole.")
+        self.status(system="available")
+        self.expect(checks.system_updates, NOTE)
+        self.status(system="error")
+        self.expect(checks.system_updates, UNKNOWN)
+        self.status(checked=int(time.time()) - 9 * 86400)
+        self.expect(checks.system_updates, LOOK, "9 days ago")
+        self.status()
+        self.said["rpm-ostree status"] = self.deployment(f"ostree-unverified-registry:{IMAGE}:latest", 60)
+        self.expect(checks.system_updates, LOOK, "60 days ago")
+
+    def test_signature(self):
+        for ref in (f"ostree-image-signed:docker://{IMAGE}:latest", f"ostree-unverified-registry:{IMAGE}@sha256:ab",
+                    f"ostree-unverified-image:docker://{IMAGE}:latest"):
+            self.said["rpm-ostree status"] = self.deployment(ref)
+            self.expect(checks.update_signature, GOOD, IMAGE)
+        for other in ("ghcr.io/indomitusgroup/indomitusos-evil:latest", "docker.io/library/x"):
+            self.said["rpm-ostree status"] = self.deployment(f"ostree-unverified-registry:{other}")
+            self.expect(checks.update_signature, LOOK)
+
+    def test_app_updates(self):
+        self.status(flatpak_updates=2)
+        self.expect(checks.app_updates, NOTE, "2 updates for Flatpak")
+        self.put("/home/pat/.local/share/indomitusos-boxes/updates.json", json.dumps({"counts": {"a": 1}, "failed": {"a": 3}}))
+        self.expect(checks.app_updates, LOOK, "a")
+
+    # -- Network ------------------------------------------------------------
+    def test_firewall(self):
+        self.put("/etc/default/ufw", 'DEFAULT_INPUT_POLICY="ACCEPT"\n')
+        self.expect(checks.firewall, LOOK)
+        self.put("/etc/ufw/ufw.conf", "ENABLED=no\n")
+        self.expect(checks.firewall, LOOK, "off")
+        self.expect(checks.open_ports, LOOK, "5353")
+        self.put("/etc/ufw/ufw.conf", "ENABLED=yes\n")
+        self.said["systemctl show"]["ufw.service"] = "failed"
+        self.expect(checks.firewall, LOOK, "off")
+
+    def test_ports(self):
+        found = self.expect(checks.open_ports, NOTE, "1 port", "Port 5353 (UDP)")
+        self.assertEqual(len(found.details), 1)     # not 53 and 631, which are only for this computer
+        self.said["ss"] = 'tcp LISTEN 0 5 *:8000 *:* users:(("python3",pid=1,fd=3))\n'
+        self.expect(checks.open_ports, NOTE, "Port 8000 (TCP): python3")
+        self.said["ss"] = ""
+        self.expect(checks.open_ports, GOOD)
+
+    def test_remote(self):
+        self.said["systemctl show"]["sshd.socket"] = "active"
+        self.expect(checks.remote_login, LOOK)
+        self.said["ps"] += "rustdesk\nXvnc\n"
+        self.expect(checks.screen_sharing, LOOK, "RustDesk and VNC")
+        self.said["ps"] = "bash\n"
+        self.said["ss"] = "tcp LISTEN 0 9 0.0.0.0:5900 0.0.0.0:*\n"
+        self.expect(checks.screen_sharing, LOOK, "5900")
+
+    def test_signed_in(self):
+        self.expect(checks.signed_in, GOOD, "Only you")
+        self.said["loginctl list-sessions"] += "6 1002 kim seat0 1 user tty8 yes -\n"
+        self.expect(checks.signed_in, NOTE, "kim and pat")
+        self.said["loginctl list-sessions"] += "5 1001 sam - 1 user pts/0 no -\n"
+        self.expect(checks.signed_in, LOOK, "sam from 192.168.1.9")
+
+    # -- Starting up --------------------------------------------------------
+    def test_starting(self):
+        self.put("/sys/firmware/efi/efivars/SecureBoot-8be4df61", b"\x06\0\0\0\x00")
+        self.expect(checks.secure_boot, LOOK, "Off")
+        self.drop("/sys/firmware/efi")
+        self.expect(checks.secure_boot, NOTE, "BIOS")
+        self.said["findmnt"], self.said["lsblk"] = "/dev/vda3\n", "part\ndisk\n"
+        self.expect(checks.disk_encryption, LOOK, "Encrypt my data")
+        self.said["getent"] = "wheel:x:10:pat,sam\n"
+        self.expect(checks.administrators, NOTE, "pat and sam")
+
+    def test_auto_login(self):
+        self.put("/etc/lightdm/lightdm.conf.d/70.conf", "[Seat:*]\nautologin-user=pat\n")
+        self.expect(checks.auto_login, LOOK, "pat")
+        self.put("/etc/lightdm/lightdm.conf", "[Seat:*]\nautologin-user=\nautologin-guest=false\n")
+        self.expect(checks.auto_login, GOOD)    # the last one counts
+
+    def test_screen_lock(self):
+        for lock, idle, state in ((True, 900, GOOD), (True, 0, LOOK), (False, 900, LOOK), (True, 7200, NOTE), (True, None, GOOD)):
+            self.assertEqual(checks.screen_lock_finding(lock, idle).state, state)
+
+    # -- Protection ---------------------------------------------------------
+    def test_protection(self):
+        self.put("/sys/fs/selinux/enforce", "0")
+        self.expect(checks.selinux, LOOK, "notes")
+        self.drop("/sys/fs/selinux")
+        self.expect(checks.selinux, LOOK, "off")
+        self.put("/proc/sys/kernel/yama/ptrace_scope", "2\n")   # stricter
+        self.expect(checks.hardening, GOOD, "3 settings")
+        self.put("/proc/sys/kernel/yama/ptrace_scope", "0\n")
+        self.expect(checks.hardening, LOOK, "kernel.yama.ptrace_scope: 0 instead of 1")
+
+    def test_virus_list(self):
+        self.signatures(12)
+        self.expect(checks.virus_signatures, LOOK, "12 days old")
+        self.signatures(1)
+        self.said["systemctl show"]["clamav-freshclam.service"] = "failed"
+        self.expect(checks.virus_signatures, LOOK, "isn't being updated")
+        self.drop("/var/lib/clamav")
+        self.expect(checks.virus_signatures, LOOK)
+        self.said["systemctl show"]["clamav-freshclam.service"] = "active"
+        self.expect(checks.virus_signatures, NOTE)
+
+    # -- Apps ---------------------------------------------------------------
+    def test_flatpaks(self):
+        self.expect(checks.flatpaks, GOOD)
+        self.put("/usr/share/flatpak/preinstall.d/x.preinstall", "[Flatpak Preinstall com.github.tchx84.Flatseal]\nBranch=stable\n")
+        self.app("com.github.tchx84.Flatseal", "xdg-config;", "org.freedesktop.Flatpak=talk")
+        self.expect(checks.flatpaks, NOTE, "outside its sandbox")
+        self.app("org.x.Reader", "home:ro;xdg-music;")
+        self.app("org.x.Editor", "host;")
+        found = self.expect(checks.flatpaks, LOOK, "2 Flatpak", "Came with", "Flatseal: run", "Editor: open all your files, and most", "not change them")
+        # Taken away in Flatseal, by the user, for one app
+        self.put("/home/pat/.local/share/flatpak/overrides/org.x.Editor", "[Context]\nfilesystems=!host;\n")
+        after = self.expect(checks.flatpaks, LOOK, "1 Flatpak app you")
+        self.assertNotEqual(found.mark, after.mark)
+        # ... and given to another one, which nobody but the user did
+        self.put("/home/pat/.local/share/flatpak/overrides/org.gnome.Chess", "[Context]\nfilesystems=home;\n")
+        self.expect(checks.flatpaks, LOOK, "Chess: open all your files")
+
+    def test_boxes(self):
+        self.expect(checks.box_apps, GOOD)
+        self.put("/home/pat/.local/share/indomitusos-boxes/apps.json", json.dumps({"x": {"geany": {"name": "Geany"}}}))
+        self.expect(checks.box_apps, NOTE, "1 app runs", "Geany")
+
+    def test_certificates(self):
+        self.put("/usr/share/pki/ca-trust-source/ca-bundle.trust.p11-kit", "x")     # the system's own
+        os.symlink("/usr/share/x", self.root + "/etc/pki/ca-trust/source/ca-bundle.legacy.crt")
+        self.expect(checks.certificates, GOOD)
+        if shutil.which("openssl"):
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "9", "-keyout", os.devnull,
+                            "-subj", "/O=Example Corp/CN=Example Inspection CA", "-out",
+                            f"{self.root}/etc/pki/ca-trust/source/anchors/corp.pem"], check=True, capture_output=True)
+            self.expect(checks.certificates, LOOK, "Example Inspection CA", "1 certificate authority")
+        self.put("/etc/pki/ca-trust/source/anchors/odd.crt", "not a certificate")
+        self.expect(checks.certificates, LOOK, "odd.crt")
+
+    # -- Choices ------------------------------------------------------------
+    def test_choices(self):
+        self.said["systemctl show"]["sshd.service"] = "active"
+        found = checks.check("remote-login", checks.remote_login)
+        self.assertEqual(found.state, LOOK)
+        checks.choose("remote-login", found.mark)
+        self.assertEqual(checks.check("remote-login", checks.remote_login).state, CHOSEN)
+        checks.choose("remote-login", None)
+        self.assertEqual(checks.check("remote-login", checks.remote_login).state, LOOK)
+        # A choice about one thing doesn't cover the next
+        self.app("org.x.Editor", "host;")
+        checks.choose("flatpaks", checks.flatpaks().mark)
+        self.assertEqual(checks.check("flatpaks", checks.flatpaks).state, CHOSEN)
+        self.app("org.x.New", "host;")
+        self.assertEqual(checks.check("flatpaks", checks.flatpaks).state, LOOK)
+        with open(checks.CONFIG, "w") as f:
+            f.write("not json")
+        self.assertEqual(checks.choices(), {})
+
+    def test_report(self):
+        text = checks.report(checks.check_all())
+        self.assertIn("[Fine] Firewall", text)
+        self.assertIn("can't tell whether someone has already broken in", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

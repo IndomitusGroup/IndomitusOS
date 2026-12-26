@@ -1,0 +1,286 @@
+#!/usr/bin/python3
+# Guardroom: how this computer is protected, on one page. It only reads and
+# reports; its buttons open the place where something can be changed. The
+# checks themselves are in checks.py.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import gettext
+import os
+import subprocess
+import sys
+import threading
+import time
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.environ.get("INDOMITUSOS_GUARDROOM_DATA", "/usr/share/indomitusos-guardroom"))
+import checks  # noqa: E402
+from checks import CHOSEN, GOOD, LOOK, NOTE, UNKNOWN  # noqa: E402
+
+gettext.textdomain("indomitusos-guardroom")
+_ = gettext.gettext
+APP_ID = "com.indomitusgroup.Guardroom"
+
+if sys.argv[1:]:
+    if sys.argv[1:] != ["--text"]:
+        print("Usage: indomitusos-guardroom [--text]\n--text prints the report instead of opening a window.")
+        sys.exit(0 if sys.argv[1] in ("-h", "--help") else 2)
+    print(checks.report(checks.check_all()))
+    sys.exit(0)
+
+import gi  # noqa: E402
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+
+CSS = b"""
+.guard-title { font-size: 170%; font-weight: bold; }
+.guard-state { font-size: 88%; font-weight: bold; }
+.guard-good { color: #4fae7b; }
+.guard-look { color: #e8a33d; }
+.guard-quiet { color: alpha(currentColor, 0.65); }
+"""
+# Every state has a shape, words and a color, so none depends on color alone.
+LOOKS = {GOOD: ("object-select-symbolic", "guard-good"), LOOK: ("dialog-warning-symbolic", "guard-look"),
+         NOTE: ("dialog-information-symbolic", "guard-quiet"), UNKNOWN: ("dialog-question-symbolic", "guard-quiet"),
+         CHOSEN: ("avatar-default-symbolic", "guard-quiet")}
+
+
+def label(text="", wrap=True, dim=False, style=None, **more):
+    widget = Gtk.Label(label=text, xalign=0, wrap=wrap, **more)
+    if wrap:
+        widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    for name in ("dim-label" if dim else None, style):
+        if name:
+            widget.get_style_context().add_class(name)
+    return widget
+
+
+class Row(Gtk.ListBoxRow):
+    def __init__(self, window, name, title, found):
+        super().__init__(activatable=False)
+        self.window, self.name, self.found, self.more = window, name, found, None
+        icon, style = LOOKS[found.state]
+        line = Gtk.Box(spacing=14)
+        line.set_border_width(12)
+        image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR)
+        image.set_valign(Gtk.Align.START)
+        image.set_margin_top(2)
+        image.get_style_context().add_class(style)
+        image.get_accessible().set_name(checks.WORDS[found.state])
+        line.pack_start(image, False, False, 0)
+
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        head = Gtk.Box(spacing=10)
+        bold = label(wrap=False)
+        bold.set_markup(f"<b>{GLib.markup_escape_text(title)}</b>")
+        head.pack_start(bold, False, False, 0)
+        if found.state != GOOD:
+            state = label(checks.WORDS[found.state], wrap=False, style="guard-state")
+            state.get_style_context().add_class(style)
+            head.pack_start(state, False, False, 0)
+        words.pack_start(head, False, False, 0)
+        words.pack_start(label(found.text, max_width_chars=64), False, False, 0)
+        if found.details or found.state in (LOOK, CHOSEN):
+            more = Gtk.Expander(label=_("More"))
+            inside = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=6)
+            if found.details:
+                inside.pack_start(label("\n".join(found.details), dim=True, selectable=True, can_focus=False,
+                                        max_width_chars=64), False, False, 0)
+            if found.state in (LOOK, CHOSEN):
+                keep = Gtk.CheckButton(label=_("This is how I want it"), active=found.state == CHOSEN,
+                                       halign=Gtk.Align.START)
+                keep.set_tooltip_text(_("Stops pointing it out, until something about it changes"))
+                keep.connect("toggled", self.on_keep)
+                inside.pack_start(keep, False, False, 0)
+            more.add(inside)
+            words.pack_start(more, False, False, 0)
+            self.more = more
+        line.pack_start(words, True, True, 0)
+
+        self.button = None
+        if found.action:
+            text, command = found.action
+            self.button = Gtk.Button(label=text, valign=Gtk.Align.START)
+            self.button.connect("clicked", lambda _b: window.do(self, command))
+            line.pack_end(self.button, False, False, 0)
+        self.add(line)
+
+    def is_open(self):
+        return bool(self.more and self.more.get_expanded())
+
+    def open(self):
+        if self.more:
+            self.more.set_expanded(True)
+
+    def on_keep(self, tick):
+        checks.choose(self.name, self.found.mark if tick.get_active() else None)
+        self.found.state = CHOSEN if tick.get_active() else LOOK
+        GLib.idle_add(self.window.show_results)     # after the click is done with this row
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title=_("Guardroom"))
+        self.set_icon_name(APP_ID)
+        self.set_default_size(780, 720)
+        self.results, self.checking, self.checked = [], False, 0
+        css = Gtk.CssProvider()
+        css.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(self.get_screen(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        bar = Gtk.HeaderBar(show_close_button=True, title=_("Guardroom"))
+        self.again = Gtk.Button(label=_("Check again"))
+        self.again.connect("clicked", lambda _b: self.check())
+        bar.pack_start(self.again)
+        self.copy = Gtk.Button(label=_("Copy report"), sensitive=False)
+        self.copy.set_tooltip_text(_("Copies everything as text. It names your apps and accounts, so think about who you "
+                                     "give it to."))
+        self.copy.connect("clicked", self.on_copy)
+        bar.pack_end(self.copy)
+        self.set_titlebar(bar)
+
+        self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.page.set_border_width(24)
+        self.scroll.add(self.page)
+        self.add(self.scroll)
+        self.connect("focus-in-event", self.on_focus)
+        self.check()
+
+    # -- Looking ------------------------------------------------------------
+    def check(self):
+        if self.checking:
+            return
+        self.checking = True
+        self.again.set_sensitive(False)
+        if not self.results:
+            waiting = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, expand=True)
+            spinner = Gtk.Spinner()
+            spinner.start()
+            waiting.pack_start(spinner, False, False, 0)
+            waiting.pack_start(label(_("Making the rounds…")), False, False, 0)
+            self.page.pack_start(waiting, True, True, 0)
+            self.page.show_all()
+
+        def work():
+            # The screen lock's settings are read through GSettings, which
+            # may be done from any thread; the rest reads files and programs.
+            results = checks.check_all()
+            GLib.idle_add(self.checked_all, results)
+        threading.Thread(target=work, daemon=True).start()
+
+    def checked_all(self, results):
+        self.results, self.checking, self.checked = results, False, time.monotonic()
+        self.again.set_sensitive(True)
+        self.copy.set_sensitive(True)
+        self.show_results()
+        return False
+
+    def on_focus(self, *_args):
+        # Back from changing something elsewhere
+        if self.results and time.monotonic() - self.checked > 5:
+            self.check()
+        return False
+
+    # -- Showing ------------------------------------------------------------
+    def show_results(self):
+        position = self.scroll.get_vadjustment().get_value()
+        opened = {row.name for row in self.rows() if row.is_open()}
+        for child in self.page.get_children():
+            child.destroy()
+        headline, sentence = checks.summary(self.results)
+        found = [(name, title, f.state) for _g, c in self.results for name, title, f in c]
+        looks = [(name, title) for name, title, state in found if state == LOOK]
+        icon, style = LOOKS[LOOK if looks else UNKNOWN if any(s == UNKNOWN for _n, _t, s in found) else GOOD]
+        head = Gtk.Box(spacing=16)
+        image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG)
+        image.get_style_context().add_class(style)
+        image.set_valign(Gtk.Align.START)
+        head.pack_start(image, False, False, 0)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
+        words.pack_start(label(headline, style="guard-title"), False, False, 0)
+        if looks:
+            links = label(max_width_chars=70)
+            links.set_markup(checks.listed(f'<a href="{name}">{GLib.markup_escape_text(title)}</a>' for name, title in looks))
+            links.connect("activate-link", lambda _l, name: self.go_to(name))
+            words.pack_start(links, False, False, 0)
+        words.pack_start(label(sentence, dim=True, max_width_chars=76), False, False, 0)
+        head.pack_start(words, True, True, 0)
+        self.page.pack_start(head, False, False, 0)
+        for group, found in self.results:
+            title = label(wrap=False, margin_top=8)
+            title.set_markup(f"<b>{GLib.markup_escape_text(group)}</b>")
+            self.page.pack_start(title, False, False, 0)
+            rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+            rows.get_style_context().add_class("frame")
+            for name, heading, finding in found:
+                rows.add(Row(self, name, heading, finding))
+            self.page.pack_start(rows, False, False, 0)
+        self.page.show_all()
+        for row in self.rows():
+            if row.name in opened:
+                row.open()
+        GLib.idle_add(lambda: self.scroll.get_vadjustment().set_value(position) and False)
+        return False
+
+    def go_to(self, name):
+        row = next((r for r in self.rows() if r.name == name), None)
+        if row:
+            row.open()
+            y = row.translate_coordinates(self.page, 0, 0)[-1]
+            self.scroll.get_vadjustment().set_value(max(y - 60, 0))
+        return True     # not a web address
+
+    def rows(self):
+        return [row for child in self.page.get_children() if isinstance(child, Gtk.ListBox) for row in child.get_children()]
+
+    # -- Doing --------------------------------------------------------------
+    def do(self, row, command):
+        """Open a program, or change a service, which asks for a password."""
+        if command[0] != "pkexec":
+            try:
+                subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL)
+            except OSError:
+                self.tell(_("{} isn't installed.").format(command[0]))
+            return
+        row.button.set_sensitive(False)
+
+        def work():
+            p = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            GLib.idle_add(done, p.returncode, p.stderr.strip())
+
+        def done(code, said):
+            if code not in (0, 126):    # 126: the password question was closed
+                self.tell(_("Nothing was changed."), said.splitlines()[-1] if said else "")
+            self.check()
+            return False
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_copy(self, _button):
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(checks.report(self.results), -1)
+        self.copy.set_label(_("Copied"))
+        GLib.timeout_add(2000, lambda: self.copy.set_label(_("Copy report")) and False)
+
+    def tell(self, title, text=""):
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.INFO,
+                                   buttons=Gtk.ButtonsType.CLOSE, text=title, secondary_text=text)
+        dialog.connect("response", lambda d, _r: d.destroy())
+        dialog.show()
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID)
+
+    def do_activate(self):
+        window = next(iter(self.get_windows()), None)
+        if not window:
+            window = Window(self)
+            window.show_all()
+        window.present()
+
+
+if __name__ == "__main__":
+    GLib.set_prgname(APP_ID)
+    sys.exit(App().run(sys.argv))

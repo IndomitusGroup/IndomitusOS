@@ -34,6 +34,11 @@ for part in ostree-prepare-root plymouthd systemd-cryptsetup; do
         exit 1
     fi
 done
+# The logo on the boot screen comes from the initramfs, not from the system.
+if ! lsinitrd -f usr/share/plymouth/themes/spinner/watermark.png "${initramfs}" 2>/dev/null \
+        | cmp -s - /usr/share/plymouth/themes/spinner/watermark.png; then
+    echo "::warning::The boot screen may not show the IndomitusOS logo"
+fi
 echo "Boot files made for kernel ${kernel} ($(du -h "${initramfs}" | cut -f1))"
 
 # Every system account in the image must be found by name on the installed

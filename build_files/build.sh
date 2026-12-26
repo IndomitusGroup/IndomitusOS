@@ -145,7 +145,13 @@ test ${#LOCAL_RPMS[@]} -gt 0
 dnf5 -y install "${LOCAL_RPMS[@]}"
 rpm -q xviewer pix gufw clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme \
     webapp-manager bulky thingy sticky xepub superlight unfold indomitusos-backgrounds \
-    hardened_malloc indomitusos-hardening indomitusos-updates indomitusos-boxes indomitusos-armory indomitus-classic-theme
+    hardened_malloc indomitusos-hardening indomitusos-updates indomitusos-boxes indomitusos-armory indomitus-classic-theme \
+    indomitusos-logos indomitusos-guardroom
+# indomitusos-logos took its place, so nothing shows Fedora's logo any more.
+if rpm -qa --qf '%{NAME}\n' | grep -E '^(fedora|generic)-logos'; then
+    echo "Fedora's logos are still in the image (see above)" >&2
+    exit 1
+fi
 
 # Superlight replaces GNOME System Monitor, as in Linux Mint 27. Only removed
 # if nothing else needs it.
@@ -596,6 +602,7 @@ set_os_release() {
     fi
 }
 set_os_release NAME "IndomitusOS"
+set_os_release LOGO "indomitusos-logo"
 set_os_release PRETTY_NAME "IndomitusOS (Fedora ${FEDORA_VERSION})"
 set_os_release VARIANT "IndomitusOS"
 set_os_release VARIANT_ID "indomitusos"

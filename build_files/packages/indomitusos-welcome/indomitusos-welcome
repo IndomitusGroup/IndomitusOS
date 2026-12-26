@@ -517,6 +517,11 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         auto_row.get_child().attach(self.auto_switch, 3, 0, 1, 2)
         lb.add(auto_row)
 
+        lb.add(Row("com.indomitusgroup.Guardroom", _("Guardroom"),
+                   _("How this computer is protected, on one page: updates, remote access, encryption, "
+                     "what your apps can reach and more."),
+                   _("Open"), lambda _r: self.launch(["indomitusos-guardroom"])))
+
         if firewall_on():
             fw = _("On. Incoming connections are blocked; outgoing are allowed.")
         else:
