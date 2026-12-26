@@ -14,6 +14,35 @@ if [ -n "${BASH_VERSION-}${ZSH_VERSION-}" ] && [ -z "${CONTAINER_ID-}" ]; then
         command dnf "$@"
     }
 
+    # Adding packages to the system itself stops its updates, so it's locked
+    # (/etc/rpm-ostreed.conf). rpm-ostree only says that it can't.
+    # Returns whether to go on.
+    _indomitusos_layering() {
+        case "${1-} ${2-}" in "install "*|"override remove"|"override replace") ;; *) return 0 ;; esac
+        case " $* " in *" --help "*|*" -h "*|*" --dry-run "*|*" -n "*) return 0 ;; esac
+        if grep -qiE '^[[:space:]]*LockLayering[[:space:]]*=[[:space:]]*(true|yes|1)' /etc/rpm-ostreed.conf 2>/dev/null; then
+            echo "Packages can't be added to the system itself: its updates, security fixes included, would stop." >&2
+            echo "  For an app, look in Armory, in the menu." >&2
+            echo "  For a program in the terminal: dnf install NAME" >&2
+            echo "If it really has to be part of the system, /etc/rpm-ostreed.conf says how." >&2
+            return 1
+        fi
+        echo "Note: with this, system updates no longer come by themselves. Get them often: sudo rpm-ostree upgrade" >&2
+    }
+    _indomitusos_sudo() {
+        if [ "${1-}" = rpm-ostree ]; then
+            shift
+            _indomitusos_layering "$@" || return 1
+            set -- rpm-ostree "$@"
+        fi
+        command sudo "$@"
+    }
+    _indomitusos_rpm_ostree() { _indomitusos_layering "$@" || return 1; command rpm-ostree "$@"; }
+    # (In quotes, so that an alias named sudo doesn't get in the way, and other
+    # shells don't trip over it. bash as "sh" doesn't allow such a name.)
+    eval 'function sudo { _indomitusos_sudo "$@"; }'
+    case ":${SHELLOPTS-}:" in *:posix:*) ;; *) eval 'function rpm-ostree { _indomitusos_rpm_ostree "$@"; }' ;; esac
+
     _indomitusos_not_found() {
         # Is it in one of the person's boxes? Then it runs there. The first
         # time also puts it in ~/.local/bin, so the next one doesn't come here.

@@ -46,8 +46,10 @@ def kind_of(what):
 
 def main(args):
     if args == ["on"]:
-        run("systemctl", "stop", "indomitusos-firewall-on@*.timer")     # see indomitusos-firewall-off
+        # What would turn it on later (see indomitusos-firewall-off) goes last,
+        # so that it's still there if this doesn't work.
         run("systemctl", "enable", "--now", "firewalld.service")
+        run("systemctl", "stop", "indomitusos-firewall-on@*.timer")
     elif len(args) == 3 and args[0] == "open" and args[2] in ZONES and kind_of(args[1]):
         kind = kind_of(args[1])
         # First for good, which also finds out whether there's such a service;

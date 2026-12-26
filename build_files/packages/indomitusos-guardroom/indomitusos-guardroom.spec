@@ -2,7 +2,7 @@
 # to this spec.
 
 Name:           indomitusos-guardroom
-Version:        1.2.0
+Version:        1.3.0
 Release:        1.indomitusos%{?dist}
 Summary:        See how this computer is protected, and what could be better
 License:        GPL-3.0-or-later
@@ -85,6 +85,16 @@ PYTHONPATH=%{buildroot}%{_datadir}/indomitusos-guardroom python3 -B %{SOURCE4}
 %{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Guardroom.svg
 
 %changelog
+* Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.3.0-1.indomitusos
+- Update signatures: tells apart ours, someone else's and a rule that blocks
+  every update, and goes by where updates come from now
+- Says when it can't tell what detailed firewall rules let in
+- Strict: also checks its kernel options and the block on USB devices
+- App updates: says when Flatpak couldn't be asked
+- Turning the firewall off or on never leaves it without what brings it back
+- Tells when a system that was changed with rpm-ostree can't be updated, and how
+  to undo it
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.2.0-1.indomitusos
 - A switch to turn the firewall off: for a while, until a restart or for good
 - Say that the firewall is off when it's stopped but starts with the computer

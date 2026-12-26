@@ -2,7 +2,7 @@
 # the opt-in strict level. Every file lives next to this spec.
 
 Name:           indomitusos-hardening
-Version:        1.0.1
+Version:        1.1.0
 Release:        1.indomitusos%{?dist}
 Summary:        IndomitusOS security and privacy settings
 License:        GPL-3.0-or-later
@@ -17,6 +17,7 @@ Source6:        60-indomitusos.coredump.conf
 Source7:        chrony.conf
 Source8:        firefox-policies.json
 Source9:        indomitusos-security
+Source10:       strict-kernel-options
 BuildArch:      noarch
 
 BuildRequires:  python3
@@ -55,7 +56,13 @@ install -Dm0644 %{SOURCE7} %{buildroot}%{_datadir}/indomitusos/chrony.conf
 install -Dm0644 %{SOURCE8} %{buildroot}%{_datadir}/indomitusos/firefox-policies.json
 install -Dm0755 %{SOURCE9} %{buildroot}%{_bindir}/indomitusos-security
 
+install -Dm0644 %{SOURCE10} %{buildroot}%{_datadir}/indomitusos/strict-kernel-options
+
+%check
+bash -n %{SOURCE9}
+
 %files
+%{_datadir}/indomitusos/strict-kernel-options
 %{_prefix}/lib/sysctl.d/60-indomitusos-hardening.conf
 %dir %{_prefix}/lib/bootc
 %dir %{_prefix}/lib/bootc/kargs.d
@@ -70,6 +77,11 @@ install -Dm0755 %{SOURCE9} %{buildroot}%{_bindir}/indomitusos-security
 %{_bindir}/indomitusos-security
 
 %changelog
+* Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.0-1.indomitusos
+- Turning strict off puts back what was there before, and an administrator's own
+  USBGuard rules are never replaced
+- If turning strict on fails halfway, it's undone
+
 * Thu Dec 24 2026 IndomitusOS <hello@indomitusgroup.com> - 1.0.1-1.indomitusos
 - The hardened allocator needs --test to turn on, because LightDM doesn't
   start with it

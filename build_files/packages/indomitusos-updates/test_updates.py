@@ -13,7 +13,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 HERE = os.environ.get("INDOMITUSOS_UPDATES_SOURCE", os.path.dirname(os.path.abspath(__file__)))
-A, B, C = ("sha256:" + x * 64 for x in "abc")
+A, B, C, D = ("sha256:" + x * 64 for x in "abcd")
 DAY = 86400
 
 
@@ -34,10 +34,12 @@ class Checker(unittest.TestCase):
         self.folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.folder)
         checker.OUT = f"{self.folder}/run/updates.json"
+        checker.KEPT = f"{self.folder}/kept.json"
         checker.CONF, checker.OWN_NOTICES = f"{self.folder}/conf", f"{self.folder}/notices"
         checker.CHANGES = [f"{self.folder}/deploy"]
         self.booted, self.staged, self.newest = A, None, A
         self.online, self.fixes, self.apps, self.ran, self.can_download = True, {}, 0, [], True
+        self.no_flatpak, self.changed = False, set()     # which were changed with rpm-ostree
         checker.run, checker.bootc = self.run_, self.bootc
         checker.print = lambda *_a, **_k: None
         checker.log = lambda _t: None
@@ -45,12 +47,17 @@ class Checker(unittest.TestCase):
 
     def bootc(self, *args):
         self.ran.append(" ".join(args))
-        entry = lambda d: {"image": {"imageDigest": d}} if d else None  # noqa: E731
+        def entry(slot, digest):
+            # As in bootc: what a changed system runs, it doesn't say.
+            return digest and {"image": None if slot in self.changed else {"imageDigest": digest},
+                               "incompatible": slot in self.changed}
         if args[0] == "status":
             return 0, json.dumps({"spec": {"image": {"image": "ghcr.io/x/y:latest"}},
-                                  "status": {"booted": entry(self.booted), "staged": entry(self.staged)}}), ""
+                                  "status": {"booted": entry("booted", self.booted), "staged": entry("staged", self.staged)}}), ""
         if not self.online:
             return 1, "", "no route to host"
+        if self.changed:
+            return 1, "", "error: Upgrading: Deployment contains local rpm-ostree modifications; cannot upgrade via bootc."
         if args == ("upgrade", "--check"):
             return (0, f"Update available for: x\n  Digest: {self.newest}\n", "") if self.newest != self.booted \
                 else (0, "No changes in: x\n", "")
@@ -59,8 +66,10 @@ class Checker(unittest.TestCase):
         self.staged = self.newest
         return 0, "", ""
 
-    def run_(self, *cmd):
+    def run_(self, *cmd, timeout=None):
         self.ran.append(" ".join(cmd))
+        if cmd[0] == "flatpak" and self.no_flatpak:
+            return 1, "", "broken"
         if cmd[0] == "flatpak":
             if cmd[1] == "update":
                 self.apps = 0
@@ -93,9 +102,9 @@ class Checker(unittest.TestCase):
         # A newer one that isn't urgent doesn't replace the downloaded one
         self.newest = C
         self.expect([], 0, "staged", B)
-        self.fixes = {C: {"x": "Fixes a hole."}}
-        self.expect([], 0, "available", C, urgent=[{"id": "x", "why": "Fixes a hole."}])
-        self.expect(["--download"], 0, "staged", C)
+        self.newest, self.fixes = D, {D: {"x": "Fixes a hole."}}
+        self.expect([], 0, "available", D, urgent=[{"id": "x", "why": "Fixes a hole."}])
+        self.expect(["--download"], 0, "staged", D)
 
     def test_offline(self):
         self.online = False
@@ -115,6 +124,82 @@ class Checker(unittest.TestCase):
         self.expect(["--download"], 1, "available", B)
         self.can_download = True
         self.expect(["--download"], 0, "staged", B)
+
+    def asked_servers(self):
+        return [c for c in self.ran if c.startswith(("skopeo", "upgrade")) or c.startswith("flatpak") and "--cached" not in c]
+
+    def test_urgent_fix_newer_than_the_download(self):
+        """B is downloaded; only C has the urgent fix, and can't be downloaded."""
+        fix = [{"id": "x", "why": "Fixes a hole."}]
+        self.staged, self.newest, self.fixes, self.can_download = B, C, {C: {"x": "Fixes a hole."}}, False
+        self.expect([], 0, "available", C, urgent=fix, staged=B, newest=C)
+        self.ran.clear()
+        self.expect(["--refresh"], 0, "available", C, urgent=fix)
+        self.assertEqual(self.asked_servers(), [])
+        self.expect(["--download"], 1, "available", C, urgent=fix)
+        self.online = False
+        self.expect([], 1, "available", C, urgent=fix)
+        # Restarted into B, and /run is empty: still without a connection
+        self.booted, self.staged = B, None
+        os.unlink(checker.OUT)
+        self.expect(["--if-due"], 0, "available", C, urgent=fix, checked=0)
+        self.online = self.can_download = True
+        self.expect(["--download"], 0, "staged", C, urgent=fix)
+        self.booted, self.staged = C, None
+        with open(checker.OWN_NOTICES, "w") as f:
+            json.dump(fix, f)
+        self.expect([], 0, "none", urgent=[])
+
+    def test_failed_download_of_something_newer(self):
+        """Not urgent, but whoever asked for it has to hear that it failed."""
+        self.staged, self.newest, self.can_download = B, C, False
+        self.expect(["--download"], 1, "staged", B, urgent=[])
+
+    def test_unknown_download(self):
+        """Something newer was downloaded by hand, and nobody can say what it fixes."""
+        fix = [{"id": "x", "why": "Fixes a hole."}]
+        self.newest, self.fixes = B, {B: {"x": "Fixes a hole."}}
+        self.expect([], 0, "available", B, urgent=fix)
+        self.staged = C
+        self.expect(["--refresh"], 0, "staged", C, urgent=fix, recheck=True)
+        self.newest, self.fixes = C, {C: {"x": "Fixes a hole."}}
+        self.ran.clear()
+        self.expect(["--if-due"], 0, "staged", C, urgent=fix, recheck=False)    # though it just looked
+        self.assertIn("upgrade --check", self.ran)
+
+    def test_flatpaks_fail(self):
+        self.no_flatpak = True
+        status = self.expect([], 0, "none", flatpak_updates=None, flatpak_checked=0)
+        self.assertTrue(status["checked"])
+        self.no_flatpak, self.apps = False, 2
+        good = self.expect([], 0, "none", flatpak_updates=2)
+        self.no_flatpak = True
+        self.expect([], 0, "none", flatpak_updates=2, flatpak_checked=good["flatpak_checked"])
+        self.assertFalse([c for c in self.ran if "--app" in c])     # what apps run on counts too
+
+    def test_changed_system(self):
+        """Someone used rpm-ostree install: bootc says no until that's undone."""
+        self.newest = B
+        self.expect([], 0, "available", B)
+        self.changed = {"booted"}
+        self.ran.clear()
+        checked = checker.previous()["checked"]
+        for how, code in (("--refresh", 0), ("--if-due", 0), ("", 0), ("--download", 1)):
+            status = self.expect([how] if how else [], code, "blocked", "", urgent=[], checked=checked)
+        self.assertNotIn("upgrade --check", self.ran)
+        self.assertEqual(status["newest"], B)
+        self.ran.clear()
+        checker.save({**status, "checked": 0})
+        self.go("--if-due")
+        self.assertEqual(self.ran, [])                      # not every hour
+        self.staged = A                                     # rpm-ostree reset
+        self.expect(["--refresh"], 0, "unblocking")
+        self.staged, self.changed = B, {"staged"}           # changed, but not restarted yet
+        self.expect(["--refresh"], 0, "blocked")
+        self.staged, self.changed = None, set()
+        self.expect(["--refresh"], 0, "available", B, recheck=True)
+        self.newest = A
+        self.expect(["--if-due"], 0, "none", recheck=False)
 
     def test_automatic(self):
         with open(checker.CONF, "w") as f:
@@ -197,6 +282,10 @@ class Notices(unittest.TestCase):
         self.assertEqual([d for d, _t in self.life(15, True, boxes=4, system="none")], [7, 14])
         self.assertEqual(self.life(15, True, system="none"), [])
 
+    def test_blocked(self):
+        for with_icon in (False, True):
+            self.assertEqual(self.life(9, with_icon, system="blocked"), [(d, "System updates are blocked") for d in (0, 7)])
+
     def test_urgent(self):
         for with_icon in (False, True):
             for system, title in (("available", "Important security update"), ("staged", "Security update: restart soon")):
@@ -212,17 +301,21 @@ class Icon(unittest.TestCase):
                 ({}, {}, "none", "No updates known."),
                 ({"system": "error"}, {}, "none", "Couldn't look"),
                 ({"system": "none", "checked": now}, {}, "none", "Everything is up to date."),
+                ({"system": "none", "checked": now, "flatpak_updates": None}, {}, "none", "IndomitusOS is up to date. Couldn't"),
                 ({"system": "available", "checked": now}, {}, "available", "IndomitusOS update available."),
                 ({"system": "none", "checked": now, "flatpak_updates": 1}, {}, "available", "1 app update."),
                 ({"system": "none", "checked": now, "flatpak_updates": 1}, {"counts": {"a": 2, "b": 0}}, "available", "3 app"),
                 ({"system": "staged"}, {}, "restart", "IndomitusOS update ready."),
+                ({"system": "blocked", "checked": now}, {}, "available", "System updates are blocked"),
+                ({"system": "unblocking"}, {}, "restart", "Restart to get"),
                 ({"system": "staged", "urgent": urgent}, {}, "urgent", "Important security update. Restart"),
                 ({"system": "available", "urgent": urgent}, {}, "urgent", "Important security update. Download"),
                 ({"system": "none", "urgent": urgent, "checked": now}, {}, "none", "Everything")):
             got, lines, download, restart, _apps = icon.understand(status, boxes, now)
             self.assertEqual(got, look, status)
             self.assertTrue(lines[0].startswith(first), lines)
-            self.assertEqual((download, restart), (status.get("system") == "available", status.get("system") == "staged"))
+            self.assertEqual((download, restart), (status.get("system") == "available",
+                                                   status.get("system") in ("staged", "unblocking")))
             self.assertTrue(os.path.exists(f"{HERE}/indomitusos-updates-{got}-symbolic.svg"))
 
 

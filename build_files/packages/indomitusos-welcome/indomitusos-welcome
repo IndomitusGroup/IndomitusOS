@@ -171,6 +171,13 @@ def update_status():
         return {}
 
 
+def updates_blocked(state):
+    """What to say when bootc doesn't update this system, or ""."""
+    return {"blocked": _("System updates are blocked, because the system itself was changed. "
+                         "Guardroom tells how to undo that."),
+            "unblocking": _("Restart to get system updates again.")}.get(state, "")
+
+
 def update_icon_shown():
     try:
         show = json.loads(read_file(UPDATE_ICON_CONFIG) or "{}").get("show")
@@ -226,11 +233,6 @@ def setup_status():
     installed = set(out.split())
     _code, state, _err = run(["systemctl", "is-active", FLATHUB_SERVICE])
     return installed, state.strip()
-
-
-def flatpak_installed(app_id):
-    code, _out, _err = run(["flatpak", "info", app_id])
-    return code == 0
 
 
 # ---------------------------------------------------------------------------
@@ -302,6 +304,11 @@ class Row(Gtk.ListBoxRow):
             self.button.set_sensitive(not is_busy)
 
 
+def look_in_background(look, done):
+    """Run look() in a thread; call done(what it returned) on the GTK thread."""
+    threading.Thread(target=lambda: GLib.idle_add(lambda found: done(found) and False, look()), daemon=True).start()
+
+
 def run_in_background(cmd, done):
     """Run cmd in a thread; call done(returncode, output) on the GTK thread."""
     def worker():
@@ -329,6 +336,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         self.set_icon_name("indomitusos-welcome")
         self.cfg = load_config()
         self.apps = self.load_apps()
+        self.app_rows = []
 
         header = Gtk.HeaderBar(show_close_button=True, title=_("Welcome to IndomitusOS"))
         self.set_titlebar(header)
@@ -357,6 +365,10 @@ class WelcomeWindow(Gtk.ApplicationWindow):
               "Armory, in the menu, has thousands more."),
             self.apps.get("recommended", [])), "recommended", _("Recommended apps"))
         self.stack.add_titled(self.help_page(), "help", _("Help & links"))
+        # Other programs are asked for these, which can take seconds just after
+        # signing in. The window doesn't wait for them.
+        look_in_background(lambda: (booted_image()[1], firewall_on(), syncthing_enabled()), self.show_system)
+        look_in_background(lambda: setup_status()[0], self.show_installed)
 
     def load_apps(self):
         try:
@@ -498,8 +510,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         lb = new_listbox()
         box.pack_start(lb, False, False, 0)
 
-        ref, version = booted_image()
-        status = _("Version {}").format(version) if version else _("Version unknown")
+        status = ""
         updates = update_status()
         state = updates.get("system")
         reasons = " ".join(n.get("why", "") for n in updates.get("urgent") or [])
@@ -508,13 +519,17 @@ class WelcomeWindow(Gtk.ApplicationWindow):
                 _("It's downloaded; restart to use it.") if state == "staged"
                 else _("Click Check now to download it."))
         elif state == "staged":
-            status += ". " + _("An update is downloaded; restart to use it.")
+            status = _("An update is downloaded; restart to use it.")
         elif state == "available":
-            status += ". " + _("An update is available.")
+            status = _("An update is available.")
+        elif updates_blocked(state):
+            status = updates_blocked(state)
         else:
-            status += ". " + _("Check for a newer system image and download it.")
-        lb.add(Row("software-update-available-symbolic", _("System updates"),
-                   status, _("Check now"), self.on_check_updates))
+            status = _("Check for a newer system image and download it.")
+        self.version_row = Row("software-update-available-symbolic", _("System updates"),
+                               status, _("Check now"), self.on_check_updates)
+        self.version_row.first = status
+        lb.add(self.version_row)
 
         auto_row = Row("folder-download-symbolic", _("Automatic downloads"),
                        _("Download system and app updates in the background (never on "
@@ -542,12 +557,9 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         icon_row.get_child().attach(choice, 3, 0, 1, 2)
         lb.add(icon_row)
 
-        if firewall_on():
-            fw = _("On. Other devices can't reach this computer, except for what you open.")
-        else:
-            fw = _("Off. You can turn it on here.")
-        lb.add(Row("security-high-symbolic", _("Firewall"), fw,
-                   _("Open"), lambda _r: self.launch(["indomitusos-guardroom", "--firewall"])))
+        self.firewall_row = Row("security-high-symbolic", _("Firewall"), "…", _("Open"),
+                                lambda _r: self.launch(["indomitusos-guardroom", "--firewall"]))
+        lb.add(self.firewall_row)
 
         lb.add(self.security_row())
 
@@ -577,13 +589,10 @@ class WelcomeWindow(Gtk.ApplicationWindow):
                    _("Where apps from .deb and .rpm packages run. Update them, or repair one that stopped working."),
                    _("Open"), lambda _r: self.launch(["indomitusos-app-boxes"])))
 
-        sync_row = Row("emblem-synchronizing-symbolic", _("Syncthing file sync"),
-                       _("On.") if syncthing_enabled() else
-                       _("Off. Syncthing keeps folders in sync between your devices, "
-                         "directly and privately, with no cloud."),
-                       None if syncthing_enabled() else _("Turn on"),
-                       self.on_enable_syncthing)
-        lb.add(sync_row)
+        self.sync_row = Row("emblem-synchronizing-symbolic", _("Syncthing file sync"), "…", _("Turn on"),
+                            self.on_enable_syncthing)
+        self.sync_row.button.set_sensitive(False)
+        lb.add(self.sync_row)
 
         on = classic_on()
         self.classic_row = Row("preferences-desktop-theme-symbolic", _("Classic look"), self.classic_text(on))
@@ -592,6 +601,26 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         self.classic_row.get_child().attach(self.classic_switch, 3, 0, 1, 2)
         lb.add(self.classic_row)
         return scroller
+
+    def show_system(self, found):
+        version, firewall, syncthing = found
+        row = self.version_row
+        if row.status.get_text() == row.first:      # not if it's checking already
+            row.status.set_text((_("Version {}").format(version) if version else _("Version unknown")) + ". " + row.first)
+        self.firewall_row.status.set_text(
+            _("On. Other devices can't reach this computer, except for what you open.") if firewall
+            else _("Off. You can turn it on here."))
+        self.sync_row.status.set_text(
+            _("On.") if syncthing else
+            _("Off. Syncthing keeps folders in sync between your devices, directly and privately, with no cloud."))
+        self.sync_row.button.set_sensitive(not syncthing)
+        self.sync_row.button.set_visible(not syncthing)
+
+    def show_installed(self, installed):
+        for row in self.app_rows:
+            row.installed = row.app["id"] in installed
+            row.button.set_label(_("Open") if row.installed else _("Install"))
+            row.button.set_sensitive(True)
 
     def on_classic_set(self, switch, state):
         """Switch the Classic look; it's instant and only for this user."""
@@ -696,6 +725,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
                 row.status.set_text(_("Couldn't check for updates. Check your internet connection and try again."))
             elif state == "staged":
                 self.update_ready(row)
+            elif updates_blocked(state):
+                row.status.set_text(updates_blocked(state))
             elif state != "available":
                 row.status.set_text(_("Your system is up to date."))
             else:
@@ -712,7 +743,9 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         def done(code, out):
             row.busy(False)
             state = update_status().get("system")
-            if code != 0:
+            if updates_blocked(state):
+                row.status.set_text(updates_blocked(state))
+            elif code != 0:
                 row.status.set_text(_("The update didn't download. Check your internet connection and try again."))
             elif state == "staged":
                 self.update_ready(row)
@@ -752,11 +785,10 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         box.pack_start(lb, False, False, 0)
         for app in apps:
             if "id" in app:
-                installed = flatpak_installed(app["id"])
-                row = Row("application-x-addon-symbolic", app["name"], app.get("summary", ""),
-                          _("Open") if installed else _("Install"), None)
-                row.app = app
-                row.installed = installed
+                row = Row("application-x-addon-symbolic", app["name"], app.get("summary", ""), _("Install"), None)
+                row.app, row.installed = app, False
+                row.button.set_sensitive(False)     # until it's known which it is
+                self.app_rows.append(row)
                 self.rebind(row, self.on_app_button)
             elif "desktop" in app:
                 row = Row("application-x-addon-symbolic", app["name"], app.get("summary", ""),

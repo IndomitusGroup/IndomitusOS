@@ -1,0 +1,10 @@
+# Kernel options that the strict security level adds (indomitusos-security).
+# Guardroom looks for them too.
+#   debugfs=off                    no kernel debug filesystem
+#   module.sig_enforce=1           only load signed kernel modules
+#   lockdown=confidentiality       kernel memory can't be read, even by root
+#   iommu.strict=1 iommu.passthrough=0
+#                                  devices can only reach memory they're given
+#   efi=disable_early_pci_dma      no device memory access during early boot
+debugfs=off module.sig_enforce=1 lockdown=confidentiality
+iommu.strict=1 iommu.passthrough=0 efi=disable_early_pci_dma

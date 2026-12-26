@@ -6,8 +6,10 @@
 # DistroShelf, distrobox and podman all see and manage the same boxes.
 # Nothing here needs administrator rights.
 
+import bz2
 import contextlib
 import fcntl
+import gzip
 import io
 import json
 import lzma
@@ -17,6 +19,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tarfile
 import threading
 import time
@@ -308,15 +311,18 @@ def enter(box, *command, tty=False):
 # ---------------------------------------------------------------------------
 # Boxes
 # ---------------------------------------------------------------------------
-def list_boxes(aside=False):
-    """[{name, image, state}] for every Distrobox container of this user."""
+def list_boxes(aside=False, sure=False):
+    """[{name, image, state}] for every Distrobox container of this user. Empty
+    if Podman didn't say; with sure, that's a BoxError instead."""
     code, out = capture(["podman", "ps", "--all", "--filter", "label=manager=distrobox",
                          "--format", "json"], timeout=30)
-    if code != 0:
-        return []
     try:
-        found = json.loads(out or "[]")
+        found = json.loads(out or "[]") if code == 0 else None
     except ValueError:
+        found = None
+    if found is None:
+        if sure:
+            raise BoxError("Podman didn't say which boxes there are.")
         return []
     return sorted(({"name": c["Names"][0], "image": c.get("Image", ""), "state": c.get("State", "")}
                    for c in found if aside or not c["Names"][0].endswith(ASIDE)), key=lambda b: b["name"])
@@ -506,12 +512,23 @@ def chosen_packages(box, kind):
     return {n for n in out.split() if re.fullmatch(r"[A-Za-z0-9][\w.+-]*", n)} if code == 0 else None
 
 
-def rebuild_box(box, log=print):
+class Incomplete(BoxError):
+    """A rebuild was undone because some of what's in the box couldn't be put
+    back. missing: {package: the name people know it by}"""
+
+    def __init__(self, box, missing):
+        self.missing = missing
+        super().__init__(f"The box is still as it was, because this couldn't be put back: {', '.join(missing.values())}.")
+
+
+def rebuild_box(box, log=print, without=()):
     """Make a box again from scratch and put its apps back.
 
-    The old one is only deleted once the new one works, so if this fails or is
-    interrupted, nothing has changed. Returns the names of what couldn't be
-    put back. The person's own files aren't in the box, so they're not touched."""
+    The old one is only deleted once the new one has everything, so if this
+    fails or is interrupted, nothing has changed. If something can't be put
+    back, that's an Incomplete, unless it's in without: packages someone said
+    they can do without. Returns their names. The person's own files aren't in
+    the box, so they're not touched."""
     recipe = recipes().get(box)
     if not recipe or not recipe.get("kind"):
         raise BoxError("Only boxes that App Boxes made from Fedora, Debian, Ubuntu or a relative can be rebuilt.")
@@ -527,49 +544,54 @@ def rebuild_box(box, log=print):
         capture(["podman", "stop", "--time", "10", box], timeout=60)
         if capture(["podman", "rename", box, old], timeout=60)[0] != 0:
             raise BoxError(f"{title(box)} couldn't be rebuilt. It's still as it was.")
-        missing = []
+        missing = {}
         try:
             make_box(box, log)
             fresh = chosen_packages(box, kind) or set()
-            packaged = [a for a in apps.values() if a["kind"] != "launcher"]
-            for app in packaged:
+            for app in apps.values():
                 if isinstance(log, Job) and log.cancelled:
                     raise BoxError("Cancelled.")
+                if app["kind"] == "launcher":
+                    continue
                 try:
                     _put_back(box, kind, app, log)
                 except BoxError as e:
                     log(str(e))
-                    missing.append(app)
-            if packaged and len(missing) == len(packaged):
-                raise BoxError(f"None of the apps in {title(box)} could be put back. "
-                               "Check your internet connection and try again.")
+                    missing[app["package"]] = app["name"]
+            # Things installed in the box's own terminal, such as libraries
+            for package in sorted((had or set()) - fresh - set(apps)):
+                if isinstance(log, Job) and log.cancelled:
+                    raise BoxError("Cancelled.")
+                if manage(box, kind, "install", "-y", package, log=log) != 0:
+                    missing[package] = package
+            there = {path for path, _name in launchers_in(box)}
+            for app in apps.values():
+                if app["kind"] == "launcher" and app["source_launchers"][0] not in there:
+                    missing[app["package"]] = app["name"]
+            if set(missing) - set(without):
+                raise Incomplete(box, missing)
             # From here on the new box stays.
             say_progress(log, None, "install", can_cancel=False)
         except BaseException as e:
             log("Putting the old box back…")
             finish_rebuild(box)
+            # What was noted about its apps goes back too.
+            with changed_json(APPS_FILE) as noted:
+                noted[box] = apps
+            if isinstance(e, Incomplete):
+                raise
             if isinstance(e, BoxError):
                 raise BoxError(f"{e} The box is still as it was.") from e
             raise
         discard(old)
     with lock(box, log=log):
-        for app in missing:
-            forget_app(box, app["package"])
-        lost = [app["name"] for app in missing]
-        # Things installed in the box's own terminal, such as libraries
-        for package in sorted((had or set()) - fresh - set(apps)):
-            if manage(box, kind, "install", "-y", package, log=log) != 0:
-                lost.append(package)
-        there = {path for path, _name in launchers_in(box)}
-        for app in apps.values():
-            if app["kind"] == "launcher" and app["source_launchers"][0] not in there:
-                forget_app(box, app["package"])
-                lost.append(app["name"])
+        for package in missing:
+            forget_app(box, package)
         try:
             update_boxes([box], log)
         except BoxError as e:
             log(str(e))         # the daily check tries again
-    return lost
+    return list(missing.values())
 
 
 def _put_back(box, kind, app, log):
@@ -605,9 +627,68 @@ def terminal_command(box, folder=None):
 # ---------------------------------------------------------------------------
 # Package files: read on the host without running anything in them
 # ---------------------------------------------------------------------------
-def _deb_archives(path):
-    """{'control': tar, 'data': tar} from a .deb."""
-    parts = {}
+class _Part(io.RawIOBase):
+    """A part of an open file, read as if it were a file of its own."""
+
+    def __init__(self, file, length):
+        super().__init__()
+        self.file, self.left = file, length
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        data = self.file.read(min(len(buffer), self.left))
+        if not data and self.left and len(buffer):
+            raise EOFError("the file ends too early")
+        self.left -= len(data)
+        buffer[:len(data)] = data
+        return len(data)
+
+
+# Far more than any real package has. Something that's made to unpack to
+# terabytes stops here instead of filling the memory or keeping a core busy.
+MOST_FILES, MOST_NAMES, MOST_SECONDS = 500_000, 100 << 20, 120
+
+
+@contextlib.contextmanager
+def _open_tar(name, part):
+    """The archive as a stream: only a little of it is in memory at a time."""
+    with contextlib.ExitStack() as after:
+        if name.endswith(".zst"):
+            p = subprocess.Popen(["zstd", "-dcq"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+            def feed():
+                with contextlib.suppress(OSError, EOFError), p.stdin:
+                    shutil.copyfileobj(part, p.stdin, 1 << 16)
+            feeder = threading.Thread(target=feed, daemon=True)
+            after.callback(feeder.join)
+            after.callback(p.wait)
+            after.callback(p.stdout.close)
+            after.callback(p.kill)
+            feeder.start()
+            part = p.stdout
+        elif name.endswith((".xz", ".lzma")):
+            part = after.enter_context(lzma.LZMAFile(part))
+        elif name.endswith(".gz"):
+            part = after.enter_context(gzip.GzipFile(fileobj=part))
+        elif name.endswith(".bz2"):
+            part = after.enter_context(bz2.BZ2File(part))
+        yield after.enter_context(tarfile.open(fileobj=part, mode="r|"))
+
+
+def _members(tar):
+    end, names = time.monotonic() + MOST_SECONDS, 0
+    for count, member in enumerate(tar):
+        names += len(member.name)
+        if count > MOST_FILES or names > MOST_NAMES or time.monotonic() > end:
+            raise BoxError("This package is too big to look into, so it can't be installed this way.")
+        yield member
+        tar.members = []        # tarfile would keep them all
+
+
+def _deb_parts(path):
+    """(name, file) of the archives in a .deb, one after the other"""
     size = os.path.getsize(path)
     with open(path, "rb") as f:
         if f.read(8) != b"!<arch>\n":
@@ -618,37 +699,29 @@ def _deb_archives(path):
                 break
             name = head[:16].decode("ascii", "replace").strip().rstrip("/")
             length, start = int(head[48:58]), f.tell()
-            for part in ("control", "data"):
-                if name.startswith(part + ".tar"):
-                    parts[part] = (name, f.read(length))
+            if start + length > size:
+                raise EOFError("the file ends too early")
+            if name.startswith(("control.tar", "data.tar")):
+                yield name, io.BufferedReader(_Part(f, length))
             f.seek(start + length + (length % 2))
-    if set(parts) != {"control", "data"}:
-        raise BoxError("This isn't a valid .deb package. It may not have downloaded completely.")
-    return parts
-
-
-def _open_tar(name, data):
-    if name.endswith(".zst"):
-        p = subprocess.run(["zstd", "-dcq"], input=data, capture_output=True, check=True)
-        data = p.stdout
-    elif name.endswith((".xz", ".lzma")):
-        data = lzma.decompress(data)
-    return tarfile.open(fileobj=io.BytesIO(data))
 
 
 def _read_deb(path):
-    parts = _deb_archives(path)
-    fields, key = {}, None
-    with _open_tar(*parts["control"]) as tar:
-        member = next(m for m in tar if os.path.basename(m.name) == "control")
-        for line in tar.extractfile(member).read().decode("utf-8", "replace").splitlines():
-            if line[:1] in (" ", "\t") and key:
-                fields[key] += "\n" + line.strip()
-            elif ":" in line:
-                key, value = line.split(":", 1)
-                fields[key] = value.strip()
-    with _open_tar(*parts["data"]) as tar:
-        files = [m.name.lstrip(".") for m in tar if not m.isdir()]
+    fields, key, files = {}, None, None
+    for part, data in _deb_parts(path):
+        with _open_tar(part, data) as tar:
+            if part.startswith("data"):
+                files = [m.name.lstrip(".") for m in _members(tar) if not m.isdir()]
+                continue
+            control = next(m for m in _members(tar) if os.path.basename(m.name) == "control")
+            for line in tar.extractfile(control).read(1 << 20).decode("utf-8", "replace").splitlines():
+                if line[:1] in (" ", "\t") and key:
+                    fields[key] += "\n" + line.strip()
+                elif ":" in line:
+                    key, value = line.split(":", 1)
+                    fields[key] = value.strip()
+    if not fields or files is None:
+        raise BoxError("This isn't a valid .deb package. It may not have downloaded completely.")
     summary, _, _rest = fields.get("Description", "").partition("\n")
     return {"kind": "deb", "package": fields.get("Package", ""), "version": fields.get("Version", ""),
             "arch": fields.get("Architecture", ""), "maker": fields.get("Maintainer", ""),
@@ -1296,7 +1369,13 @@ def check_updates():
     so it's never mistaken for an up-to-date one."""
     before = update_status()
     counts, failed, updates = {}, {}, {}
-    for box in list_boxes():
+    try:
+        present = list_boxes(sure=True)
+    except BoxError as e:
+        # Not the same as having no boxes: what was known stays, and isn't new.
+        print(e, file=sys.stderr)
+        return {**before, "unsure": True}
+    for box in present:
         if box["state"] == "created":   # never opened, so not set up yet
             continue
         name = box["name"]
@@ -1304,7 +1383,10 @@ def check_updates():
             if free:
                 found = _while_running(name, lambda n=name: _list_updates(n))
             else:       # it's being changed right now, so what was known has to do
-                found = before["updates"].get(name, [])
+                for now, known in ((counts, "counts"), (updates, "updates"), (failed, "failed")):
+                    if name in before[known]:
+                        now[name] = before[known][name]
+                continue
         if found is UNKNOWN:
             continue
         if found is None:
@@ -1326,11 +1408,15 @@ def _update(box, log):
     if not kind:        # a box someone made themselves
         return stream(["distrobox", "upgrade", box], log) == 0
     if kind == "deb":
-        manage(box, kind, "update", "-q", log=log)
+        # Without Error-Mode, apt reports success even if it couldn't download,
+        # and then an old list makes it look as if there's nothing to update.
+        if manage(box, kind, "update", "-q", "-o", "APT::Update::Error-Mode=any", log=log) != 0:
+            log("Couldn't get the newest list of packages.")
+            return False
         code = manage(box, kind, "upgrade", "--with-new-pkgs", "-y", "-q",
                       "-o", "Dpkg::Options::=--force-confold", log=log)
     else:
-        code = manage(box, kind, "upgrade", "-y", log=log)
+        code = manage(box, kind, "upgrade", "--refresh", "-y", log=log)
     if code != 0 or run_extra(box, log) != 0:
         return False
     say_progress(log, 1, "install", can_cancel=False)

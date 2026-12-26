@@ -174,14 +174,14 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | python3-caldav | 1.6.0 | CalDAV library Calendar needs; not in Fedora 45. Held at 1.x, the series Mint ships, because Calendar uses an API that 2.x deprecates |
 | python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
 | python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
-| indomitusos-welcome | 1.6.2 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
+| indomitusos-welcome | 1.6.3 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | hardened_malloc | git d84693b | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
-| indomitusos-hardening | 1.0.1 | IndomitusOS security settings and the `indomitusos-security` command |
-| indomitusos-updates | 1.2.0 | Update checks, the update icon, notifications and optional automatic downloads |
-| indomitusos-boxes | 1.6.0 | App boxes and the App Boxes app |
+| indomitusos-hardening | 1.1.0 | IndomitusOS security settings and the `indomitusos-security` command |
+| indomitusos-updates | 1.3.0 | Update checks, the update icon, notifications and optional automatic downloads |
+| indomitusos-boxes | 1.7.0 | App boxes and the App Boxes app |
 | indomitusos-file-dialogs | 1.0.0 | Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked |
-| indomitusos-armory | 0.4.0 | Armory, the app store |
-| indomitusos-guardroom | 1.2.0 | Guardroom, the security overview |
+| indomitusos-armory | 0.5.0 | Armory, the app store |
+| indomitusos-guardroom | 1.3.0 | Guardroom, the security overview |
 | indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
 | indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |
@@ -195,7 +195,7 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 
 Every Monday, **Check for new app versions** (`.github/workflows/check-upstream.yml`) compares these with the original projects and looks up known security problems in the versions used here. When it finds something, it opens a GitHub issue, and closes it once everything is current. Packages held back on purpose have an `# upstream-check:` comment in their spec.
 
-To update one, change `Version` and `commit` in its spec and add a changelog entry. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
+To update one, change `Version` and `commit` in its spec and add a changelog entry, and put the new download's checksum in `sources.sha256` next to it (the build stops and shows the new line if it doesn't match). That way a changed download can't get in unnoticed. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
 
 ## Armory
 
@@ -221,7 +221,7 @@ Software that isn't on Flathub runs in app boxes: Distrobox containers, run by P
 - **Commands work outside their box.** Typing a command that only a box has runs it there, in the current folder. The first time also puts it in `~/.local/bin`, so scripts and editors find it from then on. If several boxes have it, the terminal asks which one once. What the Development tools box is for (`commands` in `boxes.json`) is there from the start. Tools that manage the box itself, such as `apt-cache`, stay in it. `indomitusos-box commands` lists them; `command NAME [BOX]` and `remove-command NAME` change it.
 - **App Boxes**, in the menu, shows the boxes and their apps, updates them, opens a terminal in them and has the settings.
 - **New box** (in App Boxes, or `indomitusos-box new arch`) makes a box of someone's own from another distribution (`distros` in `boxes.json`) or any container image. Apps installed in its terminal can be added to the menu from App Boxes. Those from Fedora, Debian, Ubuntu and relatives can be rebuilt; for others, delete the box and make it again.
-- **Rebuild** (in App Boxes, or `indomitusos-box rebuild BOX`) makes a broken box again and puts its apps back, including downloaded ones, which are kept in `~/.local/share/indomitusos-boxes/packages`. The old box is only deleted once the new one works; one that's interrupted is undone at the next login.
+- **Rebuild** (in App Boxes, or `indomitusos-box rebuild BOX`) makes a broken box again and puts its apps back, including downloaded ones, which are kept in `~/.local/share/indomitusos-boxes/packages`. The old box is only deleted once the new one has everything: if something can't be put back, nothing changes, and you're asked whether to go on without it. A rebuild that's interrupted is undone at the next login.
 - **Ready-made boxes** are in App Boxes and in `boxes.json`: Ubuntu apps, Fedora apps, Debian apps, and Development tools (Rust, Node.js 24, Python, C/C++, GTK and Tauri libraries on Debian 13).
 - **Updates:** boxes are checked daily, with a notification, or updated automatically if the user turns that on. Not on metered connections. A box that can't be checked is reported as such, with a notification after three failed days or the first failed automatic update.
 - **Terminals:** each box has a menu entry, and right-clicking in a folder offers Open in Box.
@@ -276,6 +276,7 @@ Hibernation isn't supported: with Secure Boot on, the kernel's lockdown mode dis
 
 1. Every day at 10:05 UTC (GitHub often starts it hours later), **Build container image** rebuilds everything with the newest Fedora packages, kernel included, even if Fedora's own base image is late.
 2. The image has to boot to the login screen in a virtual machine. If it doesn't, nothing is published and everyone keeps the last working version.
+   Then it's pushed under a name nobody follows, signed, and checked with `cosign.pub`; only after that does `latest` lead to it (`.github/scripts/publish.sh`). A signing problem or a cancelled run never leaves an unsigned image where computers look for updates.
 3. Installed systems check every 6 hours. Flatpak apps update separately, straight from Flathub or our own Flatpak repository.
 
 **Urgent fix:** Actions → Build container image → Run workflow.
@@ -339,6 +340,14 @@ row in Welcome to IndomitusOS. Adds kernel options `lockdown=confidentiality`,
 ptrace, no kexec, io_uring off, strict reverse-path filtering, no SysRq, FireWire blocked; and USBGuard
 (devices connected when strict is turned on are allowed, new ones blocked until allowed). Restart to finish.
 `indomitusos-security strict off` reverses it.
+
+**Adding packages to the system itself is locked** (`LockLayering=true` in `/etc/rpm-ostreed.conf`), because
+bootc refuses to update a system changed with `rpm-ostree install`, and it would miss every security fix.
+In the terminal, that command says what to do instead: Armory for apps, `dnf install NAME` for programs.
+What really has to be part of the system, such as a driver, belongs in the image. The file explains how to
+unlock it anyway, and how to get updates then. If a system was changed, the update icon, Welcome and
+Guardroom say that its updates are blocked; `sudo rpm-ostree reset` and a restart undo it. Kernel options,
+which the strict level uses, aren't affected.
 
 **hardened_malloc (for testing only, off):** installed, but with it on, LightDM doesn't start (last tried
 on the Fedora 45 base, 24 December 2026). `sudo indomitusos-security malloc on --test` turns it on;

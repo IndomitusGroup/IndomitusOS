@@ -224,6 +224,10 @@ def check(notify):
     counts = {name: n for name, n in status["counts"].items() if n and name not in status["failed"]}
     failed = [boxes.title(name) for name in status["failed"]]
 
+    if status.get("unsure"):
+        if not notify:
+            say("Couldn't find out which boxes there are, because Podman didn't answer.")
+        return 1
     if not notify:
         for name, n in counts.items():
             say(f"{boxes.title(name)}: {n} update(s)")
@@ -358,7 +362,13 @@ def main(args):
     if command == "rebuild" and len(rest) == 1:
         if ask(f"Make {boxes.title(rest[0])} again from scratch and put its apps back? This takes a few "
                "minutes and closes its open apps. Your own files stay."):
-            lost = boxes.rebuild_box(rest[0], say)
+            try:
+                lost = boxes.rebuild_box(rest[0], say)
+            except boxes.Incomplete as e:
+                say(str(e))
+                if not sys.stdin.isatty() or not ask(f"Rebuild it without {', '.join(e.missing.values())}?"):
+                    return 1
+                lost = boxes.rebuild_box(rest[0], say, without=e.missing)
             say(f"{boxes.title(rest[0])} is rebuilt.")
             if lost:
                 say("Couldn't put back: " + ", ".join(lost))

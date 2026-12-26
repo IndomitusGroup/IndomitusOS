@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 
 gettext.textdomain("indomitusos-guardroom")
@@ -54,6 +55,22 @@ def run(*cmd, timeout=20):
         return p.returncode, p.stdout
     except (OSError, subprocess.TimeoutExpired):
         return 127, ""
+
+
+REPORT = threading.local()      # .seen: what was read already, while a report is made
+
+
+def once(function):
+    """Within one report, look only once: it's quicker, and its parts agree."""
+    def look(*args):
+        seen = getattr(REPORT, "seen", None)
+        if seen is None:
+            return function(*args)
+        key = (function.__name__, *args)
+        if key not in seen:
+            seen[key] = function(*args)
+        return seen[key]
+    return look
 
 
 def read(path, binary=False):
@@ -106,13 +123,26 @@ WELCOME = ["indomitusos-welcome", "--page", "first-steps"]
 def system_updates():
     status = read_json("/run/indomitusos/updates.json")
     checked = status.get("checked") or 0
+    waiting = status.get("system") in ("available", "staged")
+    if status.get("system") == "unblocking":
+        return Finding(NOTE, _("Restart to get system updates again."), action=(_("Restart…"), ["cinnamon-session-quit", "--reboot"]))
+    if status.get("system") == "blocked":
+        added = booted()
+        added = sorted({p for kind in ("requested-packages", "requested-local-packages") for p in added.get(kind) or []})
+        return Finding(LOOK, _("System updates are blocked, so security fixes don't arrive. The reason is that the system "
+                               "itself was changed, with \"rpm-ostree install\" for example."),
+                       ([_("Added: {}").format(", ".join(added))] if added else [])
+                       + [_("To undo it, run this in the terminal, then restart: {}").format("sudo rpm-ostree reset"),
+                          _("Your files stay. Get what you need from Armory or an app box instead."),
+                          _("To keep it like this, see {}.").format("/etc/rpm-ostreed.conf")],
+                       mark="blocked:" + ",".join(added))
     if status.get("system") == "error":
         return Finding(UNKNOWN, _("Looking for updates hasn't worked since this computer started. It's tried again every hour."))
-    if not checked and status.get("system") != "staged":
+    if not checked and not waiting:
         return Finding(UNKNOWN, _("IndomitusOS hasn't looked for updates yet since it started. Look again in a few minutes."))
     when = _("Last checked {}.").format(ago(max(time.time() - checked, 0))) if checked else ""
     state, urgent = status.get("system"), [n.get("why", "") for n in status.get("urgent") or []]
-    if urgent:
+    if urgent and waiting:
         if state == "staged":
             return Finding(LOOK, _("An important security update is downloaded. Restart to use it."), urgent,
                            (_("Restart…"), ["cinnamon-session-quit", "--reboot"]))
@@ -120,7 +150,7 @@ def system_updates():
     if state == "staged":
         return Finding(NOTE, _("An update is downloaded. It's used the next time you restart."), [when] if when else [])
     if state == "available":
-        return Finding(NOTE, _("There's an update. No hurry."), [when], (_("Open Welcome"), WELCOME))
+        return Finding(NOTE, _("There's an update. No hurry."), [when] if when else [], (_("Open Welcome"), WELCOME))
     if time.time() - checked > 7 * DAY:
         return Finding(LOOK, _("IndomitusOS hasn't been able to look for updates for a while. {}").format(when),
                        action=(_("Open Welcome"), WELCOME))
@@ -132,6 +162,7 @@ def system_updates():
                    [_("This version was made {}.").format(ago(max(time.time() - made, 0)))] if made else [])
 
 
+@once
 def booted():
     """What rpm-ostree says about the running system, or {}."""
     code, out = run("rpm-ostree", "status", "--json", "--booted")
@@ -142,9 +173,18 @@ def booted():
     return found if isinstance(found, dict) else {}
 
 
+OUR_KEY = "/etc/pki/containers/indomitusos.pub"
+
+
 def update_signature():
-    """Whether system updates are refused without Indomitus Group's signature."""
-    ref = booted().get("container-image-reference") or ""
+    """Whether system updates are refused without Indomitus Group's signature.
+
+    That's up to policy.json alone. An installed system also has a mode of its
+    own (ostree-image-signed or ostree-unverified-...), but bootc uses the
+    policy in both; the first only adds that it wants the policy's default to
+    be a refusal."""
+    # Where updates come from can already be another place than what's running.
+    ref = read_json("/run/indomitusos/updates.json").get("image") or booted().get("container-image-reference") or ""
     image = re.sub(r"^.*docker://|^ostree-[a-z-]*registry:", "", ref).split("@")[0]
     policy = read_json("/etc/containers/policy.json")
     if not image or not policy:
@@ -155,33 +195,57 @@ def update_signature():
     rules = next((scopes[s] for s in sorted(scopes, key=len, reverse=True)
                   if s and (name == s or image == s or name.startswith(s.rstrip("/") + "/"))),
                  scopes.get("", policy.get("default", [])))
-    if rules and all(r.get("type") in ("sigstoreSigned", "signedBy", "reject") for r in rules):
+    where = _("The rules are in {}.").format("/etc/containers/policy.json")
+    kinds = {r.get("type") for r in rules}      # an update has to satisfy all of them
+    if "reject" in kinds:
+        return Finding(LOOK, _("This computer refuses every system update, so security fixes don't arrive."), [image, where],
+                       mark="refused:" + image)
+    signed = [r for r in rules if r.get("type") in ("sigstoreSigned", "signedBy")]
+    if any(r.get("type") == "sigstoreSigned" and r.get("keyPath") == OUR_KEY for r in signed):
+        # The one that came with the system, which is kept next to /etc
+        ours, now = read("/usr" + OUR_KEY), read(OUR_KEY)
+        if now is None:
+            return Finding(UNKNOWN, _("Updates need a signature, but the key it's checked with couldn't be read."), [image, OUR_KEY])
+        if ours is not None and ours.split() != now.split():
+            return Finding(LOOK, _("The key that updates are checked with isn't the one that came with IndomitusOS."),
+                           [image, OUR_KEY], mark="key:" + now)
         return Finding(GOOD, _("Updates are only accepted if they carry Indomitus Group's signature."), [image])
+    if signed:
+        return Finding(LOOK, _("Updates need a signature, but not Indomitus Group's."),
+                       [image, *(r.get("keyPath") or _("The key is in the rules.") for r in signed), where], mark="other:" + image)
     return Finding(LOOK, _("Updates for this system aren't checked for a signature, so nothing would notice a forged one."),
-                   [image, _("The rules are in {}.").format("/etc/containers/policy.json")], mark=image)
+                   [image, where], mark=image)
 
 
 def app_updates():
     status = read_json("/run/indomitusos/updates.json")
-    flatpaks = status.get("flatpak_updates") if status.get("checked") else None
-    state = os.path.join(os.environ.get("XDG_DATA_HOME") or f"{HOME}/.local/share", "indomitusos-boxes", "updates.json")
-    boxes = read_json(state)
+    flatpaks, looked = status.get("flatpak_updates"), status.get("flatpak_checked") or 0
+    data = os.environ.get("XDG_DATA_HOME") or f"{HOME}/.local/share"
+    boxes = read_json(f"{data}/indomitusos-boxes/updates.json")
     waiting = sum(boxes.get("counts", {}).values())
     armory = (_("Open Armory"), ["indomitusos-armory", "--updates"])
     details = []
     if flatpaks:
-        details.append(ngettext("{} update for Flatpak apps", "{} updates for Flatpak apps", flatpaks).format(flatpaks))
+        details.append(ngettext("{} update for Flatpak apps and what they run on",
+                                "{} updates for Flatpak apps and what they run on", flatpaks).format(flatpaks))
     if waiting:
         details.append(ngettext("{} update in app boxes", "{} updates in app boxes", waiting).format(waiting))
+    if flatpaks is not None and time.time() - looked > 2 * DAY:
+        details.append(_("The Flatpak apps were last looked at {}.").format(ago(time.time() - looked)))
+    if files(f"{data}/flatpak/app/*"):
+        details.append(_("Flatpak apps installed only for you aren't counted here. Armory shows their updates."))
     failed = [name for name, times in boxes.get("failed", {}).items() if times >= 3]
     if failed:
         return Finding(LOOK, _("App boxes couldn't be checked for updates several times in a row: {}. They may be "
                                "missing security fixes.").format(listed(failed)), details, armory, mark=",".join(failed))
-    if details:
+    if flatpaks or waiting:
         return Finding(NOTE, _("There are updates for your apps."), details, armory)
     if flatpaks is None:
-        return Finding(UNKNOWN, _("IndomitusOS hasn't looked for app updates yet since it started."))
-    return Finding(GOOD, _("Your apps are up to date."))
+        return Finding(UNKNOWN, _("Couldn't look for updates of your Flatpak apps. It's tried again every hour.")
+                       if status.get("checked") else _("IndomitusOS hasn't looked for app updates yet since it started."), details)
+    if time.time() - looked > 2 * DAY:
+        return Finding(UNKNOWN, _("IndomitusOS hasn't been able to look for app updates for a while."), details, armory)
+    return Finding(GOOD, _("Your apps are up to date."), details)
 
 
 # ---------------------------------------------------------------------------
@@ -196,6 +260,7 @@ INSIDE = ("docker", "docker-forwarding", "libvirt", "libvirt-routed", "nm-shared
 HARMLESS = {"dhcpv6-client"}
 
 
+@once
 def firewall_status():
     """What firewalld says: {"on": True, "default": zone, "zones": {name: {...}}},
     or None if that can't be found out. When it's off: {"on": False, "back": when
@@ -277,9 +342,30 @@ def called(what):
     return _("port {} ({})").format(port, protocol.upper()) if protocol else what
 
 
+@once
 def service_ports(name, seen=()):
-    """[(first, last, protocol)] of one of firewalld's services"""
-    text = read(f"/usr/lib/firewalld/services/{name}.xml") or ""
+    """[(first, last, protocol)] of one of firewalld's services, or None if that
+    can't be found out. Asks firewalld, which also knows changed ones."""
+    code, out = run("firewall-cmd", f"--info-service={name}")
+    if code == 0 and out.strip():
+        about = dict(line.strip().split(":", 1) for line in out.splitlines()[1:] if ":" in line)
+        if about.get("protocols", "").strip() or about.get("source-ports", "").strip():
+            return None
+        found = []
+        for port in about.get("ports", "").split():
+            ports, _slash, protocol = port.partition("/")
+            first, _dash, last = ports.partition("-")
+            found.append((int(first), int(last or first), protocol))
+        for other in about.get("includes", "").split():
+            if other not in seen:
+                more = service_ports(other, (*seen, name))
+                if more is None:
+                    return None
+                found += more
+        return found
+    text = read(f"/usr/lib/firewalld/services/{name}.xml")
+    if text is None:
+        return None
     found = []
     for tag in re.findall(r"<port\s[^>]*>", text):
         port, protocol = re.search(r'port="([\d-]+)"', tag), re.search(r'protocol="(\w+)"', tag)
@@ -288,8 +374,17 @@ def service_ports(name, seen=()):
             found.append((int(first), int(last or first), protocol[1]))
     for other in re.findall(r'<include\s+service="([^"]+)"', text):
         if other not in seen:
-            found += service_ports(other, (*seen, name))
+            found += service_ports(other, (*seen, name)) or []
     return found
+
+
+def unclear(status):
+    """What's set in the firewall that Guardroom can't work out the effect of"""
+    return [f"{name}: {rule}" for name, zone in in_use(status).items() for rule in (
+        *(r for r in zone["rich rules"] if re.search(r"\baccept\b|\bforward-port\b", r)),
+        *(f"{kind} {what}" for kind in ("forward-ports", "protocols", "source-ports") for what in zone.get(kind, [])))] + [
+        _("The service {}, which firewalld doesn't describe").format(what) for what in openings(status)
+        if "/" not in what and service_ports(what) is None]
 
 
 def reach(status, protocol, port):
@@ -298,7 +393,7 @@ def reach(status, protocol, port):
     for what, where in openings(status).items():
         ports, _slash, kind = what.partition("/")
         first, _dash, last = ports.partition("-")
-        ranges = [(int(first), int(last or first), kind)] if kind else service_ports(what)
+        ranges = [(int(first), int(last or first), kind)] if kind else service_ports(what) or []
         if any(a <= port <= b and kind == protocol for a, b, kind in ranges):
             answer = "everywhere" if "everywhere" in (answer, where) else where
     return answer
@@ -345,6 +440,7 @@ PORTS = {22: "SSH", 53: "DNS", 80: _("web server"), 137: _("Windows file sharing
          8384: "Syncthing", 21027: "Syncthing", 22000: "Syncthing", 42000: "Warpinator", 42001: "Warpinator"}
 
 
+@once
 def listening():
     """[(protocol, port, program)] that other devices could reach, or None."""
     code, out = run("ss", "-H", "-t", "-u", "-l", "-n", "-p")
@@ -384,6 +480,9 @@ def open_ports():
             details.append(_("Port {} ({}): {}").format(port, protocol.upper(), what))
     count = len({port for _p, port, _n in found})
     text = ngettext("Programs are listening on {} port.", "Programs are listening on {} ports.", count).format(count)
+    if status and status["on"] and not lets_all_in(status) and unclear(status):
+        return Finding(UNKNOWN, text + " " + _("The firewall has detailed rules, so Guardroom can't tell which of them other "
+                                               "devices can reach."), [*details, "", *unclear(status)], FIREWALL)
     if status and status["on"] and not lets_all_in(status):
         return Finding(NOTE, text + " " + (
             ngettext("Other devices can reach {} of them, because it's been opened in the firewall.",
@@ -400,7 +499,11 @@ def remote_login():
     if on is None:
         return Finding(UNKNOWN, _("Couldn't find out whether remote login (SSH) is on."))
     status = firewall_status()
-    if on and status and status["on"] and not lets_all_in(status) and not reach(status, "tcp", 22):
+    # Which port it uses is only written where administrators can read it. So
+    # either it's seen on the usual one, or the firewall has to block all.
+    ports = {port for protocol, port, _program in listening() or [] if protocol == "tcp"}
+    if on and status and status["on"] and not lets_all_in(status) and not unclear(status) and ports \
+            and not any(reach(status, "tcp", port) for port in ({22} if 22 in ports else ports)):
         return Finding(NOTE, _("On, but the firewall doesn't let anyone reach it."), action=FIREWALL)
     if on:
         return Finding(LOOK, _("On. Someone who can reach this computer and knows a password can sign in from elsewhere."),
@@ -577,14 +680,16 @@ def selinux():
 def hardening():
     strict = (read("/etc/indomitusos/security-level") or "standard").strip() == "strict"
     rules = read("/usr/lib/sysctl.d/60-indomitusos-hardening.conf")
+    more = read("/etc/sysctl.d/70-indomitusos-strict.conf") if strict else ""
     if rules is None:
         return Finding(UNKNOWN, _("IndomitusOS's list of protective settings is missing."))
-    changed, compared = [], 0
-    for line in rules.splitlines():
+    changed, compared, settings = [], 0, {}
+    for line in [*rules.splitlines(), *(more or "").splitlines()]:
         found = re.fullmatch(r"\s*-?([a-z][\w./-]*)\s*=\s*(.*?)\s*", line)
         # vm.* is in there for games, not for protection.
-        if not found or "*" in found[1] or found[1].startswith("vm."):
-            continue
+        if found and "*" not in found[1] and not found[1].startswith("vm."):
+            settings[found[1]] = found      # strict's own come later, and win
+    for found in settings.values():
         now = read("/proc/sys/" + found[1].replace(".", "/"))
         if now is None:
             continue
@@ -602,9 +707,36 @@ def hardening():
     if changed:
         return Finding(LOOK, _("Some of IndomitusOS's protective settings have been changed."), changed, mark="|".join(changed))
     if strict:
-        return Finding(GOOD, _("Strict. All {} settings that could be checked are in use.").format(compared))
+        return strict_level(more, compared)
     return Finding(GOOD, _("Standard. All {} settings that could be checked are in use.").format(compared),
                    [_("Strict adds more, at some cost in convenience. It's in Welcome.")])
+
+
+def strict_level(rules, compared):
+    """The parts of strict that aren't among the settings compared already"""
+    missing, waiting = [], []
+    if rules is None:
+        missing.append(_("Its list of settings is missing."))
+    options = re.sub(r"(?m)^ *#.*$", "", read("/usr/share/indomitusos/strict-kernel-options") or "").split()
+    line = read("/proc/cmdline")
+    if not options or line is None:
+        missing.append(_("Its kernel options couldn't be checked."))
+    else:
+        waiting = [option for option in options if option not in line.split()]
+    if not os.path.exists(ROOT + "/etc/modprobe.d/70-indomitusos-strict.conf"):
+        missing.append(_("FireWire isn't blocked."))
+    usb = unit_on("usbguard.service")
+    if not usb:
+        missing.append(_("New USB devices aren't blocked: USBGuard isn't running.") if usb is False
+                       else _("Couldn't find out whether new USB devices are blocked."))
+    if missing:
+        return Finding(LOOK, _("Strict was turned on, but not all of it is in use. Turning it on again in Welcome may help."),
+                       missing + ([_("Not in use: {}").format(", ".join(waiting))] if waiting else []),
+                       (_("Open Welcome"), WELCOME), mark="|".join(missing))
+    if waiting:
+        return Finding(NOTE, _("Strict. Its kernel options are used after the next restart."), [", ".join(waiting)])
+    return Finding(GOOD, _("Strict. {} settings, {} kernel options and the block on new USB devices are in use.").format(
+        compared, len(options)))
 
 
 def virus_signatures():
@@ -818,8 +950,12 @@ def check(name, function, chosen=None):
 def check_all():
     """[(group, [(name, title, Finding)])]"""
     chosen = choices()
-    return [(group, [(name, title, check(name, function, chosen)) for name, title, function in checks])
-            for group, checks in GROUPS]
+    REPORT.seen = {}
+    try:
+        return [(group, [(name, title, check(name, function, chosen)) for name, title, function in checks])
+                for group, checks in GROUPS]
+    finally:
+        REPORT.seen = None
 
 
 def summary(results):

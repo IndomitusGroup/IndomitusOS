@@ -107,10 +107,20 @@ section "Video and audio codecs"
 # reasons. As in Universal Blue's images, these come from negativo17's
 # repository, which goes before Fedora's for packages that are in both. It's
 # added first, so nothing has to be swapped later.
-dnf5 -y install dnf5-plugins
+#
+# Its key is pinned: if the site ever hands out another one, the build stops
+# here. When negativo17 really changes it (this one is good until 2029), look
+# at https://negativo17.org and change the fingerprint.
+dnf5 -y install dnf5-plugins gnupg2
 dnf5 config-manager addrepo --overwrite \
     --from-repofile="https://negativo17.org/repos/fedora-multimedia.repo"
-dnf5 config-manager setopt fedora-multimedia.enabled=1 fedora-multimedia.priority=90
+MULTIMEDIA_KEY=/etc/pki/rpm-gpg/RPM-GPG-KEY-negativo17
+INDOMITUS_KEY_URL="https://negativo17.org/repos/RPM-GPG-KEY-slaanesh" \
+    INDOMITUS_KEY_FINGERPRINT="0C5D0F470484AE2FC40A9B6597F3008993E8909B" \
+    /ctx/scripts/fetch-indomitus-key.sh "${MULTIMEDIA_KEY}" --armor
+chmod 0644 "${MULTIMEDIA_KEY}"
+dnf5 config-manager setopt fedora-multimedia.enabled=1 fedora-multimedia.priority=90 \
+    fedora-multimedia.gpgcheck=1 "fedora-multimedia.gpgkey=file://${MULTIMEDIA_KEY}"
 dnf5 -y install --allowerasing "${NOT[@]}" ffmpeg
 
 # --------------------------------------------------------------------------

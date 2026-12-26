@@ -176,12 +176,18 @@ if grep -qE '^(Update available|No changes)' <<< "${UPDATE}"; then
     cp "${KEY}" /root/real-key.pub
     openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl ec -pubout -out "${KEY}" 2>/dev/null
     WRONG="$(run_bootc upgrade --check)"
+    cat /root/real-key.pub > "${KEY}"
+    # Refused has to mean refused because of the signature, and not that the
+    # registry couldn't be reached just then; with the right key it works again.
     if grep -qE '^(Update available|No changes)' <<< "${WRONG}"; then
         fail "an update signed with a different key was accepted"
+    elif ! grep -qiE 'signature|rejected' <<< "${WRONG}"; then
+        warn "couldn't test an update signed with a different key: $(tail -n 2 <<< "${WRONG}" | tr '\n' ' ')"
+    elif ! grep -qE '^(Update available|No changes)' <<< "$(run_bootc upgrade --check)"; then
+        warn "couldn't test an update signed with a different key: now the right one doesn't work either"
     else
         pass "an update signed with a different key is refused"
     fi
-    cat /root/real-key.pub > "${KEY}"
 elif grep -qE 'insecureAcceptAnything|policy\.json' <<< "${UPDATE}"; then
     fail "installed systems couldn't update: $(tail -n 2 <<< "${UPDATE}" | tr '\n' ' ')"
 else
@@ -189,7 +195,8 @@ else
 fi
 
 # The base below the desktop (build_files/scripts/base.sh).
-if systemctl is-enabled --quiet sshd.service 2>/dev/null || systemctl is-active --quiet sshd.service sshd.socket; then
+if systemctl is-enabled --quiet sshd.service 2>/dev/null || systemctl is-enabled --quiet sshd.socket 2>/dev/null \
+        || systemctl is-active --quiet sshd.service || systemctl is-active --quiet sshd.socket; then
     fail "remote login (sshd) is on"
 else
     pass "remote login (sshd) is off"
@@ -389,12 +396,17 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
     done
     say "NOTE free disk space: $(df -h --output=avail /var | tail -n 1)"
     # Something installed in a box's own terminal works when it's typed
-    if OUT="$(as_tester distrobox enter --no-tty --name ubuntu-apps -- sudo apt-get install -y -q figlet &&
-            as_tester script -qec "bash -ic 'figlet -v'" /dev/null)" && grep -q 'FIGlet Copyright' <<< "${OUT}" \
-            && as_tester "${HOME_DIR}/.local/bin/figlet" -v | grep -q 'FIGlet Copyright'; then
+    OUT="$(as_tester distrobox enter --no-tty --name ubuntu-apps -- sudo apt-get install -y -q figlet)"
+    INSTALLED=$?
+    TYPED="$(as_tester script -qec "bash -ic 'figlet -v'" /dev/null)"
+    RAN=$?
+    AGAIN="$(as_tester "${HOME_DIR}/.local/bin/figlet" -v)"
+    if grep -q 'FIGlet Copyright' <<< "${TYPED}" && grep -q 'FIGlet Copyright' <<< "${AGAIN}"; then
         pass "typing a command that's only in a box runs it there"
     else
-        warn "typing a command that's only in a box doesn't run it: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
+        warn "typing a command that's only in a box doesn't run it: installing it ended with ${INSTALLED}" \
+            "($(tail -n 1 <<< "${OUT}" | cat -v | cut -c1-120)), typing it with ${RAN}" \
+            "($(tail -n 3 <<< "${TYPED}" | cat -v | tr '\n' ' ' | cut -c1-300)), then: $(head -n 1 <<< "${AGAIN}" | cat -v | cut -c1-120)"
     fi
     # A downloaded package goes into a box of its own, and comes back when
     # that box is made again.
@@ -561,6 +573,46 @@ if [[ "$(stat -c %C /var/cache/lightdm 2>/dev/null)" == *:xdm_var_lib_t:* ]]; th
 else
     warn "the login screen's cache folder is missing or mislabeled: $(stat -c '%C %a' /var/cache/lightdm 2>&1)"
 fi
+
+# Changing the system itself is locked (/etc/rpm-ostreed.conf), because bootc
+# then refuses to update it. The kernel options of the strict security level
+# have to work all the same. Tracking a file in the initramfs counts as such a
+# change, and needs no download. Nothing here is ever started: it's all undone.
+LAYERING="$(timeout 300 rpm-ostree initramfs-etc --track=/etc/hostname 2>&1)"
+if grep -q 'LockLayering' <<< "${LAYERING}"; then
+    pass "the system itself is locked against changes"
+else
+    warn "the system itself isn't locked against changes: $(tail -n 2 <<< "${LAYERING}" | tr '\n' ' ')"
+fi
+timeout 300 rpm-ostree cleanup --pending >/dev/null 2>&1
+if OUT="$(timeout 300 rpm-ostree kargs --append-if-missing=indomitusos.boot-test=1 2>&1)" \
+        && grep -q 'indomitusos.boot-test=1' <<< "$(rpm-ostree kargs 2>&1)"; then
+    pass "kernel options can still be changed, for the strict security level"
+else
+    warn "kernel options can't be changed, so the strict security level doesn't work: $(tail -n 2 <<< "${OUT}" | tr '\n' ' ')"
+fi
+timeout 300 rpm-ostree cleanup --pending >/dev/null 2>&1
+
+# And on a computer where someone unlocked and did it, that has to be noticed.
+cp /etc/rpm-ostreed.conf /root/rpm-ostreed.conf
+sed -i 's/^LockLayering=.*/LockLayering=false/' /etc/rpm-ostreed.conf
+rpm-ostree reload
+if OUT="$(timeout 300 rpm-ostree initramfs-etc --track=/etc/hostname 2>&1)"; then
+    systemctl start indomitusos-update-check.service
+    FOUND="$(jq -r .system /run/indomitusos/updates.json 2>&1)"
+    timeout 300 rpm-ostree cleanup --pending >/dev/null 2>&1
+    systemctl start indomitusos-update-refresh.service
+    AFTER="$(jq -r .system /run/indomitusos/updates.json 2>&1)"
+    if [[ "${FOUND}" == blocked && "${AFTER}" != *block* ]]; then
+        pass "the update checker notices when a changed system blocks updates"
+    else
+        warn "the update checker says ${FOUND} for a changed system, and ${AFTER} after that was undone"
+    fi
+else
+    warn "couldn't test a changed system: $(tail -n 2 <<< "${OUT}" | tr '\n' ' ')"
+fi
+cat /root/rpm-ostreed.conf > /etc/rpm-ostreed.conf
+rpm-ostree reload
 
 # SELinux denials on this first boot, each distinct one once.
 while read -r count line; do

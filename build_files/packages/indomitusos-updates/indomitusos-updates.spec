@@ -3,7 +3,7 @@
 # IndomitusOS. Every file lives next to this spec.
 
 Name:           indomitusos-updates
-Version:        1.2.0
+Version:        1.3.0
 Release:        1.indomitusos%{?dist}
 Summary:        IndomitusOS update icon, notifications and optional automatic downloads
 License:        GPL-3.0-or-later
@@ -106,6 +106,14 @@ python3 -B %{SOURCE21}
 %{_tmpfilesdir}/indomitusos-updates.conf
 
 %changelog
+* Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.3.0-1.indomitusos
+- An urgent update stays announced until it's really downloaded, also offline
+  and after a restart; a download that fails says so
+- Counts updates of what Flatpak apps run on, and says when it couldn't look
+- Looking at what was installed never waits for a server
+- Tells when a system that was changed with rpm-ostree can't be updated, instead
+  of treating that like being offline
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.2.0-1.indomitusos
 - An icon in the panel shows whether there are updates, whether a restart is
   needed, and whether that's urgent

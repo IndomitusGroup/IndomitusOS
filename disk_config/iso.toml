@@ -14,7 +14,15 @@ firewall --use-system-defaults
 if grep -qxE 'fedora|localhost|localhost\\.localdomain' /etc/hostname 2>/dev/null; then
     echo indomitusos > /etc/hostname
 fi
+%end
+
+# Where updates come from, and that they have to be signed. If this doesn't
+# work, the installer says so and stops, rather than leaving a computer that
+# looks fine and isn't set up right.
+%post --erroronfail
+set -e
 bootc switch --mutate-in-place --enforce-container-sigpolicy --transport registry ghcr.io/indomitusgroup/indomitusos:latest
+grep -qs 'ostree-image-signed:.*ghcr.io/indomitusgroup/indomitusos:latest' /sysroot/ostree/deploy/*/deploy/*.origin
 %end
 """
 

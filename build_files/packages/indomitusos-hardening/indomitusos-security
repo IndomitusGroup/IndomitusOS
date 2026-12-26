@@ -9,7 +9,7 @@
 # the way of some uses (kernel debugging, new USB devices, a few apps), so
 # it's opt-in, per computer. Changes need administrator rights, and kernel
 # options take effect after a restart.
-set -euo pipefail
+set -Eeuo pipefail
 
 STATE_DIR=/etc/indomitusos
 LEVEL_FILE="${STATE_DIR}/security-level"
@@ -20,16 +20,10 @@ STRICT_SYSCTL=/etc/sysctl.d/70-indomitusos-strict.conf
 STRICT_MODPROBE=/etc/modprobe.d/70-indomitusos-strict.conf
 USBGUARD_CONF=/etc/usbguard/usbguard-daemon.conf
 USBGUARD_RULES=/etc/usbguard/rules.conf
-
-# Kernel options for strict:
-#   debugfs=off                    no kernel debug filesystem
-#   module.sig_enforce=1           only load signed kernel modules
-#   lockdown=confidentiality       kernel memory can't be read, even by root
-#   iommu.strict=1 iommu.passthrough=0
-#                                  devices can only reach memory they're given
-#   efi=disable_early_pci_dma      no device memory access during early boot
-STRICT_KARGS=(debugfs=off module.sig_enforce=1 lockdown=confidentiality
-              iommu.strict=1 iommu.passthrough=0 efi=disable_early_pci_dma)
+# What strict changed, so that turning it off puts back what was there, and
+# doesn't take away what an administrator had set already.
+SAVED="${STATE_DIR}/before-strict"
+mapfile -t STRICT_KARGS < <(grep -v '^ *#' /usr/share/indomitusos/strict-kernel-options | tr -s ' ' '\n' | grep .)
 
 die() { echo "indomitusos-security: $*" >&2; exit 1; }
 need_root() { [[ ${EUID} -eq 0 ]] || die "run this as administrator (sudo indomitusos-security $*)"; }
@@ -91,10 +85,7 @@ status() {
     fi
 }
 
-strict_on() {
-    need_root strict on
-    command -v rpm-ostree >/dev/null || die "rpm-ostree not found"
-
+sysctl_strict() {
     cat > "${STRICT_SYSCTL}" <<'EOF'
 # IndomitusOS strict level (indomitusos-security strict on).
 # Only administrators can debug (ptrace) running programs.
@@ -117,25 +108,106 @@ install firewire-core /usr/bin/false
 install firewire-ohci /usr/bin/false
 install firewire-sbp2 /usr/bin/false
 EOF
+}
 
-    # USB: allow the devices connected now; block new ones until allowed.
-    if command -v usbguard >/dev/null; then
-        usbguard generate-policy > "${USBGUARD_RULES}.new"
-        install -m 0600 "${USBGUARD_RULES}.new" "${USBGUARD_RULES}"
-        rm -f "${USBGUARD_RULES}.new"
-        sed -i -e 's/^ImplicitPolicyTarget=.*/ImplicitPolicyTarget=block/' \
-               -e 's/^PresentDevicePolicy=.*/PresentDevicePolicy=apply-policy/' \
-               -e 's/^IPCAllowedGroups=.*/IPCAllowedGroups=wheel/' "${USBGUARD_CONF}"
-        restorecon -F "${USBGUARD_RULES}" "${USBGUARD_CONF}" 2>/dev/null || true
-        systemctl enable --now usbguard.service
+# USB: allow the devices connected now; block new ones until allowed. If an
+# administrator uses USBGuard already, its rules and settings stay as they are.
+usb_strict() {
+    command -v usbguard >/dev/null || return 0
+    if systemctl is-enabled --quiet usbguard.service 2>/dev/null; then
+        echo "USBGuard was on already, so its own rules stay in use."
+        systemctl start usbguard.service
+        return
     fi
+    mkdir -p "${SAVED}/usbguard"
+    cp -a "${USBGUARD_CONF}" "${SAVED}/usbguard/"
+    [[ ! -e "${USBGUARD_RULES}" ]] || cp -a "${USBGUARD_RULES}" "${SAVED}/usbguard/"
+    touch "${SAVED}/usbguard/ours"
+    usbguard generate-policy > "${USBGUARD_RULES}.new"
+    install -m 0600 "${USBGUARD_RULES}.new" "${USBGUARD_RULES}"
+    rm -f "${USBGUARD_RULES}.new"
+    sed -i -e 's/^ImplicitPolicyTarget=.*/ImplicitPolicyTarget=block/' \
+           -e 's/^PresentDevicePolicy=.*/PresentDevicePolicy=apply-policy/' \
+           -e 's/^IPCAllowedGroups=.*/IPCAllowedGroups=wheel/' "${USBGUARD_CONF}"
+    restorecon -F "${USBGUARD_RULES}" "${USBGUARD_CONF}" 2>/dev/null || true
+    systemctl enable --now usbguard.service
+}
 
+usb_back() {
+    # Turned on by a version that didn't note what was there: only stop it.
+    if [[ ! -d "${SAVED}" ]]; then
+        if systemctl is-enabled --quiet usbguard.service 2>/dev/null; then
+            systemctl disable --now usbguard.service
+        fi
+        return
+    fi
+    [[ -e "${SAVED}/usbguard/ours" ]] || return 0
+    systemctl disable --now usbguard.service || return
+    cp -a "${SAVED}/usbguard/$(basename "${USBGUARD_CONF}")" "${USBGUARD_CONF}" || return
+    if [[ -e "${SAVED}/usbguard/$(basename "${USBGUARD_RULES}")" ]]; then
+        cp -a "${SAVED}/usbguard/$(basename "${USBGUARD_RULES}")" "${USBGUARD_RULES}" || return
+    else
+        rm -f "${USBGUARD_RULES}"
+    fi
+    restorecon -F "${USBGUARD_RULES}" "${USBGUARD_CONF}" 2>/dev/null || true
+}
+
+# The kernel options strict added: those that weren't there before.
+kargs_back() {
     local args=() k
+    if [[ -f "${SAVED}/kernel-options" ]]; then
+        while read -r k; do [[ -z "${k}" ]] || args+=("--delete-if-present=${k}"); done < "${SAVED}/kernel-options"
+    else
+        for k in "${STRICT_KARGS[@]}"; do args+=("--delete-if-present=${k}"); done
+    fi
+    (( ${#args[@]} == 0 )) || rpm-ostree kargs "${args[@]}"
+}
+
+put_back() {
+    rm -f "${STRICT_SYSCTL}" "${STRICT_MODPROBE}"
+    sysctl --quiet --system || true
+    usb_back
+}
+
+undo_strict() {
+    trap - ERR
+    set +e
+    echo "Something didn't work, so everything is put back as it was." >&2
+    if put_back && { [[ ! -e "${SAVED}/kernel-options-added" ]] || kargs_back; }; then
+        rm -rf "${SAVED}"
+        die "strict security isn't on"
+    fi
+    die "strict security isn't on, and not everything could be put back. Try: sudo indomitusos-security strict off"
+}
+
+strict_on() {
+    need_root strict on
+    command -v rpm-ostree >/dev/null || die "rpm-ostree not found"
+    local k present args=()
+    present=" $(rpm-ostree kargs) " || die "couldn't read the kernel options"
+
+    if [[ "$(level)" == strict ]]; then
+        # Again, because something is missing: what was noted the first time
+        # still holds, and so do the USB devices allowed since.
+        sysctl_strict
+        if [[ -e "${SAVED}/usbguard/ours" ]]; then systemctl enable --now usbguard.service; fi
+    else
+        rm -rf "${SAVED}"
+        mkdir -p "${SAVED}"
+        trap undo_strict ERR
+        for k in "${STRICT_KARGS[@]}"; do
+            if [[ "${present}" != *" ${k} "* ]]; then echo "${k}"; fi
+        done > "${SAVED}/kernel-options"
+    fi
     for k in "${STRICT_KARGS[@]}"; do args+=("--append-if-missing=${k}"); done
     rpm-ostree kargs "${args[@]}"
-
-    mkdir -p "${STATE_DIR}"
-    echo strict > "${LEVEL_FILE}"
+    if [[ "$(level)" != strict ]]; then
+        touch "${SAVED}/kernel-options-added"
+        sysctl_strict
+        usb_strict
+        echo strict > "${LEVEL_FILE}"
+        trap - ERR
+    fi
     echo
     echo "Strict security is on. Restart to finish turning on the kernel options."
     echo "New USB devices are now blocked until allowed. To allow one, plug it in and run:"
@@ -145,17 +217,12 @@ EOF
 
 strict_off() {
     need_root strict off
-    rm -f "${STRICT_SYSCTL}" "${STRICT_MODPROBE}"
-    sysctl --quiet --system || true
-    [[ "$(malloc_state)" == full ]] && set_malloc light
-    if systemctl is-enabled --quiet usbguard.service 2>/dev/null; then
-        systemctl disable --now usbguard.service
-    fi
-    local args=() k
-    for k in "${STRICT_KARGS[@]}"; do args+=("--delete-if-present=${k}"); done
-    rpm-ostree kargs "${args[@]}"
+    kargs_back || die "couldn't change the kernel options, so nothing was changed"
+    put_back || die "not everything could be put back; try again"
+    if [[ "$(malloc_state)" == full ]]; then set_malloc light; fi
     mkdir -p "${STATE_DIR}"
     echo standard > "${LEVEL_FILE}"
+    rm -rf "${SAVED}"
     echo
     echo "Back to the standard security level. Restart to finish removing the strict kernel options."
 }

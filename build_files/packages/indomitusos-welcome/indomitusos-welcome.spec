@@ -2,7 +2,7 @@
 # this folder (no download), so it builds from the files next to this spec.
 
 Name:           indomitusos-welcome
-Version:        1.6.2
+Version:        1.6.3
 Release:        1.indomitusos%{?dist}
 Summary:        First steps, apps and help for IndomitusOS
 License:        GPL-3.0-or-later
@@ -66,6 +66,10 @@ desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-welco
 %{_datadir}/icons/hicolor/128x128/apps/indomitusos-welcome.png
 
 %changelog
+* Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.3-1.indomitusos
+- The window opens without waiting for other programs
+- Tells when system updates are blocked
+
 * Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.2-1.indomitusos
 - indiEdit is a Flatpak now
 

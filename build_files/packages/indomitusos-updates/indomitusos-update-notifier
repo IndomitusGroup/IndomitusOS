@@ -8,6 +8,7 @@ computer, so what matters is when it's worth saying something:
   other system updates    at most once a week. If updates download by
                           themselves, only once one has waited a week
   app updates             at most every other day
+  updates are blocked     once a week, because somebody has to undo that
 
 While the update icon is in the panel, it shows everything that isn't urgent.
 Then those are only announced once one has waited a week.
@@ -34,6 +35,7 @@ BOXES = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.l
 WELCOME = ["indomitusos-welcome", "--page", "first-steps"]
 RESTART = ["cinnamon-session-quit", "--reboot"]          # asks before restarting
 ARMORY = ["indomitusos-armory", "--updates"]
+GUARDROOM = ["indomitusos-guardroom"]
 
 
 def load(path):
@@ -108,6 +110,13 @@ def decide(status, state, now, icon=False, boxes=0):
                 "body": "An IndomitusOS update has been ready for a week or more. "
                         "It starts working the next time you restart.",
                 "button": "Restart…", "command": RESTART}
+
+    if system == "blocked" and due("blocked", ROUTINE_EVERY):
+        state["blocked"] = now
+        return {"title": "System updates are blocked",
+                "body": "The system itself was changed, with rpm-ostree for example, so this computer gets no "
+                        "updates for it, not even security fixes. Guardroom tells how to undo that.",
+                "button": "Open Guardroom", "command": GUARDROOM}
 
     apps = (status.get("flatpak_updates") or 0) + (boxes if icon else 0)
     if not apps or not 0 <= now - state.get("apps_since", now):

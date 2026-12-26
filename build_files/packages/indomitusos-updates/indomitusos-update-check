@@ -19,8 +19,21 @@ restart soon. See build_files/security-notices.json in the repository.
 
 What it finds goes to /run/indomitusos/updates.json:
   system    available, staged (downloaded, used at the next restart), none,
-            error (couldn't look) or unknown (hasn't looked yet)
+            error (couldn't look), unknown (hasn't looked yet), blocked
+            (someone changed the system itself, with "rpm-ostree install" for
+            example: bootc refuses to update it) or unblocking (that was
+            undone, and updates work again after a restart)
+  update    the version (digest) that's about, and urgent what it fixes
+  booted, staged, newest
+            the versions that run, are downloaded, and are known to exist
   checked   when it last looked successfully, 0 if it hasn't since the start
+  image     where system updates come from
+  flatpak_updates, flatpak_checked
+            how many (null: never found out), and when that last worked
+
+The newest known version and what each version fixes are also kept in
+/var/lib/indomitusos, so an urgent update isn't forgotten after a restart
+without a connection.
 """
 import contextlib
 import fcntl
@@ -35,24 +48,29 @@ import time
 CONF = os.environ.get("INDOMITUSOS_UPDATES_CONF", "/etc/indomitusos/updates.conf")
 OUT = os.environ.get("INDOMITUSOS_UPDATES_STATUS", "/run/indomitusos/updates.json")
 RUN = os.environ.get("INDOMITUSOS_RUN", "/run")
+KEPT = os.environ.get("INDOMITUSOS_UPDATES_KEPT", "/var/lib/indomitusos/updates-seen.json")
 OWN_NOTICES = os.environ.get("INDOMITUSOS_NOTICES", "/usr/share/indomitusos/security-notices.json")
 LABEL = "com.indomitusgroup.security-notices"
+BLOCKED = ("blocked", "unblocking")
 DUE = 5.75 * 3600       # a little under six hours, since the timer isn't exact
 # These change whenever a system update or a Flatpak app is installed or removed.
 CHANGES = [os.path.join(os.environ.get("INDOMITUSOS_ROOT", "/"), p) for p in ("ostree/deploy", "var/lib/flatpak/.changed")]
 
 
-def run(*cmd):
-    """(exit code, output) of a command."""
+def run(*cmd, timeout=None):
+    """(exit code, output, errors) of a command."""
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        p = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=timeout)
     except OSError as e:
         return 127, "", str(e)
+    except subprocess.TimeoutExpired:
+        return 124, "", f"{cmd[0]} took longer than {timeout} seconds"
     return p.returncode, p.stdout, p.stderr
 
 
 def bootc(*args):
-    """Run bootc as a service of its own, and wait for it.
+    """Run bootc as a service of its own, and wait for it. Looking may take ten
+    minutes and downloading six hours; then something is stuck.
 
     SELinux only gives bootc the permission to write any file label if the
     system starts it directly. Started from this script it goes without: it
@@ -66,7 +84,8 @@ def bootc(*args):
         out, err = os.path.join(folder, "out"), os.path.join(folder, "err")
         code, _out, said = run(
             "systemd-run", "--quiet", "--wait", "--collect", "--property=Nice=10",
-            "--property=IOSchedulingClass=idle", f"--property=StandardOutput=file:{out}",
+            "--property=IOSchedulingClass=idle",
+            f"--property=RuntimeMaxSec={21600 if args[-1:] == ('--quiet',) else 600}", f"--property=StandardOutput=file:{out}",
             f"--property=StandardError=file:{err}", "--description=bootc for the update check",
             "bootc", *args)
         if os.path.exists(out):
@@ -114,32 +133,41 @@ class System:
             host = {}
         self.status = host.get("status") or {}
         image = ((host.get("spec") or {}).get("image") or {}).get("image") or ""
+        self.image = image
         self.repo = re.sub(r"(@sha256:\w+|:[\w.-]+)$", "", image)
 
     def digest(self, slot):
         entry = self.status.get(slot) or {}
         return (entry.get("image") or {}).get("imageDigest") or ""
 
-    def notices(self, digest):
+    def blocked(self):
+        """Whether bootc refuses to update this system, because it was changed
+        with rpm-ostree: "blocked", "unblocking" (not after a restart) or ""."""
+        booted, staged = ((self.status.get(slot) or {}) for slot in ("booted", "staged"))
+        if (staged or booted).get("incompatible"):
+            return "blocked"
+        return "unblocking" if booted.get("incompatible") else ""
+
+    def notices(self, digest, ask=True):
         """The fixes an image says it has, or None if that can't be read now.
         The digest comes from bootc, which checked the image's signature, and
-        everything read here has to match it."""
+        everything read here has to match it. ask: also from the server."""
         for slot in ("booted", "staged"):
             entry = self.status.get(slot) or {}
             for image in (entry.get("cachedUpdate"), entry.get("image")):
                 # Newer versions of bootc have the labels in the status itself.
                 if image and image.get("imageDigest") == digest and "labels" in image:
                     return read_notices(image["labels"].get(LABEL))
-        if not (self.repo and digest):
-            return {}
-        code, out, err = run("skopeo", "inspect", "--config", f"docker://{self.repo}@{digest}")
+        if not (ask and self.repo and digest):
+            return None
+        code, out, err = run("skopeo", "inspect", "--config", f"docker://{self.repo}@{digest}", timeout=120)
         if code != 0:
             log(f"Couldn't read the update's security notices: {err.strip()}")
             return None
         try:
             config = json.loads(out).get("config") or {}
         except ValueError:
-            return {}
+            return None
         return read_notices((config.get("Labels") or {}).get(LABEL))
 
 
@@ -166,79 +194,131 @@ def previous():
         return {}
 
 
-def urgent_fixes(system, digest, last):
-    """{id: why} of what an update urgently fixes and this system doesn't have."""
-    notices = system.notices(digest)
-    if notices is None:         # offline: what was found out before still holds
-        notices = read_notices(json.dumps(last.get("urgent"))) if last.get("update") == digest else {}
-    own = own_notices()
-    return {k: v for k, v in notices.items() if k not in own}
+def kept():
+    """{"newest": digest, "notices": {digest: {id: why}}} from before"""
+    try:
+        with open(KEPT, encoding="utf-8") as f:
+            found = json.load(f)
+        notices = {d: read_notices(json.dumps([{"id": k, "why": v} for k, v in n.items()]))
+                   for d, n in (found.get("notices") or {}).items()}
+        return {"newest": found.get("newest") or "", "notices": notices}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {"newest": "", "notices": {}}
+
+
+def keep(before, newest, notices, *digests):
+    now = {"newest": newest, "notices": {d: notices[d] for d in digests if notices.get(d) is not None}}
+    if now == before:
+        return
+    try:
+        os.makedirs(os.path.dirname(KEPT), exist_ok=True)
+        with open(KEPT + ".new", "w", encoding="utf-8") as f:
+            json.dump(now, f, indent=1)
+        os.replace(KEPT + ".new", KEPT)
+    except OSError as e:
+        log(f"Couldn't keep what was found: {e}")
+
+
+def assess(system, newest, seen, last, ask):
+    """What to tell the user, from the versions that run, are downloaded and
+    exist. ask: whether servers may be asked about versions not seen yet."""
+    booted, staged = system.digest("booted"), system.digest("staged")
+    if system.blocked():
+        # Nothing else can be found out, or done, until that's over.
+        return {"system": system.blocked(), "update": "", "booted": booted, "staged": staged, "newest": newest,
+                "image": system.image or last.get("image") or "", "recheck": False, "urgent": []}
+    newest = newest if newest != booted else ""
+    notices, own = dict(seen["notices"]), own_notices()
+    for digest in {staged, newest} - {""}:
+        if notices.get(digest) is None:
+            notices[digest] = system.notices(digest, ask)
+
+    def fixes(digest):
+        return {k: v for k, v in (notices.get(digest) or {}).items() if k not in own}
+
+    recheck = False
+    if staged and newest not in ("", staged) and set(fixes(newest)) - set(fixes(staged)):
+        # The downloaded update lacks an urgent fix that a newer one has.
+        state, digest = "available", newest
+        if notices.get(staged) is None:
+            # Unless it's newer still, which can't be found out now: someone
+            # just downloaded it. Either way, restarting comes first.
+            state, digest, recheck = "staged", staged, True
+    elif staged:
+        state, digest = "staged", staged
+        recheck = notices.get(staged) is None
+    elif newest:
+        state, digest = "available", newest
+        recheck = notices.get(newest) is None
+    else:
+        state, digest = "none", ""
+    urgent = fixes(newest) if digest == staged and notices.get(staged) is None else fixes(digest)
+    keep(seen, newest, notices, booted, staged, newest)
+    return {"system": state, "update": digest, "booted": booted, "staged": staged, "newest": newest or staged or booted,
+            "image": system.image or last.get("image") or "", "recheck": recheck,
+            "urgent": [{"id": k, "why": v} for k, v in urgent.items()]}
 
 
 def check_system(download, last):
-    """(whether it could look, state, digest of the update, what it urgently fixes)"""
-    system = System()
-
-    def found(state, digest="", ok=True):
-        return ok, state, digest, urgent_fixes(system, digest, last) if digest else {}
-
-    staged = system.digest("staged")
+    """(whether it could look, whether a download failed, what assess says)"""
+    system, seen = System(), kept()
+    if system.blocked():
+        log("bootc doesn't update this system, because it was changed with rpm-ostree")
+        return False, download, assess(system, last.get("newest") or seen["newest"], seen, last, ask=False)
     code, out, err = bootc("upgrade", "--check")
     if code != 0:
         log((err or out).strip())
         # Offline, for example. What was there before still is.
-        if staged:
-            return found("staged", staged, ok=False)
-        if last.get("system") == "available" and last.get("booted") == system.digest("booted"):
-            return found("available", last.get("update") or "", ok=False)
-        return found("error", ok=False)
-    if "Update available" not in out:
-        return found("staged", staged) if staged else found("none")
+        found = assess(system, last.get("newest") or seen["newest"], seen, last, ask=False)
+        if found["system"] == "none":
+            found["system"] = "error"
+        return False, download, found
     system = System()               # now with what the check found
-    match = re.search(r"Digest:\s*(sha256:[0-9a-f]{64})", out)
-    newest = match.group(1) if match else ""
-    if staged and staged == newest:
-        return found("staged", staged)
-    if download:
-        code, out, err = bootc("upgrade", "--quiet")
-        if code != 0:
-            log((err or out).strip())
-            if not staged:          # it's there, but couldn't be downloaded
-                return found("available", newest)
-        system = System()
-        staged = system.digest("staged")
-        return found("staged", staged) if staged else found("available", newest)
-    if staged:
-        # Something newer than the downloaded update. Only worth another
-        # download now if it urgently fixes something that one doesn't.
-        ready = found("staged", staged)
-        newer = found("available", newest)
-        return newer if set(newer[3]) - set(ready[3]) else ready
-    return found("available", newest)
+    booted, staged = system.digest("booted"), system.digest("staged")
+    newest, failed = staged or booted, False
+    if "Update available" in out:
+        # Otherwise the newest one is here already, and maybe downloaded.
+        match = re.search(r"Digest:\s*(sha256:[0-9a-f]{64})", out)
+        newest = match.group(1) if match else ""
+        if download and (not staged or staged != newest):
+            code, out, err = bootc("upgrade", "--quiet")
+            if code != 0:
+                log((err or out).strip())
+                failed = True
+            system = System()
+            if not failed:
+                newest = system.digest("staged") or newest
+    found = assess(system, newest, seen, last, ask=True)
+    if "Update available" in out and not newest and found["system"] == "none":
+        found["system"] = "available"       # it didn't say which
+    return True, failed, found
 
 
 def app_updates(last, *options):
-    """How many Flatpak apps have updates. Offline: as many as before."""
-    code, out, _err = run("flatpak", "remote-ls", "--updates", "--system", "--app", *options, "--columns=application")
+    """{"flatpak_updates": how many Flatpak updates there are, "flatpak_checked":
+    when that was found out}. What apps run on counts too: it gets most of the
+    security fixes. If it can't be found out: what was known before."""
+    code, out, err = run("flatpak", "remote-ls", "--updates", "--system", *options, "--columns=ref", timeout=600)
     if code != 0:
-        return last.get("flatpak_updates") or 0
-    return sum(1 for line in out.splitlines() if line.strip())
+        log(f"Couldn't look for Flatpak updates: {err.strip()}")
+        return {"flatpak_updates": last.get("flatpak_updates"), "flatpak_checked": last.get("flatpak_checked") or 0}
+    return {"flatpak_updates": sum(1 for line in out.splitlines() if line.strip()),
+            "flatpak_checked": (last.get("flatpak_checked") or 0) if options else int(time.time())}
 
 
 def refresh():
     """See what was installed or downloaded meanwhile, without asking a server."""
     last = previous()
-    system = System()
-    staged, booted = system.digest("staged"), system.digest("booted")
-    state, digest = last.get("system") or "unknown", last.get("update") or ""
-    if staged:
-        state, digest = "staged", staged
-    elif state == "staged":         # discarded, but it still exists
-        state = "available"
-    result = {"checked": 0, "auto_download": conf_auto(), "metered": False, **last,
-              "system": state, "update": digest, "booted": booted,
-              "urgent": [{"id": k, "why": v} for k, v in urgent_fixes(system, digest, last).items()] if digest else [],
-              "flatpak_updates": app_updates(last, "--cached") if last.get("checked") else 0}
+    system, seen = System(), kept()
+    result = {"checked": 0, "auto_download": conf_auto(), "metered": False, "flatpak_updates": None,
+              "flatpak_checked": 0, **last, **assess(system, last.get("newest") or seen["newest"], seen, last, ask=False)}
+    if result["system"] == "none" and last.get("system") in (None, "unknown", "error"):
+        result["system"] = last.get("system") or "unknown"
+    if last.get("system") in BLOCKED and result["system"] not in BLOCKED:
+        # Now it can look again, and it's been a while.
+        result.update(recheck=True, **({"system": "unknown"} if result["system"] == "none" else {}))
+    if last.get("flatpak_checked"):
+        result.update(app_updates(last, "--cached"))
     if result != last:
         save(result)
 
@@ -276,19 +356,20 @@ def check(want_download):
     auto = conf_auto()
     metered = on_metered()
     download = auto and not metered
-    ok, state, digest, urgent = check_system(download or want_download, last)
+    ok, failed, found = check_system(download or want_download, last)
 
     apps = app_updates(last)
-    if download and apps and run("flatpak", "update", "--system", "--noninteractive", "-y")[0] == 0:
-        apps = 0
+    if download and apps["flatpak_updates"]:
+        # Not --noninteractive's exit code alone: see what's really left.
+        run("flatpak", "update", "--system", "--noninteractive", "-y")
+        apps = app_updates(apps)
 
-    save({"checked": int(time.time()) if ok else last.get("checked") or 0, "system": state, "update": digest,
-          "booted": System().digest("booted"),
-          "urgent": [{"id": k, "why": v} for k, v in urgent.items()],
-          "flatpak_updates": apps, "auto_download": auto, "metered": metered})
+    save({"checked": int(time.time()) if ok else last.get("checked") or 0, **found, **apps,
+          "auto_download": auto, "metered": metered})
     # For whoever asked. A timer's check that couldn't reach the server isn't
-    # a fault of this computer: it's tried again in an hour.
-    return 1 if not ok or (want_download and state == "available") else 0
+    # a fault of this computer: it's tried again in an hour. That updates are
+    # blocked is an answer, too.
+    return 1 if not ok and found["system"] not in BLOCKED or want_download and (failed or found["system"] in ("available", *BLOCKED)) else 0
 
 
 def main():
@@ -309,8 +390,11 @@ def main():
         return 0
     with alone():
         if how == "--if-due":
-            age = time.time() - (previous().get("checked") or 0)
-            if 0 <= age < DUE:
+            last = previous()
+            # While updates are blocked, looking for them more often is no use.
+            looked = ("flatpak_checked",) if last.get("system") in BLOCKED else ("checked", "flatpak_checked")
+            ages = [time.time() - (last.get(when) or 0) for when in looked]
+            if all(0 <= age < DUE for age in ages) and not last.get("recheck"):
                 return 0
             check(False)
             return 0

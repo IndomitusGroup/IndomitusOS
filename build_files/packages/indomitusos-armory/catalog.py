@@ -7,6 +7,7 @@
 # image when it's built (see build-catalog.py), so searching works offline and
 # never tells anyone what you search for.
 
+import configparser
 import glob
 import gzip
 import hashlib
@@ -206,9 +207,35 @@ def flatpak_catalogs():
     return sorted(found.items())
 
 
+def remote_urls():
+    """{remote: address} of the Flatpak sources"""
+    found = {}
+    for base in FLATPAK_DIRS.split(os.pathsep):
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            parser.read(os.path.join(base, "repo", "config"), encoding="utf-8")
+        except (configparser.Error, UnicodeDecodeError):
+            continue
+        for section in parser.sections():
+            name = re.fullmatch(r'remote "(.+)"', section)
+            if name and parser.has_option(section, "url"):
+                found.setdefault(name[1], parser.get(section, "url").strip().strip('"'))
+    return found
+
+
+def same_place(one, other):
+    return one.removeprefix("oci+").rstrip("/").casefold() == other.removeprefix("oci+").rstrip("/").casefold()
+
+
+FLATHUB = re.compile(r"https://(dl\.)?flathub\.org/", re.I)
+
+
 def load_flatpaks():
-    apps = []
+    apps, urls = [], remote_urls()
     for remote, folder in flatpak_catalogs():
+        # "Verified" is what Flathub says about its own apps. In another
+        # source's list it's only something that source wrote there.
+        flathub = bool(FLATHUB.match(urls.get(remote, "")))
         path = os.path.join(folder, "appstream.xml.gz")
         # The folder is a link to a checkout named after its contents.
         stamp = hashlib.sha256(f"{CACHE_VERSION} {os.path.realpath(path)} {os.path.getsize(path)}".encode()).hexdigest()[:20]
@@ -224,6 +251,8 @@ def load_flatpaks():
             _save_cache(cached, f"flatpak-{remote}-*.json", here)
         for app in here:
             app.update(src="flatpak", remote=remote)
+            if not flathub:
+                app.pop("verified", None)
             app["icon"] = os.path.join(folder, "icons", app["icon"]) if app["icon"] else ""
             apps.append(app)
     return apps
@@ -346,6 +375,7 @@ class Entry:
         self._words = " ".join([self._name, *(k.casefold() for o in self.offers for k in o["kw"])])
         self._summary = " ".join(o["summary"].casefold() for o in self.offers)
         self._desc = self.desc.casefold()
+        self._sort = self.name.casefold()
         # How well known an app is: nobody publishes that offline, but good ones
         # tend to be in several places and to have screenshots.
         self.weight = 2 * len({o["src"] for o in self.offers}) + bool(self.shots) + bool(main.get("verified")) \
@@ -354,23 +384,29 @@ class Entry:
     def _any(self, field):
         return next((o[field] for o in self.offers if o.get(field)), "")
 
-    def score(self, words):
-        """How well this app answers a search, or 0."""
+    def score(self, words, stems):
+        """How well this app answers a search, or 0. stems: [(start of a word,
+        the pattern that finds it)]"""
         total, query = 0, " ".join(words)
+        # Most apps don't have the word at all, and this finds that out fastest.
+        for start, _pattern in stems:
+            if start not in self._words and start not in self._summary and start not in self._desc \
+                    and not any(start in n for n in self._names):
+                return 0
         if query in self._names:
             total += 200
         elif any(n.startswith(query) for n in self._names):
             total += 100
-        for word in map(stem, words):
-            if re.search(rf"\b{re.escape(word)}", self._name):
+        for word, pattern in stems:
+            if pattern.search(self._name):
                 total += 40
             elif any(word in n for n in self._names):
                 total += 25
-            elif re.search(rf"\b{re.escape(word)}", self._words):
+            elif pattern.search(self._words):
                 total += 20
-            elif re.search(rf"\b{re.escape(word)}", self._summary):
+            elif pattern.search(self._summary):
                 total += 15
-            elif len(word) > 3 and re.search(rf"\b{re.escape(word)}", self._desc):
+            elif len(word) > 3 and pattern.search(self._desc):
                 total += 4
             else:
                 return 0
@@ -402,8 +438,10 @@ class Catalog:
         words = text.casefold().split()
         if not words:
             return []
-        scored = [(e.score(words), e) for e in self.entries if category is None or category in e.categories]
-        return [e for s, e in sorted(scored, key=lambda p: (-p[0], p[1].name.casefold())) if s]
+        stems = [(start, re.compile(rf"\b{re.escape(start)}")) for start in map(stem, words)]
+        scored = [(-e.score(words, stems), e._sort, n) for n, e in enumerate(self.entries)
+                  if category is None or category in e.categories]
+        return [self.entries[n] for _s, _name, n in sorted(s for s in scored if s[0])]
 
     def category(self, name):
         return [e for e in self.entries if name in e.categories]

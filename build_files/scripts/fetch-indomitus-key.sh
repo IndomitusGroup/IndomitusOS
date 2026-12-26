@@ -5,6 +5,8 @@
 # build here. Only this key is written out, whatever else the file contains.
 #
 # Usage: fetch-indomitus-key.sh OUTPUT-FILE [--armor]
+# INDOMITUS_KEY_URL and INDOMITUS_KEY_FINGERPRINT get another key the same way
+# (base.sh does, for the codecs).
 # If the key is ever replaced, change the fingerprint here and on the website.
 set -euo pipefail
 

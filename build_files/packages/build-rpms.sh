@@ -19,6 +19,25 @@ fi
 
 dnf -y install rpm-build rpmdevtools dnf5-plugins
 
+# Everything downloaded has to be exactly what was looked at when its version
+# was chosen: sources.sha256 next to the spec has a line for each file. After
+# changing a version, the message here says what the new line is.
+check_sources() {
+    local spec="$1" folder="$2" list url file sum
+    list="$(dirname "${spec}")/sources.sha256"
+    while read -r url; do
+        file="$(basename "${url##*#/}")"
+        sum="$(cd "${folder}" && sha256sum "${file}")"
+        if ! grep -qxF "${sum}" "${list}" 2>/dev/null; then
+            echo "::error::$(basename "${spec}"): ${file} isn't the file in sources.sha256."
+            echo "If the version was changed on purpose, look at the new one, and make this its line in ${list}:"
+            echo "${sum}"
+            return 1
+        fi
+        echo "Checked: ${file}"
+    done < <(spectool -l "${spec}" | sed -nE 's/^(Source|Patch)[0-9]*: *(https?:.*)$/\2/p')
+}
+
 for spec in "${specs[@]}"; do
     name="$(basename "${spec}" .spec)"
     top="/tmp/rpmbuild-${name}"
@@ -27,6 +46,7 @@ for spec in "${specs[@]}"; do
     # Local patches or extra sources live next to the spec.
     cp -a "$(dirname "${spec}")"/. "${top}/SOURCES/"
     spectool -g -C "${top}/SOURCES" "${spec}"
+    check_sources "${spec}" "${top}/SOURCES"
     dnf -y builddep "${spec}"
     # The build date is the changelog's, not today's. Otherwise every package
     # here looks new in every image, and users download it again every day.

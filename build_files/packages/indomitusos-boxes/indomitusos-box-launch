@@ -6,6 +6,7 @@
 # is still starting (the first time after a restart), or why the app didn't open.
 # SPDX-License-Identifier: GPL-3.0-or-later
 import collections
+import contextlib
 import os
 import re
 import subprocess
@@ -120,8 +121,12 @@ def main(args):
     if code in (0, 129, 130, 137, 143) or code < 0 or lasted > EARLY:
         return max(code, 0)
     os.makedirs(STATE, exist_ok=True)
-    with open(LOG, "w") as f:
-        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {name}  ({box}: {' '.join(command)})\n"
+    # Only for this person, and without what the app was given to open: that's
+    # often a file's name or an address.
+    with contextlib.suppress(OSError):
+        os.unlink(LOG)
+    with open(os.open(LOG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {name}  ({box}: {program})\n"
                 f"Ended with code {code} after {lasted:.1f} seconds\n\n" + "\n".join(lines) + "\n")
     notify(f"{name} couldn't start", reason(list(lines), code, box, program), "dialog-error",
            replace=shown, lasts=20000)

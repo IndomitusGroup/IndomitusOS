@@ -61,6 +61,7 @@ class Installed:
 
     def __init__(self):
         self.flatpaks, self.origins, self.boxed = {}, {}, {}
+        self.boxes = {b["name"] for b in boxes.list_boxes()}
         code, out = boxes.capture(["flatpak", "list", "--app", "--columns=application,installation,origin"], timeout=30)
         for line in out.splitlines() if code == 0 else []:
             app_id, where, origin = (part.strip() for part in (line + "\t\t").split("\t")[:3])
@@ -508,9 +509,11 @@ class Window(Gtk.ApplicationWindow):
         self.view, self.shown, self.entry, self.choice = ("home", None), PAGE, None, None
         self.cards, self.search_timer = {}, 0
         # None: not looked yet
-        self.updates, self.unchecked, self.looking, self.update_rows = None, [], False, {}
+        self.updates, self.unchecked, self.looking, self.update_rows = None, [], "", {}
+        self.look_again, self.system_versions = 0, {}   # {launcher: version} of the system's own apps
         self.log_view = self.log_lines = None
         self.wanted = None      # an app to show once the catalog is open
+        self.wanted_from = ""   # the address of its source, if a file names one
         self.fresh = None       # a newer catalog, not in use yet
 
         css = Gtk.CssProvider()
@@ -766,10 +769,8 @@ class Window(Gtk.ApplicationWindow):
             self.list_box.pack_start(label(note, dim=True), False, False, 0)
         grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, row_spacing=10, column_spacing=10,
                            min_children_per_line=1, max_children_per_line=5, valign=Gtk.Align.START)
-        for entry in found[:self.shown]:
-            grid.add(self.card(entry))
-        for child in grid.get_children():
-            child.set_can_focus(False)   # the card inside takes it
+        self.found, self.grid = found, grid
+        self.add_cards(found[:self.shown])
         self.list_box.pack_start(grid, False, False, 0)
         if len(found) > self.shown:
             more = Gtk.Button(label=_("Show more"), halign=Gtk.Align.CENTER)
@@ -784,18 +785,24 @@ class Window(Gtk.ApplicationWindow):
     def look_for_updates(self, in_boxes=0):
         """in_boxes: check boxes too, if the last time was this many seconds ago."""
         if self.looking or not self.catalog:
+            # One at a time, so that an older answer can't replace a newer one.
+            # What this one wants and the other doesn't look at comes after it.
+            if self.looking == "flatpaks" and in_boxes:
+                self.look_again = in_boxes
             return
-        self.looking = bool(in_boxes)
+        self.looking = "boxes" if in_boxes else "flatpaks"
         if in_boxes and self.view[0] == "updates" and self.entry is None:
             self.show_list()
 
         def done(result):
-            self.looking = False
+            self.looking, more, self.look_again = "", self.look_again, 0
             if result:
                 self.updates, self.unchecked = result
             self.count_updates()
             if self.view[0] == "updates" and self.entry is None:
                 self.show_list()
+            if more:
+                self.look_for_updates(in_boxes=more)
         self.in_background(lambda: find_updates(self.catalog, Installed(), in_boxes), done)
 
     def count_updates(self):
@@ -924,7 +931,9 @@ class Window(Gtk.ApplicationWindow):
         except (OSError, ValueError):
             state = None
         text = {"available": _("There's also an update for IndomitusOS itself."),
-                "staged": _("An update for IndomitusOS itself is downloaded. It's used the next time you restart.")}.get(
+                "staged": _("An update for IndomitusOS itself is downloaded. It's used the next time you restart."),
+                "blocked": _("Updates for IndomitusOS itself are blocked. Guardroom has the details."),
+                "unblocking": _("Restart to get updates for IndomitusOS itself again.")}.get(
                     state, _("IndomitusOS itself is updated separately, in Welcome."))
         line = Gtk.Box(spacing=10)
         line.pack_start(label(text, dim=True), False, False, 0)
@@ -940,11 +949,18 @@ class Window(Gtk.ApplicationWindow):
         self.look_for_updates(in_boxes=CHECK_AGAIN)
 
     # -- More lists ---------------------------------------------------------
-    def on_more(self, _button):
-        position = self.list_scroll.get_vadjustment().get_value()
-        self.shown += PAGE * 2
-        self.show_list()
-        GLib.idle_add(lambda: self.list_scroll.get_vadjustment().set_value(position) and False)
+    def add_cards(self, entries):
+        for entry in entries:
+            self.grid.add(self.card(entry))
+        for child in self.grid.get_children()[-len(entries):] if entries else []:
+            child.set_can_focus(False)   # the card inside takes it
+
+    def on_more(self, button):
+        before, self.shown = self.shown, self.shown + PAGE * 2
+        self.add_cards(self.found[before:self.shown])
+        self.grid.show_all()
+        self.refresh_cards()
+        button.set_visible(len(self.found) > self.shown)
 
     def card(self, entry):
         button = Gtk.Button()
@@ -1215,7 +1231,7 @@ class Window(Gtk.ApplicationWindow):
         text = ""
         if busy:
             if job.action in ("install", "switch") and job.offer is not SYSTEM and job.offer["src"] != "flatpak" \
-                    and not self.has_box(catalog.BOXES[job.offer["src"]]):
+                    and catalog.BOXES[job.offer["src"]] not in self.installed.boxes:
                 text = _("This is your first app from {}, so its box is being set up too. That takes a few minutes and "
                          "only happens once. You can keep browsing.").format(source_name(job.offer))
             elif job.state == "waiting":
@@ -1281,17 +1297,21 @@ class Window(Gtk.ApplicationWindow):
         self.status_text.set_text(_("It didn't open. Try it from the menu."))
         self.status.show()
 
-    @staticmethod
-    def has_box(name):
-        return bool(name in {b["name"] for b in boxes.list_boxes()})
-
     def show_facts(self, offer):
         for child in self.facts.get_children():
             child.destroy()
         if offer is SYSTEM:
             name = self.installed.built_in(self.entry) or ""
-            code, version = boxes.capture(["rpm", "-qf", "--qf", "%{VERSION}", os.path.join(SYSTEM_APPS, name)], timeout=10)
-            offer = {"ver": version if code == 0 else "", "lic": self.entry.lic, "id": name.removesuffix(".desktop")}
+            if name not in self.system_versions:
+                self.system_versions[name] = ""
+
+                def found(result, entry=self.entry):
+                    self.system_versions[name] = result[1] if result and result[0] == 0 else ""
+                    if self.entry is entry and self.choice is SYSTEM:
+                        self.show_facts(SYSTEM)
+                self.in_background(lambda: boxes.capture(
+                    ["rpm", "-qf", "--qf", "%{VERSION}", os.path.join(SYSTEM_APPS, name)], timeout=30), found)
+            offer = {"ver": self.system_versions[name], "lic": self.entry.lic, "id": name.removesuffix(".desktop")}
         size = offer.get("size")
         rows = [(_("Version"), offer["ver"]), (_("Size"), GLib.format_size(size * 1024) if size else ""),
                 (_("License"), offer["lic"]), (_("Package"), offer.get("pkg") or offer["id"]),
@@ -1410,10 +1430,10 @@ class Window(Gtk.ApplicationWindow):
     # -- Links from websites ------------------------------------------------
     def open_file(self, file):
         """A .flatpakref file, or a link from a site such as Flathub."""
-        uri, name = file.get_uri(), None
+        uri, name, self.wanted_from = file.get_uri(), None, ""
         if file.get_path():
             offered = flatpaks.read_flatpakref(file.get_path())
-            name = offered and offered[0]
+            name, self.wanted_from = offered or (None, "")
         elif uri.startswith("appstream:"):
             name = urllib.parse.unquote(uri[10:]).strip("/")
         elif uri.startswith("flatpak+https:"):
@@ -1427,15 +1447,29 @@ class Window(Gtk.ApplicationWindow):
         entry = self.catalog.by_id.get(name.casefold())
         if entry:
             self.show_app(entry)
-            offer = next((i for i, o in enumerate(self.sources) if o["src"] == "flatpak" and o["id"] == name), None)
-            if offer is not None and self.picker.get_sensitive():
-                self.picker.set_active(offer)
+            urls = catalog.remote_urls() if self.wanted_from else {}
+            offers = [i for i, o in enumerate(self.sources) if o["src"] == "flatpak" and o["id"] == name and (
+                not self.wanted_from or catalog.same_place(urls.get(o["remote"], ""), self.wanted_from))]
+            if offers and self.picker.get_sensitive():
+                self.picker.set_active(offers[0])
+            if self.wanted_from and not offers:
+                self.other_source(entry)
             return
         dialog = Gtk.MessageDialog(
             transient_for=self, modal=True, message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.CLOSE,
             text=_("Armory doesn't have this app") if name != "?" else _("This link can't be read"),
             secondary_text=_("{} comes from a source that IndomitusOS doesn't know. If you trust it, its website "
                              "should say how to add it.").format(name) if name != "?" else "")
+        dialog.connect("response", lambda d, _r: d.destroy())
+        dialog.show()
+
+    def other_source(self, entry):
+        """The file names a source that isn't set up, but the app is in others."""
+        dialog = Gtk.MessageDialog(
+            transient_for=self, modal=True, message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.CLOSE,
+            text=_("This file is for another version of {}").format(entry.name),
+            secondary_text=_("It comes from {}, which IndomitusOS doesn't know. What Armory shows is {} from the sources it "
+                             "knows, so it may not be the same.").format(self.wanted_from, entry.name))
         dialog.connect("response", lambda d, _r: d.destroy())
         dialog.show()
 

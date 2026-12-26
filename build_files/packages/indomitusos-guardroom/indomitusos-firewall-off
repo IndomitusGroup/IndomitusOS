@@ -27,6 +27,7 @@ def run(*cmd):
     if p.returncode != 0:
         said = [line for line in (p.stderr + p.stdout).splitlines() if line.strip()]
         sys.exit(said[-1] if said else f"{cmd[0]} failed")
+    return p.stdout
 
 
 def main(args):
@@ -35,14 +36,20 @@ def main(args):
     if how not in ("restart", "stay") and not 1 <= minutes <= 1440:
         print(__doc__, file=sys.stderr)
         return 2
-    run("systemctl", "stop", BACK_ON.format("*"))       # from an earlier time
     # What brings it back comes first, so that it's never off without that.
+    # Only then what was to bring it back before.
+    before = re.findall(r"^indomitusos-firewall-on@\d+\.timer", run(
+        "systemctl", "list-units", "--plain", "--no-legend", BACK_ON.format("*")), re.M)
+    new = BACK_ON.format(int(time.time()) + minutes * 60)
     if how == "stay":
         run("systemctl", "disable", FIREWALL)
     else:
         run("systemctl", "enable", FIREWALL)
     if minutes:
-        run("systemctl", "start", BACK_ON.format(int(time.time()) + minutes * 60))
+        run("systemctl", "start", new)
+    for timer in before:
+        if not minutes or timer != new:
+            run("systemctl", "stop", timer)
     run("systemctl", "stop", FIREWALL)
     return 0
 

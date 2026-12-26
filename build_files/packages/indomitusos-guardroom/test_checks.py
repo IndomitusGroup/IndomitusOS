@@ -34,6 +34,7 @@ FLATHUB_APP = "[Application]\nname={}\n\n[Context]\nshared=network;\nfilesystems
 
 class System(unittest.TestCase):
     """A healthy computer. Each test changes something."""
+    SIGNED = [{"type": "sigstoreSigned", "keyPath": "/etc/pki/containers/indomitusos.pub"}]
 
     def setUp(self):
         self.root = tempfile.mkdtemp()
@@ -61,8 +62,10 @@ class System(unittest.TestCase):
         self.status()
         self.put("/etc/containers/policy.json", json.dumps({
             "default": [{"type": "reject"}],
-            "transports": {"docker": {IMAGE: [{"type": "sigstoreSigned", "keyPath": "/x"}],
+            "transports": {"docker": {IMAGE: self.SIGNED,
                                       "": [{"type": "insecureAcceptAnything"}]}}}))
+        self.put("/etc/pki/containers/indomitusos.pub", "KEY")
+        self.put("/usr/etc/pki/containers/indomitusos.pub", "KEY\n")
         self.zones()
         self.put("/usr/lib/firewalld/services/syncthing.xml", '<service><port protocol="tcp" port="22000"/>'
                  '<port port="21027" protocol="udp"/></service>')
@@ -107,7 +110,8 @@ class System(unittest.TestCase):
 
     def status(self, **more):
         self.put("/run/indomitusos/updates.json", json.dumps(
-            {"checked": int(time.time()) - 600, "system": "none", "urgent": [], "flatpak_updates": 0, **more}))
+            {"checked": int(time.time()) - 600, "system": "none", "urgent": [], "flatpak_updates": 0,
+             "flatpak_checked": int(time.time()) - 600, **more}))
 
     def signatures(self, days):
         made = time.strftime("%d %b %Y %H-%M", time.localtime(time.time() - days * 86400))
@@ -185,6 +189,14 @@ class System(unittest.TestCase):
         self.status()
         self.said["rpm-ostree status"] = self.deployment(f"ostree-unverified-registry:{IMAGE}:latest", 60)
         self.expect(checks.system_updates, LOOK, "60 days ago")
+        self.status(system="unblocking")
+        self.expect(checks.system_updates, NOTE, "Restart")
+        self.status(system="blocked", checked=0)
+        self.expect(checks.system_updates, LOOK, "blocked", "sudo rpm-ostree reset")
+        changed = json.loads(self.said["rpm-ostree status"])
+        changed["deployments"][0].update({"requested-packages": ["htop"], "requested-local-packages": ["driver-1.0"]})
+        self.said["rpm-ostree status"] = json.dumps(changed)
+        self.expect(checks.system_updates, LOOK, "blocked", "Added: driver-1.0, htop")
 
     def test_signature(self):
         for ref in (f"ostree-image-signed:docker://{IMAGE}:latest", f"ostree-unverified-registry:{IMAGE}@sha256:ab",
@@ -193,13 +205,50 @@ class System(unittest.TestCase):
             self.expect(checks.update_signature, GOOD, IMAGE)
         for other in ("ghcr.io/indomitusgroup/indomitusos-evil:latest", "docker.io/library/x"):
             self.said["rpm-ostree status"] = self.deployment(f"ostree-unverified-registry:{other}")
-            self.expect(checks.update_signature, LOOK)
+            self.expect(checks.update_signature, LOOK, "aren't checked")
+
+    def rules(self, rules):
+        self.put("/etc/containers/policy.json", json.dumps(
+            {"default": [{"type": "reject"}], "transports": {"docker": {IMAGE: rules, "": [{"type": "insecureAcceptAnything"}]}}}))
+
+    def test_other_rules(self):
+        for rules, state, words in (
+                ([{"type": "reject"}], LOOK, "refuses every"), (self.SIGNED + [{"type": "reject"}], LOOK, "refuses every"),
+                ([{"type": "sigstoreSigned", "keyPath": "/x"}], LOOK, "not Indomitus"),
+                ([{"type": "signedBy", "keyPath": "/x"}], LOOK, "not Indomitus"),
+                (self.SIGNED + [{"type": "insecureAcceptAnything"}], GOOD, "Indomitus Group's"),    # all have to be satisfied
+                ([], LOOK, "aren't checked")):
+            self.rules(rules)
+            self.expect(checks.update_signature, state, words)
+        self.rules(self.SIGNED)
+        self.put("/etc/pki/containers/indomitusos.pub", "ANOTHER")
+        self.expect(checks.update_signature, LOOK, "isn't the one that came with")
+        self.drop("/etc/pki/containers/indomitusos.pub")
+        self.expect(checks.update_signature, UNKNOWN)
+        # Where updates come from now counts, not what this system was made from
+        self.put("/etc/pki/containers/indomitusos.pub", "KEY")
+        self.status(image="ghcr.io/someone/else:latest")
+        self.expect(checks.update_signature, LOOK, "ghcr.io/someone/else", "aren't checked")
+        self.drop("/etc/containers/policy.json")
+        self.expect(checks.update_signature, UNKNOWN)
 
     def test_app_updates(self):
         self.status(flatpak_updates=2)
         self.expect(checks.app_updates, NOTE, "2 updates for Flatpak")
         self.put("/home/pat/.local/share/indomitusos-boxes/updates.json", json.dumps({"counts": {"a": 1}, "failed": {"a": 3}}))
         self.expect(checks.app_updates, LOOK, "a")
+        self.drop("/home/pat/.local/share/indomitusos-boxes")
+        self.status(flatpak_updates=None, flatpak_checked=0)
+        self.expect(checks.app_updates, UNKNOWN, "Couldn't look")
+        self.status(flatpak_checked=int(time.time()) - 4 * 86400)
+        self.expect(checks.app_updates, UNKNOWN, "4 days ago")
+        self.status()
+        self.put("/home/pat/.local/share/flatpak/app/org.x.Mine/x", "")
+        self.expect(checks.app_updates, GOOD, "only for you")
+
+    def test_urgent_after_a_restart(self):
+        self.status(system="available", checked=0, urgent=[{"id": "a", "why": "Fixes a hole."}])
+        self.expect(checks.system_updates, LOOK, "Fixes a hole.")
 
     # -- Network ------------------------------------------------------------
     def test_firewall(self):
@@ -239,6 +288,64 @@ class System(unittest.TestCase):
         self.said["ss"] = 'tcp LISTEN 0 5 *:22000 *:* users:(("syncthing",pid=1,fd=3))\ntcp LISTEN 0 5 *:8000 *:*\n'
         self.expect(checks.open_ports, NOTE, "reach 1 of them", "Port 22000 (TCP): syncthing – open on every network")
 
+    def test_detailed_rules(self):
+        """What Guardroom can't work out is never reported as closed."""
+        self.said["systemctl show"]["sshd.service"] = "active"
+        self.said["ss"] = "tcp LISTEN 0 9 0.0.0.0:22 0.0.0.0:*\n"
+        self.expect(checks.remote_login, NOTE, "doesn't let anyone")
+        self.zones(rules="\n\trule family=\"ipv4\" source address=\"10.0.0.0/8\" drop")     # only blocks more
+        self.expect(checks.remote_login, NOTE, "doesn't let anyone")
+        self.zones(rules="\n\trule service name=\"ssh\" accept")
+        self.expect(checks.remote_login, LOOK)
+        self.expect(checks.open_ports, UNKNOWN, "can't tell", "service name")
+        self.zones(public="mystery")        # a service that nothing describes
+        self.expect(checks.remote_login, LOOK)
+        # On another port, which is open, or on one that can't be seen
+        self.zones(ports="2222/tcp")
+        self.said["ss"] = "tcp LISTEN 0 9 0.0.0.0:2222 0.0.0.0:*\n"
+        self.expect(checks.remote_login, LOOK)
+        self.said["ss"] = ""
+        self.expect(checks.remote_login, LOOK)
+        # firewalld knows better than the file what a service is
+        self.said["firewall-cmd --info-service=syncthing"] = "syncthing\n  ports: 2222/tcp\n  protocols: \n  includes: \n"
+        self.zones(public="syncthing")
+        self.assertEqual(checks.reach(checks.firewall_status(), "tcp", 2222), "everywhere")
+
+    def test_each_reading_once(self):
+        asked, real = [], checks.run
+        checks.run = lambda *cmd, **more: asked.append(cmd) or real(*cmd, **more)
+        checks.check_all()
+        checks.run = real
+        for shared in ("firewall-cmd", "ss", "rpm-ostree"):
+            calls = [cmd for cmd in asked if cmd[0] == shared]
+            self.assertEqual(len(calls), len(set(calls)), calls)
+        self.zones(target="ACCEPT")         # and the next report looks again
+        self.assertIn(LOOK, [f.state for _g, c in checks.check_all() for n, _t, f in c if n == "firewall"])
+
+    def strict(self):
+        self.put("/etc/indomitusos/security-level", "strict\n")
+        self.put("/etc/sysctl.d/70-indomitusos-strict.conf", "kernel.yama.ptrace_scope = 2\nkernel.sysrq = 0\n")
+        self.put("/proc/sys/kernel/yama/ptrace_scope", "2\n")
+        self.put("/proc/sys/kernel/sysrq", "0\n")
+        self.put("/etc/modprobe.d/70-indomitusos-strict.conf", "")
+        self.put("/usr/share/indomitusos/strict-kernel-options", "# a=1  not this\ndebugfs=off iommu.strict=1\n")
+        self.put("/proc/cmdline", "ro debugfs=off iommu.strict=1\n")
+        self.said["systemctl show"]["usbguard.service"] = "active"
+
+    def test_strict(self):
+        self.put("/etc/indomitusos/security-level", "strict\n")
+        self.expect(checks.hardening, LOOK, "not all of it", "USBGuard isn't running")
+        self.strict()
+        self.expect(checks.hardening, GOOD, "4 settings, 2 kernel options")
+        self.put("/proc/cmdline", "ro debugfs=off\n")
+        self.expect(checks.hardening, NOTE, "next restart", "iommu.strict=1")
+        self.strict()
+        self.put("/proc/sys/kernel/sysrq", "16\n")
+        self.expect(checks.hardening, LOOK, "kernel.sysrq: 16 instead of 0")
+        self.strict()
+        self.said["systemctl show"]["usbguard.service"] = "failed"
+        self.expect(checks.hardening, LOOK, "USBGuard isn't running")
+
     def test_ports(self):
         found = self.expect(checks.open_ports, NOTE, "1 port", "Port 5353 (UDP)")
         self.assertEqual(len(found.details), 1)     # not 53 and 631, which are only for this computer
@@ -249,6 +356,7 @@ class System(unittest.TestCase):
 
     def test_remote(self):
         self.said["systemctl show"]["sshd.socket"] = "active"
+        self.said["ss"] += "tcp LISTEN 0 9 *:22 *:*\n"
         self.expect(checks.remote_login, NOTE, "doesn't let anyone")
         self.zones(home="ssh")
         self.expect(checks.remote_login, LOOK)

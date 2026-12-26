@@ -48,7 +48,7 @@ def in_background(work, done):
         try:
             result, error = work(), None
         except boxes.BoxError as e:
-            result, error = None, str(e)
+            result, error = e, str(e)
         except Exception as e:   # shown rather than leaving the window stuck
             traceback.print_exc()
             result, error = None, _("Something unexpected went wrong: {}").format(e)
@@ -170,7 +170,7 @@ class Card(Gtk.ListBoxRow):
         self.apps.set_visible(bool(apps))
 
     # -- Doing things -------------------------------------------------------
-    def work(self, text, work, finished=None):
+    def work(self, text, work, finished=None, failed=None):
         """Do work(job) in the background, showing how it goes on the card."""
         job = self.job = boxes.Job(on_line=lambda _l: self.tell(), on_progress=self.tell)
         self.told, self.shown, self.doing = False, 0, text
@@ -207,6 +207,8 @@ class Card(Gtk.ListBoxRow):
                 self.status.set_text(error)
                 self.details.set_expanded(True)
                 self.window.ended(self, error)
+                if failed:
+                    failed(result, error)
                 return
             self.making = False
             self.details.hide()
@@ -282,14 +284,24 @@ class Card(Gtk.ListBoxRow):
                       lambda job: boxes.remove_app(self.name, app["package"], job))
 
     def on_rebuild(self):
+        def done(result, _error):
+            if not isinstance(result, boxes.Incomplete):
+                return
+            if self.window.ask(
+                    _("Rebuild {} without these?").format(boxes.title(self.name)),
+                    _("This couldn't be put back, so nothing was changed: {}.\n\nIf you go on, they're no longer in the "
+                      "box and in the menu. Your files and their settings stay. To try once more with everything, "
+                      "choose Cancel, and Rebuild again.").format(", ".join(result.missing.values())), _("Rebuild without them")):
+                self.work(_("Rebuilding. This takes a few minutes."),
+                          lambda job: boxes.rebuild_box(self.name, job, without=result.missing),
+                          lambda lost: _("Rebuilt without: {}.").format(", ".join(lost)) if lost else "")
+
         if self.window.ask(
                 _("Rebuild {}?").format(boxes.title(self.name)),
                 _("Use this if apps in this box stopped working. The box is made again from scratch and its apps are "
                   "put back, which takes a few minutes. Close them first.\n\nYour files and the apps' settings stay, as "
                   "they're in your home folder. If something goes wrong, the box you have now is kept."), _("Rebuild")):
-            self.work(_("Rebuilding. This takes a few minutes."), lambda job: boxes.rebuild_box(self.name, job),
-                      lambda lost: _("Couldn't put back: {}. Install them again to get them back.").format(
-                          ", ".join(lost)) if lost else "")
+            self.work(_("Rebuilding. This takes a few minutes."), lambda job: boxes.rebuild_box(self.name, job), failed=done)
 
     def on_stop_box(self):
         if self.window.ask(_("Stop {}?").format(boxes.title(self.name)),
@@ -384,7 +396,9 @@ class Window(Gtk.ApplicationWindow):
     def refresh(self):
         in_background(lambda: (boxes.list_boxes(), boxes.installed_apps(), boxes.update_status()), self.fill)
 
-    def fill(self, result, _error):
+    def fill(self, result, error):
+        if error:
+            return
         if not result:
             return
         found, apps, updates = result
@@ -552,12 +566,20 @@ class Window(Gtk.ApplicationWindow):
         if self.loading:
             return
         action = "enable" if switch.get_active() else "disable"
-        code = boxes.capture(["systemctl", "--user", action, "--now", "podman.socket"], timeout=60)[0]
-        self.say(_("The Docker setting couldn't be changed.") if code else "")
-        if code:
+        switch.set_sensitive(False)
+
+        def work():
+            code = boxes.capture(["systemctl", "--user", action, "--now", "podman.socket"], timeout=60)[0]
+            return code, self.docker_on()
+
+        def done(result, _error):
+            code, on = result or (1, switch.get_active())
+            self.say(_("The Docker setting couldn't be changed.") if code else "")
             self.loading = True
-            switch.set_active(self.docker_on())
+            switch.set_active(on)
             self.loading = False
+            switch.set_sensitive(True)
+        in_background(work, done)
 
     # -- Small things -------------------------------------------------------
     def say(self, text):

@@ -82,6 +82,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.5'
+
+      # Nobody installs a system from an image that isn't signed with our key.
+      # Notes exactly which one it is; "Name the image" checks that it still is.
+      - name: Check the image's signature
+        run: |
+          set -euo pipefail
+          image="${IMAGE_REGISTRY}/${IMAGE_NAME}"
+          digest="$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://${image}:${DEFAULT_TAG}")"
+          [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          cosign verify --new-bundle-format=false --key cosign.pub "${image}@${digest}" >/dev/null
+          echo "IMAGE_DIGEST=${digest}" >> "${GITHUB_ENV}"
+          echo "Made from \`${image}@${digest}\`, signed with cosign.pub" >> "${GITHUB_STEP_SUMMARY}"
+
       - name: Build disk images
         id: build
         uses: osbuild/bootc-image-builder-action@8661cd3832544ad68c12dcde8681b13ab0f56a8d # main
@@ -104,7 +121,15 @@ jobs:
           sudo chown "${USER_UID}:${USER_GID}" "${ISO}"
 
       - name: Name the image and make its checksum
-        run: ./branding/name-disk-image.sh "${{ steps.build.outputs.output-directory }}" "${IMAGE_REGISTRY}/${IMAGE_NAME}:${DEFAULT_TAG}"
+        run: |
+          set -euo pipefail
+          image="${IMAGE_REGISTRY}/${IMAGE_NAME}"
+          now="$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://${image}:${DEFAULT_TAG}")"
+          if [[ "${now}" != "${IMAGE_DIGEST}" ]]; then
+            echo "::error::A new image was published while this was being made, so it's not certain which one is in it. Run this workflow again."
+            exit 1
+          fi
+          ./branding/name-disk-image.sh "${{ steps.build.outputs.output-directory }}" "${image}@${IMAGE_DIGEST}"
 
       - name: Upload disk images and Checksum to Job Artifacts
         if: inputs.upload-to-s3 != true && github.event_name != 'pull_request'

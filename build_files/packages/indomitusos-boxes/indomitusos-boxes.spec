@@ -3,7 +3,7 @@
 # to this spec.
 
 Name:           indomitusos-boxes
-Version:        1.6.0
+Version:        1.7.0
 Release:        1.indomitusos%{?dist}
 Summary:        Install .deb and .rpm packages and development tools in app boxes
 License:        GPL-3.0-or-later
@@ -28,10 +28,12 @@ Source16:       indomitusos-box-launch
 Source17:       indomitusos-app-boxes
 Source18:       com.indomitusgroup.AppBoxes.desktop
 Source19:       com.indomitusgroup.AppBoxes.svg
+Source20:       test_boxes.py
 BuildArch:      noarch
 
 BuildRequires:  desktop-file-utils
 BuildRequires:  python3
+BuildRequires:  zstd
 BuildRequires:  systemd-rpm-macros
 
 Requires:       distrobox
@@ -83,6 +85,7 @@ install -Dpm0644 %{SOURCE15} %{buildroot}%{_datadir}/user-tmpfiles.d/indomitusos
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.InstallPackage.desktop
 desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.AppBoxes.desktop
+python3 -B %{SOURCE20}
 
 %files
 %dir %{_datadir}/indomitusos-boxes
@@ -105,6 +108,16 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.Ap
 %{_userunitdir}/indomitusos-boxes-tidy.service
 
 %changelog
+* Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.7.0-1.indomitusos
+- A rebuild that can't put everything back changes nothing, and asks whether to
+  go on without it
+- Updates of a box count as failed if its list of packages couldn't be renewed,
+  and nothing is forgotten when Podman doesn't answer
+- Looking into a package takes little memory, whatever its size
+- The report about an app that didn't start leaves out what it was to open
+- "rpm-ostree install" says why packages can't be added to the system, and what to
+  do instead
+
 * Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.0-1.indomitusos
 - Any command that's in a box works in every terminal: typing it runs it there
 - The Development box's commands work everywhere from the start

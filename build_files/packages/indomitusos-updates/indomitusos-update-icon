@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """The update icon in the panel: a shield that's plain when there's nothing to
-do, orange inside when there are updates, orange with an arrow when a restart
-finishes one, and red for urgent security updates.
+do, orange inside when there are updates (or when they're blocked), orange with
+an arrow when a restart finishes one, and red for urgent security updates.
 
 It shows what indomitusos-update-check found (/run/indomitusos/updates.json)
 and the updates in app boxes. It also notices when a system update or a
@@ -83,13 +83,20 @@ def understand(status, boxes, now):
         lines.append(_("IndomitusOS update ready. Restart when convenient."))
     elif system == "available":
         lines.append(_("IndomitusOS update available."))
+    elif system == "blocked":
+        lines.append(_("System updates are blocked, because the system itself was changed. Guardroom has the details."))
+    elif system == "unblocking":
+        lines.append(_("Restart to get system updates again."))
     if apps:
         lines.append(ngettext("{} app update.", "{} app updates.", apps).format(apps))
     if not lines:
         lines.append(_("Couldn't look for updates.") if system == "error" else
-                     _("Everything is up to date.") if status.get("checked") else _("No updates known."))
-    icon = URGENT if reasons else RESTART if system == "staged" else AVAILABLE if waiting or apps else NONE
-    return icon, lines + [last_check(status.get("checked"), now)], system == "available", system == "staged", apps
+                     _("No updates known.") if not status.get("checked") else
+                     _("IndomitusOS is up to date. Couldn't look for app updates.") if status.get("flatpak_updates", 0) is None
+                     else _("Everything is up to date."))
+    restart = system in ("staged", "unblocking")
+    icon = URGENT if reasons else RESTART if restart else AVAILABLE if waiting or apps or system == "blocked" else NONE
+    return icon, lines + [last_check(status.get("checked"), now)], system == "available", restart, apps
 
 
 def main():
@@ -224,7 +231,9 @@ def main():
 
         def download(self):
             def done(code):
-                if code != 0 or load(STATUS).get("system") != "staged":
+                if load(STATUS).get("system") in ("blocked", "unblocking"):
+                    self.tell(_("The update didn't download"), understand(load(STATUS), {}, time.time())[1][0])
+                elif code != 0 or load(STATUS).get("system") != "staged":
                     self.tell(_("The update didn't download"), _("Check your internet connection and try again."))
                 else:
                     self.tell(_("Update downloaded"), _("It's used the next time you restart. No hurry."
