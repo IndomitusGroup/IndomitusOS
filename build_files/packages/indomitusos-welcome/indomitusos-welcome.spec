@@ -26,7 +26,7 @@ Requires:       flatpak
 Requires:       polkit
 Requires:       rpm-ostree
 Requires:       bootc
-Requires:       indomitusos-updates
+Requires:       indomitusos-updates >= 1.2.0
 Requires:       indomitusos-hardening
 Requires:       indomitusos-boxes >= 1.4.0
 Requires:       indomitusos-guardroom
@@ -68,6 +68,7 @@ desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-welco
 %changelog
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.0-1.indomitusos
 - Open Guardroom from First steps
+- Choose when the update icon is shown; checking for updates needs no password
 
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.5.0-1.indomitusos
 - App boxes have their own app now

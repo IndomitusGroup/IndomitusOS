@@ -3,7 +3,7 @@
 # to this spec.
 
 Name:           indomitusos-boxes
-Version:        1.5.0
+Version:        1.5.1
 Release:        1.indomitusos%{?dist}
 Summary:        Install .deb and .rpm packages and development tools in app boxes
 License:        GPL-3.0-or-later
@@ -105,6 +105,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.Ap
 %{_userunitdir}/indomitusos-boxes-tidy.service
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.5.1-1.indomitusos
+- Leave ordinary updates to the update icon when it's in the panel
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.5.0-1.indomitusos
 - Make boxes of your own in App Boxes: Arch, openSUSE, Kali and others, or any
   container image, with a home folder of their own if wanted

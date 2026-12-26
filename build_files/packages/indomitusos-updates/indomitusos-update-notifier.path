@@ -1,0 +1,8 @@
+[Unit]
+Description=Notify as soon as a check finds updates
+
+[Path]
+PathChanged=/run/indomitusos/updates.json
+
+[Install]
+WantedBy=paths.target

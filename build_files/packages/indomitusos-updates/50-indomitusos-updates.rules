@@ -1,0 +1,17 @@
+// Looking for updates doesn't need a password for whoever sits at the
+// computer. Neither does downloading a system update, for administrators: it
+// has to be signed by Indomitus Group, and is only used after a restart.
+polkit.addRule(function(action, subject) {
+    if (action.id != "org.freedesktop.systemd1.manage-units" ||
+        action.lookup("verb") != "start" || !subject.local || !subject.active) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var unit = action.lookup("unit");
+    if (unit == "indomitusos-update-check.service" || unit == "indomitusos-update-refresh.service") {
+        return polkit.Result.YES;
+    }
+    if (unit == "indomitusos-update-download.service" && subject.isInGroup("wheel")) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

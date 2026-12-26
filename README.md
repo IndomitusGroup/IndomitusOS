@@ -178,8 +178,8 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | indomitusos-welcome | 1.6.0 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | hardened_malloc | git d84693b | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
 | indomitusos-hardening | 1.0.1 | IndomitusOS security settings and the `indomitusos-security` command |
-| indomitusos-updates | 1.1.3 | Update checks, notifications and optional automatic downloads |
-| indomitusos-boxes | 1.5.0 | App boxes and the App Boxes app |
+| indomitusos-updates | 1.2.0 | Update checks, the update icon, notifications and optional automatic downloads |
+| indomitusos-boxes | 1.5.1 | App boxes and the App Boxes app |
 | indomitusos-armory | 0.3.0 | Armory, the app store |
 | indomitusos-guardroom | 1.0.0 | Guardroom, the security overview |
 | indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
@@ -335,10 +335,20 @@ ptrace, no kexec, io_uring off, strict reverse-path filtering, no SysRq, FireWir
 on the Fedora 45 base, 24 December 2026). `sudo indomitusos-security malloc on --test` turns it on;
 `malloc off` turns it off again.
 
-**Updates:** `indomitusos-update-check.timer` checks every 6 hours. A system update that fixes something
-urgent is announced right away with the reason, then daily until the restart (see **Urgent security
-updates** above). Others are announced at most once a week, or, with automatic downloads, only once one
-has waited a week. App updates are announced at most every other day. Automatic downloads are off by default; the switch in Welcome to
+**Updates:** the computer looks for updates a few minutes after it starts and every 6 hours by the clock,
+so a laptop that was asleep catches up after waking (`indomitusos-update-check.timer` runs hourly and
+skips until it's time). An **icon in the panel** (`indomitusos-update-icon`) shows the result: a plain
+shield, orange inside when there are updates, orange with an arrow when a restart finishes one, and red
+with an exclamation mark for urgent security updates. Red is only for those, so it keeps its meaning.
+It can check, download and restart, and also notices updates made by hand. Welcome sets whether it's
+always there, only when there's something to do, or off. Checking needs no password; downloading a
+system update needs none for administrators, since it has to carry our signature and is only used after
+a restart (`50-indomitusos-updates.rules`).
+
+A system update that fixes something urgent is also announced right away with the reason, then daily
+until the restart (see **Urgent security updates** above). With the icon in the panel, others are only
+announced once one has waited a week. Without it: system updates at most once a week, app updates at
+most every other day. Automatic downloads are off by default; the switch in Welcome to
 IndomitusOS (or `AUTO_DOWNLOAD=yes` in `/etc/indomitusos/updates.conf`) turns them on. They skip
 metered connections and never restart the computer. bootc's own auto-update timer, which would
 reboot by itself, is masked.

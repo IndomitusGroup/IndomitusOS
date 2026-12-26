@@ -1,0 +1,14 @@
+[Unit]
+Description=Check for IndomitusOS and Flatpak updates if it's time
+Documentation=https://github.com/IndomitusGroup/IndomitusOS
+Wants=network-online.target
+After=network-online.target indomitusos-flathub.service
+ConditionPathExists=!/run/ostree-live
+
+[Service]
+Type=oneshot
+# After waking up, the network needs a moment.
+ExecStartPre=-/usr/bin/nm-online -q -t 60
+ExecStart=/usr/libexec/indomitusos-update-check --if-due
+Nice=10
+IOSchedulingClass=idle

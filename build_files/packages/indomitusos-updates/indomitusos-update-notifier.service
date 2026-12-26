@@ -1,5 +1,6 @@
 [Unit]
-Description=Notify about IndomitusOS and Flatpak updates
+Description=Notify about IndomitusOS and app updates
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

@@ -1,0 +1,12 @@
+[Unit]
+Description=See which updates were installed or downloaded
+Documentation=https://github.com/IndomitusGroup/IndomitusOS
+# Installing many apps starts this often.
+StartLimitIntervalSec=0
+ConditionPathExists=!/run/ostree-live
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/indomitusos-update-check --refresh
+Nice=10
+IOSchedulingClass=idle

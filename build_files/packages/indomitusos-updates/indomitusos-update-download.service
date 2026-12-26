@@ -1,0 +1,10 @@
+[Unit]
+Description=Download the IndomitusOS update
+Documentation=https://github.com/IndomitusGroup/IndomitusOS
+Wants=network-online.target
+After=network-online.target indomitusos-flathub.service
+ConditionPathExists=!/run/ostree-live
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/indomitusos-update-check --download

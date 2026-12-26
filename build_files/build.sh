@@ -548,7 +548,7 @@ if [[ -e /usr/lib/systemd/user/flatpak-user-update.timer ]]; then
     systemctl --global disable flatpak-user-update.timer || true
 fi
 systemctl enable indomitusos-update-check.timer
-systemctl --global enable indomitusos-update-notifier.timer
+systemctl --global enable indomitusos-update-notifier.timer indomitusos-update-notifier.path
 
 # ---------------------------------------------------------------------------
 # 7. Only accept updates signed with our cosign key

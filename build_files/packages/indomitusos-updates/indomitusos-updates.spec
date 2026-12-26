@@ -3,9 +3,9 @@
 # IndomitusOS. Every file lives next to this spec.
 
 Name:           indomitusos-updates
-Version:        1.1.3
+Version:        1.2.0
 Release:        1.indomitusos%{?dist}
-Summary:        IndomitusOS update notifications and optional automatic downloads
+Summary:        IndomitusOS update icon, notifications and optional automatic downloads
 License:        GPL-3.0-or-later
 URL:            https://github.com/IndomitusGroup/IndomitusOS
 Source0:        indomitusos-update-check
@@ -17,21 +17,39 @@ Source5:        indomitusos-update-check.timer
 Source6:        indomitusos-update-notifier.service
 Source7:        indomitusos-update-notifier.timer
 Source8:        org.indomitusgroup.indomitusos.policy
+Source9:        indomitusos-update-icon
+Source10:       indomitusos-update-icon.desktop
+Source11:       indomitusos-updates-none-symbolic.svg
+Source12:       indomitusos-updates-available-symbolic.svg
+Source13:       indomitusos-updates-restart-symbolic.svg
+Source14:       indomitusos-updates-urgent-symbolic.svg
+Source15:       indomitusos-update-check-scheduled.service
+Source16:       indomitusos-update-download.service
+Source17:       indomitusos-update-refresh.service
+Source18:       indomitusos-update-notifier.path
+Source19:       50-indomitusos-updates.rules
+Source20:       tmpfiles.conf
+Source21:       test_updates.py
 BuildArch:      noarch
 
+BuildRequires:  desktop-file-utils
 BuildRequires:  python3
 BuildRequires:  systemd-rpm-macros
 
 Requires:       bootc
 Requires:       flatpak
+Requires:       gtk3
+Requires:       hicolor-icon-theme
 Requires:       libnotify
 Requires:       polkit
 Requires:       python3
+Requires:       python3-gobject
 Requires:       skopeo
+Requires:       xapps
 
 %description
 Checks for IndomitusOS system updates and Flatpak app updates every few
-hours and shows a desktop notification. With automatic downloads turned on,
+hours, and shows them with an icon in the panel and notifications. With automatic downloads turned on,
 it also downloads them; the system update is used at the next restart.
 
 %prep
@@ -50,9 +68,21 @@ install -Dm0644 %{SOURCE5} %{buildroot}%{_unitdir}/indomitusos-update-check.time
 install -Dm0644 %{SOURCE6} %{buildroot}%{_userunitdir}/indomitusos-update-notifier.service
 install -Dm0644 %{SOURCE7} %{buildroot}%{_userunitdir}/indomitusos-update-notifier.timer
 install -Dm0644 %{SOURCE8} %{buildroot}%{_datadir}/polkit-1/actions/org.indomitusgroup.indomitusos.policy
+install -Dm0755 %{SOURCE9} %{buildroot}%{_libexecdir}/indomitusos-update-icon
+install -Dm0644 %{SOURCE10} %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-update-icon.desktop
+for icon in %{SOURCE11} %{SOURCE12} %{SOURCE13} %{SOURCE14}; do
+    install -Dm0644 "${icon}" "%{buildroot}%{_datadir}/icons/hicolor/scalable/status/$(basename "${icon}")"
+done
+install -Dm0644 %{SOURCE15} %{buildroot}%{_unitdir}/indomitusos-update-check-scheduled.service
+install -Dm0644 %{SOURCE16} %{buildroot}%{_unitdir}/indomitusos-update-download.service
+install -Dm0644 %{SOURCE17} %{buildroot}%{_unitdir}/indomitusos-update-refresh.service
+install -Dm0644 %{SOURCE18} %{buildroot}%{_userunitdir}/indomitusos-update-notifier.path
+install -Dm0644 %{SOURCE19} %{buildroot}%{_datadir}/polkit-1/rules.d/50-indomitusos-updates.rules
+install -Dm0644 %{SOURCE20} %{buildroot}%{_tmpfilesdir}/indomitusos-updates.conf
 
 %check
-python3 -m py_compile %{SOURCE0} %{SOURCE1}
+desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-update-icon.desktop
+python3 -B %{SOURCE21}
 
 %files
 %{_libexecdir}/indomitusos-update-check
@@ -65,8 +95,29 @@ python3 -m py_compile %{SOURCE0} %{SOURCE1}
 %{_userunitdir}/indomitusos-update-notifier.service
 %{_userunitdir}/indomitusos-update-notifier.timer
 %{_datadir}/polkit-1/actions/org.indomitusgroup.indomitusos.policy
+%{_libexecdir}/indomitusos-update-icon
+%config(noreplace) %{_sysconfdir}/xdg/autostart/indomitusos-update-icon.desktop
+%{_datadir}/icons/hicolor/scalable/status/indomitusos-updates-*-symbolic.svg
+%{_unitdir}/indomitusos-update-check-scheduled.service
+%{_unitdir}/indomitusos-update-download.service
+%{_unitdir}/indomitusos-update-refresh.service
+%{_userunitdir}/indomitusos-update-notifier.path
+%{_datadir}/polkit-1/rules.d/50-indomitusos-updates.rules
+%{_tmpfilesdir}/indomitusos-updates.conf
 
 %changelog
+* Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.2.0-1.indomitusos
+- An icon in the panel shows whether there are updates, whether a restart is
+  needed, and whether that's urgent
+- With the icon there, only urgent updates and ones that waited a week are
+  announced
+- Notify right after a check instead of up to an hour later
+- A laptop that slept through a check does it after waking up; after a check
+  that didn't work, try again in an hour
+- Checking doesn't need a password, nor does downloading for administrators
+- Notice updates that were installed or downloaded by hand
+- Offline, keep showing the update that was found before
+
 * Fri Dec 25 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.3-1.indomitusos
 - App updates open in Armory
 

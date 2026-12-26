@@ -168,6 +168,13 @@ def notification(title, text, *options):
                           *options, title, text], timeout=900)[1].strip()
 
 
+def update_icon():
+    """Whether the update icon is in the panel. It shows box updates too."""
+    return boxes.capture(["busctl", "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                          "org.freedesktop.DBus", "NameHasOwner", "s", "com.indomitusgroup.UpdateIcon"],
+                         timeout=20)[1].split() == ["b", "true"]
+
+
 # A server can be down for a day; tell people once it looks like a real problem.
 FAILURES_BEFORE_TELLING = 3
 
@@ -202,8 +209,8 @@ def check(notify):
         return 0
     automatic = boxes.config().get("auto_update")
     if not automatic:
-        if all(before["counts"].get(name) == n for name, n in counts.items()):
-            return 0    # already announced
+        if all(before["counts"].get(name) == n for name, n in counts.items()) or update_icon():
+            return 0    # already announced, or shown by the icon
         answer = notification("App box updates available",
                               f"{sum(counts.values())} update(s) for: "
                               f"{', '.join(boxes.title(n) for n in counts)}.",

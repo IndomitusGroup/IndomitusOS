@@ -258,6 +258,24 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
         timeout 600 runuser -u tester -- env HOME="${HOME_DIR}" XDG_RUNTIME_DIR="/run/user/${uid}" \
             DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus" "$@" 2>&1 </dev/null
     }
+    # The update icon runs and has a place in the panel, and a new status is
+    # noticed right away (it asks for a refresh when something's installed).
+    USER_BUS="$(as_tester busctl --user list --no-legend | cut -d' ' -f1)"
+    if grep -qx com.indomitusgroup.UpdateIcon <<< "${USER_BUS}" && grep -q '^org.x.StatusIcon.*UpdateIcon' <<< "${USER_BUS}" \
+            && [[ "$(as_tester systemctl --user is-active indomitusos-update-notifier.path)" == active ]]; then
+        pass "the update icon is in the panel"
+    else
+        warn "the update icon isn't in the panel: $(grep -iE 'updateicon|statusicon' <<< "${USER_BUS}" | tr '\n' ' ')"
+    fi
+    BEFORE="$(stat -c %Y /run/indomitusos/updates.lock 2>/dev/null)"
+    touch /ostree/deploy 2>/dev/null
+    sleep 8
+    if [[ -n "${BEFORE}" && "$(stat -c %Y /run/indomitusos/updates.lock)" -gt "${BEFORE}" ]]; then
+        pass "the update icon notices updates installed by hand"
+    else
+        warn "the update icon didn't notice a change: $(journalctl -u indomitusos-update-refresh.service --no-pager -o cat \
+            | tail -n 2 | tr '\n' ' ')"
+    fi
     # Guardroom sees what this test already knows, and can read what it needs
     # to without administrator rights. The update checks may not have run yet.
     GUARD="$(as_tester indomitusos-guardroom --text)"

@@ -1,5 +1,5 @@
 [Unit]
-Description=Notify about IndomitusOS and Flatpak updates regularly
+Description=Remind about IndomitusOS and app updates
 
 [Timer]
 OnStartupSec=15min

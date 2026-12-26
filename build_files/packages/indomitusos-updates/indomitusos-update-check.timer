@@ -2,10 +2,13 @@
 Description=Check for IndomitusOS and Flatpak updates regularly
 
 [Timer]
-OnBootSec=10min
-OnUnitActiveSec=6h
-RandomizedDelaySec=30min
-Persistent=true
+# Every hour, but it only checks if the last check is about six hours old.
+# This way it goes by the clock, not by how long the computer was awake: a
+# laptop that slept through a check does it soon after waking up.
+OnBootSec=2min
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Unit=indomitusos-update-check-scheduled.service
 
 [Install]
 WantedBy=timers.target

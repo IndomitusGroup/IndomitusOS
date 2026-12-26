@@ -150,6 +150,8 @@ def syncthing_enabled():
 
 UPDATES_CONF = "/etc/indomitusos/updates.conf"
 UPDATES_STATUS = "/run/indomitusos/updates.json"
+UPDATE_ICON = "/usr/libexec/indomitusos-update-icon"
+UPDATE_ICON_CONFIG = os.path.expanduser("~/.config/indomitusos/update-icon.json")
 SECURITY_LEVEL_FILE = "/etc/indomitusos/security-level"
 
 
@@ -169,6 +171,14 @@ def update_status():
         return json.loads(read_file(UPDATES_STATUS) or "{}")
     except ValueError:
         return {}
+
+
+def update_icon_shown():
+    try:
+        show = json.loads(read_file(UPDATE_ICON_CONFIG) or "{}").get("show")
+    except (ValueError, AttributeError):
+        show = None
+    return show if show in ("always", "needed", "never") else "always"
 
 
 def security_level():
@@ -522,6 +532,18 @@ class WelcomeWindow(Gtk.ApplicationWindow):
                      "what your apps can reach and more."),
                    _("Open"), lambda _r: self.launch(["indomitusos-guardroom"])))
 
+        icon_row = Row("indomitusos-updates-available-symbolic", _("Update icon"),
+                       _("A shield in the panel: orange inside when there are updates, with an arrow when a "
+                         "restart finishes one, and red for urgent security updates."))
+        choice = Gtk.ComboBoxText(valign=Gtk.Align.CENTER)
+        for key, text in (("always", _("Always shown")), ("needed", _("When there's something to do")),
+                          ("never", _("Off"))):
+            choice.append(key, text)
+        choice.set_active_id(update_icon_shown())
+        choice.connect("changed", self.on_update_icon)
+        icon_row.get_child().attach(choice, 3, 0, 1, 2)
+        lb.add(icon_row)
+
         if firewall_on():
             fw = _("On. Incoming connections are blocked; outgoing are allowed.")
         else:
@@ -591,6 +613,14 @@ class WelcomeWindow(Gtk.ApplicationWindow):
                      "already open change when you reopen them.")
         return _("A bit of 1990s nostalgia: pinstriped title bars, bevelled buttons and "
                  "the close button on the left. Newer GNOME-style apps keep their own look.")
+
+    def on_update_icon(self, choice):
+        os.makedirs(os.path.dirname(UPDATE_ICON_CONFIG), exist_ok=True)
+        with open(UPDATE_ICON_CONFIG + ".new", "w", encoding="utf-8") as f:
+            json.dump({"show": choice.get_active_id()}, f)
+        os.replace(UPDATE_ICON_CONFIG + ".new", UPDATE_ICON_CONFIG)
+        if choice.get_active_id() != "never":
+            self.launch([UPDATE_ICON])      # does nothing if it's already there
 
     def on_auto_download_set(self, switch, state):
         """Ask for the administrator password and change the setting."""
@@ -663,16 +693,19 @@ class WelcomeWindow(Gtk.ApplicationWindow):
 
         def checked(code, out):
             row.busy(False)
+            state = update_status().get("system")
             if code != 0:
-                row.status.set_text(_("Couldn't check for updates: {}").format(last_line(out)))
-            elif "Update available" not in out:
+                row.status.set_text(_("Couldn't check for updates. Check your internet connection and try again."))
+            elif state == "staged":
+                self.update_ready(row)
+            elif state != "available":
                 row.status.set_text(_("Your system is up to date."))
             else:
                 row.status.set_text(_("An update is available."))
                 row.button.set_label(_("Download"))
                 self.rebind(row, self.on_download_update)
 
-        run_in_background(["pkexec", "bootc", "upgrade", "--check"], checked)
+        run_in_background(["systemctl", "start", "indomitusos-update-check.service"], checked)
 
     def on_download_update(self, row):
         row.busy(True)
@@ -680,16 +713,20 @@ class WelcomeWindow(Gtk.ApplicationWindow):
 
         def done(code, out):
             row.busy(False)
-            if code == 0 and "No update available" in out:
-                row.status.set_text(_("Your system is up to date."))
-            elif code == 0:
-                row.status.set_text(_("Update downloaded. Restart to start using it."))
-                row.button.set_label(_("Restart"))
-                self.rebind(row, lambda _r: self.launch(["cinnamon-session-quit", "--reboot"]))
+            state = update_status().get("system")
+            if code != 0:
+                row.status.set_text(_("The update didn't download. Check your internet connection and try again."))
+            elif state == "staged":
+                self.update_ready(row)
             else:
-                row.status.set_text(_("The update didn't download: {}").format(last_line(out)))
+                row.status.set_text(_("Your system is up to date."))
 
-        run_in_background(["pkexec", "bootc", "upgrade"], done)
+        run_in_background(["systemctl", "start", "indomitusos-update-download.service"], done)
+
+    def update_ready(self, row):
+        row.status.set_text(_("Update downloaded. Restart to start using it."))
+        row.button.set_label(_("Restart"))
+        self.rebind(row, lambda _r: self.launch(["cinnamon-session-quit", "--reboot"]))
 
     def on_enable_syncthing(self, row):
         row.busy(True)

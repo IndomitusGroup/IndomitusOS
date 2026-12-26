@@ -106,9 +106,11 @@ WELCOME = ["indomitusos-welcome", "--page", "first-steps"]
 def system_updates():
     status = read_json("/run/indomitusos/updates.json")
     checked = status.get("checked") or 0
-    if not checked:
+    if status.get("system") == "error":
+        return Finding(UNKNOWN, _("Looking for updates hasn't worked since this computer started. It's tried again every hour."))
+    if not checked and status.get("system") != "staged":
         return Finding(UNKNOWN, _("IndomitusOS hasn't looked for updates yet since it started. Look again in a few minutes."))
-    when = _("Last checked {}.").format(ago(max(time.time() - checked, 0)))
+    when = _("Last checked {}.").format(ago(max(time.time() - checked, 0))) if checked else ""
     state, urgent = status.get("system"), [n.get("why", "") for n in status.get("urgent") or []]
     if urgent:
         if state == "staged":
@@ -116,14 +118,12 @@ def system_updates():
                            (_("Restart…"), ["cinnamon-session-quit", "--reboot"]))
         return Finding(LOOK, _("There's an important security update."), urgent, (_("Open Welcome"), WELCOME))
     if state == "staged":
-        return Finding(NOTE, _("An update is downloaded. It's used the next time you restart."), [when])
+        return Finding(NOTE, _("An update is downloaded. It's used the next time you restart."), [when] if when else [])
     if state == "available":
         return Finding(NOTE, _("There's an update. No hurry."), [when], (_("Open Welcome"), WELCOME))
     if time.time() - checked > 7 * DAY:
         return Finding(LOOK, _("IndomitusOS hasn't been able to look for updates for a while. {}").format(when),
                        action=(_("Open Welcome"), WELCOME))
-    if state == "error":
-        return Finding(UNKNOWN, _("The last look for updates didn't work. It's tried again every few hours."), [when])
     made = booted().get("timestamp") or 0
     if made and time.time() - made > 45 * DAY:
         return Finding(LOOK, _("There's no newer version, but this one was made {}. Updates normally come out far more "

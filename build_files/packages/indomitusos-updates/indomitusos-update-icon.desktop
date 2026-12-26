@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Update icon
+Comment=Shows in the panel whether there are updates
+Exec=/usr/libexec/indomitusos-update-icon
+Icon=software-update-available
+OnlyShowIn=X-Cinnamon;

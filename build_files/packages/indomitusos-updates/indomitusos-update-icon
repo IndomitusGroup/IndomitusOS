@@ -1,0 +1,254 @@
+#!/usr/bin/python3
+"""The update icon in the panel: a shield that's plain when there's nothing to
+do, orange inside when there are updates, orange with an arrow when a restart
+finishes one, and red for urgent security updates.
+
+It shows what indomitusos-update-check found (/run/indomitusos/updates.json)
+and the updates in app boxes. It also notices when a system update or a
+Flatpak app is installed some other way, and has that looked at right away.
+
+When it's shown is in ~/.config/indomitusos/update-icon.json, set in its menu
+and in Welcome to IndomitusOS: always, needed or never.
+"""
+# SPDX-License-Identifier: GPL-3.0-or-later
+import gettext
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+
+gettext.textdomain("indomitusos-updates")
+_ = gettext.gettext
+ngettext = gettext.ngettext
+
+APP_ID = "com.indomitusgroup.UpdateIcon"    # the notifier looks for this name
+STATUS = os.environ.get("INDOMITUSOS_UPDATES_STATUS", "/run/indomitusos/updates.json")
+BOXES = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
+                     "indomitusos-boxes", "updates.json")
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                      "indomitusos", "update-icon.json")
+ROOT = os.environ.get("INDOMITUSOS_ROOT", "/")
+# See CHANGES in indomitusos-update-check.
+INSTALLED = [os.path.join(ROOT, "ostree/deploy"), os.path.join(ROOT, "var/lib/flatpak/.changed")]
+
+CLOCK = "%H:%M"
+NONE, AVAILABLE, RESTART, URGENT = "none", "available", "restart", "urgent"
+
+
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def when_shown():
+    show = load(CONFIG).get("show")
+    return show if show in ("always", "needed", "never") else "always"
+
+
+def set_when_shown(show):
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    with open(CONFIG + ".new", "w", encoding="utf-8") as f:
+        json.dump({"show": show}, f)
+    os.replace(CONFIG + ".new", CONFIG)
+
+
+def last_check(checked, now):
+    if not checked:
+        return _("Hasn't looked for updates yet")
+    then = time.localtime(checked)
+    if time.localtime(now)[:3] == then[:3]:
+        return _("Last checked at {}").format(time.strftime(CLOCK, then))
+    return _("Last checked {}").format(time.strftime("%A, " + CLOCK if 0 <= now - checked < 6 * 86400 else "%x", then))
+
+
+def understand(status, boxes, now):
+    """What to show: (icon, [lines], system update to download, restart needed, apps)"""
+    system = status.get("system")
+    waiting = system in ("available", "staged")
+    reasons = [n.get("why", "") for n in status.get("urgent") or []] if waiting else []
+    apps = (status.get("flatpak_updates") or 0) + sum(
+        n for n in (boxes.get("counts") or {}).values() if isinstance(n, int))
+    lines = []
+    if reasons:
+        lines.append(_("Important security update. Restart to use it.") if system == "staged"
+                     else _("Important security update. Download it, then restart."))
+        lines += reasons[:3]
+    elif system == "staged":
+        lines.append(_("IndomitusOS update ready. Restart when convenient."))
+    elif system == "available":
+        lines.append(_("IndomitusOS update available."))
+    if apps:
+        lines.append(ngettext("{} app update.", "{} app updates.", apps).format(apps))
+    if not lines:
+        lines.append(_("Couldn't look for updates.") if system == "error" else
+                     _("Everything is up to date.") if status.get("checked") else _("No updates known."))
+    icon = URGENT if reasons else RESTART if system == "staged" else AVAILABLE if waiting or apps else NONE
+    return icon, lines + [last_check(status.get("checked"), now)], system == "available", system == "staged", apps
+
+
+def main():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("XApp", "1.0")
+    from gi.repository import Gio, GLib, Gtk, XApp
+
+    class App(Gtk.Application):
+        def __init__(self):
+            super().__init__(application_id=APP_ID)
+            self.icon, self.monitors, self.busy, self.pending, self.old_menus = None, [], "", {}, []
+
+        def do_startup(self):
+            Gtk.Application.do_startup(self)
+            self.hold()
+            self.icon = XApp.StatusIcon()
+            self.icon.set_name("indomitusos-updates")
+            for path, seen in [(STATUS, self.show), (BOXES, self.show), (CONFIG, self.show),
+                               *((p, self.installed) for p in INSTALLED)]:
+                monitor = Gio.File.new_for_path(path).monitor(Gio.FileMonitorFlags.WATCH_MOVES, None)
+                monitor.connect("changed", lambda *_a, seen=seen: self.soon(seen))
+                self.monitors.append(monitor)
+            # "Last checked" and the like go by the day
+            GLib.timeout_add_seconds(3600, lambda: self.show() or True)
+            self.show()
+
+        def do_activate(self):
+            self.show()
+
+        def soon(self, what):
+            """Files change several times in a row; react once."""
+            if what in self.pending:
+                GLib.source_remove(self.pending[what])
+
+            def do():
+                self.pending.pop(what)
+                what()
+                return False
+            self.pending[what] = GLib.timeout_add(500, do)
+
+        # -- Showing --------------------------------------------------------
+        def show(self):
+            show = when_shown()
+            if show == "never":
+                self.quit()
+                return
+            look, lines, download, restart, apps = understand(load(STATUS), load(BOXES), time.time())
+            if self.busy:
+                lines = [self.busy, *lines]
+            self.icon.set_icon_name(f"indomitusos-updates-{look}-symbolic")
+            self.icon.set_tooltip_text("\n".join(lines))
+            self.icon.set_visible(show == "always" or look != NONE or bool(self.busy))
+            # The same for either mouse button. A menu that's open stays alive
+            # until the next change, so that it doesn't vanish under the mouse.
+            menus = [self.menu(lines, download, restart, apps, show) for _button in range(2)]
+            self.icon.set_primary_menu(menus[0])
+            self.icon.set_secondary_menu(menus[1])
+            self.old_menus = (self.old_menus + menus)[-4:]
+
+        def menu(self, lines, download, restart, apps, show):
+            menu = Gtk.Menu()
+
+            def item(text, *command, do=None):
+                entry = Gtk.MenuItem(label=text)
+                entry.connect("activate", lambda _i: do() if do else self.open(command))
+                entry.set_sensitive(bool(command or do))
+                menu.append(entry)
+                return entry
+            for line in lines:
+                label = item(line).get_child()
+                label.set_line_wrap(True)
+                label.set_max_width_chars(48)
+            menu.append(Gtk.SeparatorMenuItem())
+            if restart:
+                item(_("Restart…"), "cinnamon-session-quit", "--reboot")     # asks first
+            if download:
+                item(_("Download the update"), do=self.download).set_sensitive(not self.busy)
+            if apps:
+                item(_("Update apps…"), "indomitusos-armory", "--updates")
+            item(_("Check now"), do=self.check).set_sensitive(not self.busy)
+            menu.append(Gtk.SeparatorMenuItem())
+            item(_("Guardroom"), "indomitusos-guardroom")
+            tick = Gtk.CheckMenuItem(label=_("Only show when there's something to do"), active=show == "needed")
+            tick.connect("toggled", lambda t: set_when_shown("needed" if t.get_active() else "always"))
+            menu.append(tick)
+            menu.show_all()
+            return menu
+
+        # -- Doing ----------------------------------------------------------
+        def open(self, command):
+            try:
+                subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL)
+            except OSError as e:
+                self.tell(_("{} couldn't be opened").format(command[0]), str(e))
+
+        def tell(self, title, text):
+            subprocess.Popen(["notify-send", "--app-name=IndomitusOS", "--icon=software-update-available", title, text],
+                             start_new_session=True)
+
+        def service(self, busy, unit, done):
+            """Run one of the checker's services and wait for it."""
+            if self.busy:
+                return
+            self.busy = busy
+            self.show()
+
+            def work():
+                p = subprocess.run(["systemctl", "start", unit], capture_output=True, text=True, check=False,
+                                   stdin=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C.UTF-8"})
+                GLib.idle_add(finished, p.returncode, p.stderr)
+
+            def finished(code, said):
+                self.busy = ""
+                self.show()
+                if code == 0 or "ccess denied" not in said and "uthentication" not in said:
+                    done(code)      # otherwise the password question was closed
+                return False
+            threading.Thread(target=work, daemon=True).start()
+
+        def check(self):
+            def done(code):
+                look, lines, *_more = understand(load(STATUS), load(BOXES), time.time())
+                if code != 0:
+                    self.tell(_("Couldn't look for updates"), _("Check your internet connection and try again."))
+                else:
+                    self.tell(_("Updates") if look != NONE else _("No updates"), " ".join(lines[:-1]))
+            # Boxes don't need more rights, and can take a while: they show up
+            # when they're done.
+            self.open(["indomitusos-box", "check"])
+            self.service(_("Looking for updates…"), "indomitusos-update-check.service", done)
+
+        def download(self):
+            def done(code):
+                if code != 0 or load(STATUS).get("system") != "staged":
+                    self.tell(_("The update didn't download"), _("Check your internet connection and try again."))
+                else:
+                    self.tell(_("Update downloaded"), _("It's used the next time you restart. No hurry."
+                              ) if not load(STATUS).get("urgent") else _("Restart soon to use it."))
+            self.service(_("Downloading the update…"), "indomitusos-update-download.service", done)
+
+        def installed(self):
+            """Something was installed, removed or downloaded: have it looked at.
+            Never asks for a password, since nobody asked for this."""
+            subprocess.Popen(["systemctl", "--no-ask-password", "--no-block", "start", "indomitusos-update-refresh.service"],
+                             start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+
+    if when_shown() == "never":
+        return 0
+    # The time the way the panel's clock shows it
+    global CLOCK
+    schema = Gio.SettingsSchemaSource.get_default().lookup("org.cinnamon.desktop.interface", True)
+    if schema and schema.has_key("clock-use-24h") \
+            and not Gio.Settings.new("org.cinnamon.desktop.interface").get_boolean("clock-use-24h"):
+        CLOCK = "%-I:%M %p"
+    GLib.set_prgname(APP_ID)
+    return App().run([])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

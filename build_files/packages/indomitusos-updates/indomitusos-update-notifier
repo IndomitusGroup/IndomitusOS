@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Tells the user about updates that indomitusos-update-check found (run in the
-user's session by indomitusos-update-notifier.timer). Nothing restarts the
+user's session, right after a check and every hour). Nothing restarts the
 computer, so what matters is when it's worth saying something:
 
   urgent system updates   right away, with the reason, then once a day until
@@ -8,6 +8,9 @@ computer, so what matters is when it's worth saying something:
   other system updates    at most once a week. If updates download by
                           themselves, only once one has waited a week
   app updates             at most every other day
+
+While the update icon is in the panel, it shows everything that isn't urgent.
+Then those are only announced once one has waited a week.
 """
 import html
 import json
@@ -24,6 +27,9 @@ DAY = 24 * HOUR
 URGENT_EVERY = DAY
 ROUTINE_EVERY = 7 * DAY
 APPS_EVERY = 2 * DAY
+ICON = "com.indomitusgroup.UpdateIcon"      # on the session bus while it runs
+BOXES = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
+                     "indomitusos-boxes", "updates.json")
 
 WELCOME = ["indomitusos-welcome", "--page", "first-steps"]
 RESTART = ["cinnamon-session-quit", "--reboot"]          # asks before restarting
@@ -46,8 +52,19 @@ def save(state):
     os.replace(STATE + ".new", STATE)
 
 
-def decide(status, state, now):
-    """What to show now, if anything; updates state to match."""
+def icon_running():
+    try:
+        p = subprocess.run(["busctl", "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                            "org.freedesktop.DBus", "NameHasOwner", "s", ICON],
+                           capture_output=True, text=True, check=False, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return p.stdout.split() == ["b", "true"]
+
+
+def decide(status, state, now, icon=False, boxes=0):
+    """What to show now, if anything; updates state to match. boxes: updates in
+    app boxes, which announce their own when the icon isn't there."""
     def due(what, every):
         last = state.get(what, 0)
         # A time in the future means the clock was wrong; don't wait for it.
@@ -57,7 +74,7 @@ def decide(status, state, now):
     if state.get("booted") != status.get("booted"):
         # Restarted into another version: start counting again.
         state.update(booted=status.get("booted"), waiting_since=now)
-    if system not in ("available", "staged"):
+    if system == "none":
         state["waiting_since"] = now
     waiting = now - state.get("waiting_since", now)
     if waiting < 0:
@@ -80,7 +97,7 @@ def decide(status, state, now):
                 "body": "\n".join(reasons) + "\nDownload it in Welcome to IndomitusOS, then restart when you can.",
                 "button": "Open", "command": WELCOME}
 
-    if system == "available" and due("routine", ROUTINE_EVERY):
+    if system == "available" and due("routine", ROUTINE_EVERY) and (not icon or waiting >= ROUTINE_EVERY):
         state["routine"] = now
         return {"title": "IndomitusOS update available",
                 "body": "No hurry. Download it in Welcome to IndomitusOS, or turn on automatic downloads there.",
@@ -92,8 +109,11 @@ def decide(status, state, now):
                         "It starts working the next time you restart.",
                 "button": "Restart…", "command": RESTART}
 
-    apps = status.get("flatpak_updates") or 0
-    if apps > 0 and due("apps", APPS_EVERY):
+    apps = (status.get("flatpak_updates") or 0) + (boxes if icon else 0)
+    if not apps or not 0 <= now - state.get("apps_since", now):
+        state["apps_since"] = now
+    apps_waiting = now - state.setdefault("apps_since", now)
+    if apps > 0 and due("apps", ROUTINE_EVERY if icon else APPS_EVERY) and (not icon or apps_waiting >= ROUTINE_EVERY):
         state["apps"] = now
         return {"title": "App updates available",
                 "body": f"{apps} app update{'s are' if apps != 1 else ' is'} ready to install in Armory. "
@@ -126,7 +146,8 @@ def main():
         return 0
     state = load(STATE)
     before = dict(state)
-    notice = decide(status, state, int(time.time()))
+    boxes = sum(n for n in (load(BOXES).get("counts") or {}).values() if isinstance(n, int))
+    notice = decide(status, state, int(time.time()), icon_running(), boxes)
     if state != before:
         save(state)
     if notice:

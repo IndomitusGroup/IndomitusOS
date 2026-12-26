@@ -1,7 +1,6 @@
 #!/usr/bin/python3
-"""Checks for IndomitusOS system and Flatpak updates (run by
-indomitusos-update-check.timer). By default it only checks; the desktop then
-shows a notification. If automatic downloads are on
+"""Checks for IndomitusOS system and Flatpak updates. By default it only
+checks; the update icon and notifications then show what it found. If automatic downloads are on
 (/etc/indomitusos/updates.conf, or the switch in Welcome to IndomitusOS), it
 also downloads them: the system update is staged and used at the next restart,
 and Flatpak apps are updated. Nothing ever restarts the computer.
@@ -10,7 +9,21 @@ It also finds out whether a system update fixes something urgent. Every image
 carries a list of the serious flaws it has fixed, in a label that's part of the
 signed image. Those this system's own list doesn't have are the reason to
 restart soon. See build_files/security-notices.json in the repository.
+
+  (nothing)     check now
+  --if-due      check if the last one that worked is about six hours old. Run
+                every hour, so a laptop that was asleep, or offline, catches up
+  --download    also download the system update, even if that isn't automatic
+  --refresh     don't look for anything new, only see what's been installed or
+                downloaded meanwhile (after an update by hand, for example)
+
+What it finds goes to /run/indomitusos/updates.json:
+  system    available, staged (downloaded, used at the next restart), none,
+            error (couldn't look) or unknown (hasn't looked yet)
+  checked   when it last looked successfully, 0 if it hasn't since the start
 """
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -24,6 +37,9 @@ OUT = os.environ.get("INDOMITUSOS_UPDATES_STATUS", "/run/indomitusos/updates.jso
 RUN = os.environ.get("INDOMITUSOS_RUN", "/run")
 OWN_NOTICES = os.environ.get("INDOMITUSOS_NOTICES", "/usr/share/indomitusos/security-notices.json")
 LABEL = "com.indomitusgroup.security-notices"
+DUE = 5.75 * 3600       # a little under six hours, since the timer isn't exact
+# These change whenever a system update or a Flatpak app is installed or removed.
+CHANGES = [os.path.join(os.environ.get("INDOMITUSOS_ROOT", "/"), p) for p in ("ostree/deploy", "var/lib/flatpak/.changed")]
 
 
 def run(*cmd):
@@ -150,66 +166,93 @@ def previous():
         return {}
 
 
-def check_system(download):
-    """(state, digest of the update, {id: why} of what it urgently fixes)"""
+def urgent_fixes(system, digest, last):
+    """{id: why} of what an update urgently fixes and this system doesn't have."""
+    notices = system.notices(digest)
+    if notices is None:         # offline: what was found out before still holds
+        notices = read_notices(json.dumps(last.get("urgent"))) if last.get("update") == digest else {}
     own = own_notices()
-    last = previous()
+    return {k: v for k, v in notices.items() if k not in own}
+
+
+def check_system(download, last):
+    """(whether it could look, state, digest of the update, what it urgently fixes)"""
     system = System()
 
-    def urgent(digest):
-        notices = system.notices(digest)
-        if notices is None:         # offline: what was found out before still holds
-            notices = read_notices(json.dumps(last.get("urgent"))) if last.get("update") == digest else {}
-        return {k: v for k, v in notices.items() if k not in own}
+    def found(state, digest="", ok=True):
+        return ok, state, digest, urgent_fixes(system, digest, last) if digest else {}
 
     staged = system.digest("staged")
     code, out, err = bootc("upgrade", "--check")
     if code != 0:
         log((err or out).strip())
-        # Offline, for example. An update that's already here is still ready.
-        return ("staged", staged, urgent(staged)) if staged else ("error", "", {})
+        # Offline, for example. What was there before still is.
+        if staged:
+            return found("staged", staged, ok=False)
+        if last.get("system") == "available" and last.get("booted") == system.digest("booted"):
+            return found("available", last.get("update") or "", ok=False)
+        return found("error", ok=False)
     if "Update available" not in out:
-        return ("staged", staged, urgent(staged)) if staged else ("none", "", {})
+        return found("staged", staged) if staged else found("none")
     system = System()               # now with what the check found
-    found = re.search(r"Digest:\s*(sha256:[0-9a-f]{64})", out)
-    newest = found.group(1) if found else ""
+    match = re.search(r"Digest:\s*(sha256:[0-9a-f]{64})", out)
+    newest = match.group(1) if match else ""
     if staged and staged == newest:
-        return "staged", staged, urgent(staged)
+        return found("staged", staged)
     if download:
         code, out, err = bootc("upgrade", "--quiet")
         if code != 0:
             log((err or out).strip())
+            if not staged:          # it's there, but couldn't be downloaded
+                return found("available", newest)
         system = System()
         staged = system.digest("staged")
-        if staged:
-            return "staged", staged, urgent(staged)
-        return "error", "", {}
+        return found("staged", staged) if staged else found("available", newest)
     if staged:
         # Something newer than the downloaded update. Only worth another
         # download now if it urgently fixes something that one doesn't.
-        ready = urgent(staged)
-        fixes = urgent(newest)
-        if not set(fixes) - set(ready):
-            return "staged", staged, ready
-        return "available", newest, fixes
-    return "available", newest, urgent(newest)
+        ready = found("staged", staged)
+        newer = found("available", newest)
+        return newer if set(newer[3]) - set(ready[3]) else ready
+    return found("available", newest)
 
 
-def main():
-    auto = conf_auto()
-    metered = on_metered()
-    download = auto and not metered
-    state, digest, urgent = check_system(download)
+def app_updates(last, *options):
+    """How many Flatpak apps have updates. Offline: as many as before."""
+    code, out, _err = run("flatpak", "remote-ls", "--updates", "--system", "--app", *options, "--columns=application")
+    if code != 0:
+        return last.get("flatpak_updates") or 0
+    return sum(1 for line in out.splitlines() if line.strip())
 
-    _code, out, _err = run("flatpak", "remote-ls", "--updates", "--system", "--app", "--columns=application")
-    apps = sum(1 for line in out.splitlines() if line.strip())
-    if download and apps and run("flatpak", "update", "--system", "--noninteractive", "-y")[0] == 0:
-        apps = 0
 
-    result = {"checked": int(time.time()), "system": state, "update": digest,
-              "booted": System().digest("booted"),
-              "urgent": [{"id": k, "why": v} for k, v in urgent.items()],
-              "flatpak_updates": apps, "auto_download": auto, "metered": metered}
+def refresh():
+    """See what was installed or downloaded meanwhile, without asking a server."""
+    last = previous()
+    system = System()
+    staged, booted = system.digest("staged"), system.digest("booted")
+    state, digest = last.get("system") or "unknown", last.get("update") or ""
+    if staged:
+        state, digest = "staged", staged
+    elif state == "staged":         # discarded, but it still exists
+        state = "available"
+    result = {"checked": 0, "auto_download": conf_auto(), "metered": False, **last,
+              "system": state, "update": digest, "booted": booted,
+              "urgent": [{"id": k, "why": v} for k, v in urgent_fixes(system, digest, last).items()] if digest else [],
+              "flatpak_updates": app_updates(last, "--cached") if last.get("checked") else 0}
+    if result != last:
+        save(result)
+
+
+def changes():
+    """Tells apart whether anything was installed between two calls."""
+    found = []
+    for path in CHANGES:
+        with contextlib.suppress(OSError):
+            found.append((path, os.stat(path).st_mtime_ns))
+    return found
+
+
+def save(result):
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT + ".new", "w", encoding="utf-8") as f:
         json.dump(result, f, indent=1)
@@ -218,5 +261,61 @@ def main():
     print(json.dumps(result))
 
 
+@contextlib.contextmanager
+def alone():
+    """Only one of these at a time; the others wait."""
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    with open(os.path.join(os.path.dirname(OUT), "updates.lock"), "w", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def check(want_download):
+    """Look for updates. Returns the exit code."""
+    last = previous()
+    auto = conf_auto()
+    metered = on_metered()
+    download = auto and not metered
+    ok, state, digest, urgent = check_system(download or want_download, last)
+
+    apps = app_updates(last)
+    if download and apps and run("flatpak", "update", "--system", "--noninteractive", "-y")[0] == 0:
+        apps = 0
+
+    save({"checked": int(time.time()) if ok else last.get("checked") or 0, "system": state, "update": digest,
+          "booted": System().digest("booted"),
+          "urgent": [{"id": k, "why": v} for k, v in urgent.items()],
+          "flatpak_updates": apps, "auto_download": auto, "metered": metered})
+    # For whoever asked. A timer's check that couldn't reach the server isn't
+    # a fault of this computer: it's tried again in an hour.
+    return 1 if not ok or (want_download and state == "available") else 0
+
+
+def main():
+    how = sys.argv[1] if len(sys.argv) > 1 else ""
+    if how not in ("", "--if-due", "--download", "--refresh"):
+        log(__doc__)
+        return 2
+    if how == "--refresh":
+        # Several things are often installed in a row; and what's installed
+        # while this looks needs another look.
+        for _try in range(10):
+            time.sleep(float(os.environ.get("INDOMITUSOS_SETTLE", "2")))
+            with alone():
+                before = changes()
+                refresh()
+            if changes() == before:
+                break
+        return 0
+    with alone():
+        if how == "--if-due":
+            age = time.time() - (previous().get("checked") or 0)
+            if 0 <= age < DUE:
+                return 0
+            check(False)
+            return 0
+        return check(how == "--download")
+
+
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
