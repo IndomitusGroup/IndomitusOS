@@ -163,6 +163,21 @@ if rpm -q gnome-system-monitor >/dev/null 2>&1; then
     fi
 fi
 
+# Unfold replaces File Roller, also in Nemo's right-click menu, where there
+# would otherwise be two sets of the same entries. The extension goes first,
+# because it needs the app.
+test -f /usr/share/nemo/actions/unfold-extract-here.nemo_action
+test -f /usr/share/nemo/actions/unfold-compress.nemo_action
+for pkg in nemo-fileroller file-roller-nautilus file-roller; do
+    rpm -q "${pkg}" >/dev/null 2>&1 || continue
+    if rpm -e --test "${pkg}"; then
+        dnf5 -y remove "${pkg}"
+    else
+        echo "::warning::Keeping ${pkg}: other packages need it (see above)"
+    fi
+done
+rpm -q unfold 7zip
+
 # hardened_malloc is installed but off: with it loaded into every program,
 # LightDM didn't start and the computer never reached the login screen.
 # Don't turn it on by default again until a boot test passes with it.
@@ -444,6 +459,17 @@ test -x /usr/bin/clamscan
 #    system_files/usr/share/flatpak/preinstall.d/.
 # ---------------------------------------------------------------------------
 flatpak preinstall --help >/dev/null
+
+# Contacts, one of them, only shows the contacts: Flathub's version has to ask
+# evolution-data-server on the system for them. Accounts to sync with, such as
+# Nextcloud, are added in System Settings > Online Accounts, which needs the
+# second package. (Contacts' own button for that opens GNOME's settings.)
+dnf5 -y install evolution-data-server gnome-online-accounts-gtk
+rpm -q evolution-data-server gnome-online-accounts-gtk
+for name in AddressBook10 Sources5; do      # the names that Flathub's version asks for
+    [[ -e "/usr/share/dbus-1/services/org.gnome.evolution.dataserver.${name}.service" ]] \
+        || echo "::warning::Contacts won't work: evolution-data-server has no ${name} (any more). See the manifest at https://github.com/flathub/org.gnome.Contacts"
+done
 
 # Indomitus Group's own Flatpak repository (indiEdit, indiMailbox and
 # indiBudget; built from their own source repositories). Flatpak adds remotes

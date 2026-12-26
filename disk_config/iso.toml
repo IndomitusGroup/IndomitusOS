@@ -24,6 +24,22 @@ set -e
 bootc switch --mutate-in-place --enforce-container-sigpolicy --transport registry ghcr.io/indomitusgroup/indomitusos:latest
 grep -qs 'ostree-image-signed:.*ghcr.io/indomitusgroup/indomitusos:latest' /sysroot/ostree/deploy/*/deploy/*.origin
 %end
+
+# The updater looks for what's installed under the address that updates come
+# from. The installer noted it as coming from the ISO, so a new computer would
+# be offered the version it already has as an update. Note it under the right
+# address too: "docker://ghcr.io/indomitusgroup/indomitusos:latest", the way
+# ostree writes that in a name. If it doesn't work, that's all that happens.
+%post
+repo=/sysroot/ostree/repo
+name=ostree/container/image/docker_3A__2F__2F_ghcr_2E_io/indomitusgroup/indomitusos_3A_latest
+from="$(ostree refs --repo="$repo" --list ostree/container/image | grep '/oci_3A_' | head -n 1)"
+if [ -n "$from" ] && ostree refs --repo="$repo" --create="$name" "$from"; then
+    echo "Noted the installed image as $name"
+else
+    echo "Couldn't note where the installed image came from" >&2
+fi
+%end
 """
 
 [customizations.installer.modules]

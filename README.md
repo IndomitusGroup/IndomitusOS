@@ -11,7 +11,7 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Base | Fedora's own bare bootable image, `quay.io/fedora/fedora-bootc:45`, which Fedora rebuilds daily. `build_files/scripts/base.sh` adds what a desktop needs under it: the newest packages and kernel, hardware support and firmware, networking, sound, printing, Flatpak, containers, and video and audio codecs from [negativo17](https://negativo17.org/). It checks that all of it is there and stops the build if something is missing |
 | Desktop | Cinnamon 6.8, Wayland session by default, X11 session still available |
 | Login | LightDM with slick-greeter, the same login screen Linux Mint uses, and Mint's Login Window settings app (lightdm-settings) |
-| Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Fifteen wallpapers, nine with the IndomitusOS shield and six with Indomitus Group's winged guardian (`system_files/usr/share/backgrounds/indomitusos/`, IndomitusOS 1 by default, also on the login screen), replace Fedora's. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Pinned to the dock for new users: Firefox, indiMailbox, Files, LibreOffice Writer and Calc, Document Viewer, Pix, indiEdit, Velocitty, Armory, System Settings and System Monitor; the ones installed on first boot appear as they arrive (`build_files/scripts/dock-defaults.py`). Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it The boot and shutdown screen and any program that shows the system's logo get IndomitusOS's, from the `indomitusos-logos` package; Fedora's logo package isn't in the image (its logos are a trademark). |
+| Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Fifteen wallpapers, nine with the IndomitusOS shield and six with Indomitus Group's winged guardian (`system_files/usr/share/backgrounds/indomitusos/`, IndomitusOS 1 by default, also on the login screen), replace Fedora's. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Pinned to the dock for new users: Firefox, indiMailbox, Files, LibreOffice Writer and Calc, Document Viewer, Pix, indiEdit, Velocitty, Armory, Guardroom, System Settings and System Monitor; the ones installed on first boot appear as they arrive (`build_files/scripts/dock-defaults.py`). Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it. The boot and shutdown screen and any program that shows the system's logo get IndomitusOS's, from the `indomitusos-logos` package; Fedora's logo package isn't in the image (its logos are a trademark). |
 | Classic look | Indomitus Classic, an optional 1990s-style look: a switch in Welcome (First steps), or `indomitus-classic on` and `off`. It also moves the close button to the left, keeps scroll bars visible and switches to light mode, and puts everything back when turned off. The theme alone is in System Settings > Themes. GTK 3 Flatpaks follow it; newer GNOME apps and the login screen keep their own look. Source and how to change it: `build_files/packages/indomitus-classic-theme/` |
 | Welcome | IndomitusOS Welcome opens at login until turned off: checks updates, the firewall, Secure Boot, graphics and the fingerprint reader; one-click installs of the indiSuite apps and recommended apps from Flathub; help links. Source in `build_files/packages/indomitusos-welcome/`; the app lists are in its `apps.json` |
 | Passwords | Kept in the oo7 keyring, which your login password unlocks. Passwords and Keys (Seahorse) shows what's stored |
@@ -21,7 +21,7 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Firewall | Fedora's firewalld, on by default (incoming connections refused, outgoing allowed). Guardroom's Firewall page opens things, on the home network only or everywhere |
 | Tools | fastfetch (with the IndomitusOS shield logo; see `branding/fastfetch-logo.py`), btop, Lynis, ClamAV (signature updates on; scans only on request, see Virus scanning), Distrobox and Podman (see App boxes; `docker` runs Podman), Syncthing (off until a user enables it), git |
 | Command line | Vim, Micro (the default editor) and Nano; tmux, htop, ripgrep, fd, fzf, bat, wget, rsync, 7zip, dig, inxi, strace, smartctl and more; zsh and fish. The full list is `CLI_PKGS` in `build_files/build.sh` |
-| Apps | Flathub added on first boot; Celluloid (video player), Flatseal (Flatpak permissions), Warehouse (Flatpak manager), Warpinator (local file sharing) and LibreOffice installed from Flathub on first boot, along with indiMailbox, with progress shown in the welcome app (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. |
+| Apps | Flathub added on first boot; Celluloid (video player), Flatseal (Flatpak permissions), Warehouse (Flatpak manager), Warpinator (local file sharing), GNOME Contacts and LibreOffice installed from Flathub on first boot, along with indiMailbox, with progress shown in the welcome app (users can remove them). Celluloid comes as a Flatpak because Flathub's build plays formats Fedora's own can't, such as H.264. Contacts keeps its contacts in `evolution-data-server`, which is part of the image; accounts to sync with are added in System Settings > Online Accounts. |
 | Updates | Signed with cosign; installed systems reject unsigned images |
 
 ### Images
@@ -174,14 +174,14 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | python3-caldav | 1.6.0 | CalDAV library Calendar needs; not in Fedora 45. Held at 1.x, the series Mint ships, because Calendar uses an API that 2.x deprecates |
 | python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
 | python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
-| indomitusos-welcome | 1.6.3 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
+| indomitusos-welcome | 1.6.4 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | hardened_malloc | git d84693b | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
 | indomitusos-hardening | 1.1.0 | IndomitusOS security settings and the `indomitusos-security` command |
 | indomitusos-updates | 1.3.0 | Update checks, the update icon, notifications and optional automatic downloads |
 | indomitusos-boxes | 1.7.0 | App boxes and the App Boxes app |
 | indomitusos-file-dialogs | 1.0.0 | Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked |
-| indomitusos-armory | 0.5.0 | Armory, the app store |
-| indomitusos-guardroom | 1.3.0 | Guardroom, the security overview |
+| indomitusos-armory | 0.5.1 | Armory, the app store |
+| indomitusos-guardroom | 1.3.1 | Guardroom, the security overview |
 | indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
 | indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |
@@ -376,7 +376,11 @@ reboot by itself, is masked.
 The ISO's installer (Anaconda) shows IndomitusOS's shield and colors instead of Fedora's logo. After
 bootc-image-builder makes the ISO, the **Build disk images** workflow runs
 `branding/installer/brand-iso.sh`, which adds `images/product.img` (an overlay Anaconda loads at
-start-up) with the pictures in `branding/installer/pixmaps/`. The ISO's boot setup, including Secure
+start-up) with the pictures in `branding/installer/pixmaps/`. It also puts the system image in the
+ISO exactly as it was published. The builder packs it again, which gives every part another checksum, so
+a new computer's first update would download the whole system. It stops if the ISO was made from another
+image. The last step in `disk_config/iso.toml` notes the installed image under the address that updates
+come from; without it, a new computer is offered the version it already has. The ISO's boot setup, including Secure
 Boot, is kept as it was. The workflow rebuilds when those files change.
 
 ## Third-party Cinnamon add-ons

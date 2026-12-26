@@ -398,7 +398,9 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
     # Something installed in a box's own terminal works when it's typed
     OUT="$(as_tester distrobox enter --no-tty --name ubuntu-apps -- sudo apt-get install -y -q figlet)"
     INSTALLED=$?
-    TYPED="$(as_tester script -qec "bash -ic 'figlet -v'" /dev/null)"
+    # (in a terminal, which Python makes here)
+    TYPED="$(as_tester python3 -c 'import os, pty, sys
+sys.exit(os.waitstatus_to_exitcode(pty.spawn(["bash", "-ic", "figlet -v"])))' < /dev/null)"
     RAN=$?
     AGAIN="$(as_tester "${HOME_DIR}/.local/bin/figlet" -v)"
     if grep -q 'FIGlet Copyright' <<< "${TYPED}" && grep -q 'FIGlet Copyright' <<< "${AGAIN}"; then
@@ -524,6 +526,23 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
     else
         warn "indiEdit isn't installed or doesn't open (exit ${code}: $(grep -v '^$' /tmp/app.log | tail -n 1 | cut -c1-200))"
     fi
+    # Contacts comes from Flathub, but the system keeps the contacts.
+    for _ in $(seq 60); do
+        flatpak info --system org.gnome.Contacts >/dev/null 2>&1 && break
+        sleep 5
+    done
+    BOOK="$(as_tester timeout 60 busctl --user call org.gnome.evolution.dataserver.AddressBook10 \
+        /org/gnome/evolution/dataserver/AddressBookFactory org.freedesktop.DBus.Peer Ping)"
+    book=$?
+    timeout --kill-after=3 15 runuser -u tester -- env -i "${SESSION[@]}" flatpak run org.gnome.Contacts \
+        >/tmp/app.log 2>&1 </dev/null
+    code=$?
+    if [[ ${book} -eq 0 && ( ${code} -eq 124 || ${code} -eq 137 || ${code} -eq 0 ) ]]; then
+        pass "Contacts installed on first boot and opens, and the system keeps its contacts"
+    else
+        warn "Contacts doesn't work: the address book service answers with ${book} ($(tail -n 1 <<< "${BOOK}" | cut -c1-150))," \
+            "the app ends with ${code} ($(grep -v '^$' /tmp/app.log | tail -n 1 | cut -c1-200))"
+    fi
     if docker --version 2>/dev/null | grep -qi podman; then
         pass "the docker command runs Podman"
     else
@@ -578,7 +597,7 @@ fi
 # then refuses to update it. The kernel options of the strict security level
 # have to work all the same. Tracking a file in the initramfs counts as such a
 # change, and needs no download. Nothing here is ever started: it's all undone.
-LAYERING="$(timeout 300 rpm-ostree initramfs-etc --track=/etc/hostname 2>&1)"
+LAYERING="$(timeout 300 rpm-ostree initramfs-etc --track=/etc/passwd 2>&1)"
 if grep -q 'LockLayering' <<< "${LAYERING}"; then
     pass "the system itself is locked against changes"
 else
@@ -597,7 +616,7 @@ timeout 300 rpm-ostree cleanup --pending >/dev/null 2>&1
 cp /etc/rpm-ostreed.conf /root/rpm-ostreed.conf
 sed -i 's/^LockLayering=.*/LockLayering=false/' /etc/rpm-ostreed.conf
 rpm-ostree reload
-if OUT="$(timeout 300 rpm-ostree initramfs-etc --track=/etc/hostname 2>&1)"; then
+if OUT="$(timeout 300 rpm-ostree initramfs-etc --track=/etc/passwd 2>&1)"; then
     systemctl start indomitusos-update-check.service
     FOUND="$(jq -r .system /run/indomitusos/updates.json 2>&1)"
     timeout 300 rpm-ostree cleanup --pending >/dev/null 2>&1

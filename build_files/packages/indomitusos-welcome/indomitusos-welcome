@@ -227,10 +227,15 @@ def app_display_name(app_id):
     return app_id.rsplit(".", 1)[-1]
 
 
+def installed_apps():
+    """The IDs of the Flatpak apps that are installed, or None if Flatpak doesn't say."""
+    code, out, _err = run(["flatpak", "list", "--app", "--columns=application"])
+    return set(out.split()) if code == 0 else None
+
+
 def setup_status():
     """(installed app IDs, service state) for the first-boot app installer."""
-    _code, out, _err = run(["flatpak", "list", "--app", "--columns=application"])
-    installed = set(out.split())
+    installed = installed_apps()
     _code, state, _err = run(["systemctl", "is-active", FLATHUB_SERVICE])
     return installed, state.strip()
 
@@ -368,7 +373,30 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         # Other programs are asked for these, which can take seconds just after
         # signing in. The window doesn't wait for them.
         look_in_background(lambda: (booted_image()[1], firewall_on(), syncthing_enabled()), self.show_system)
-        look_in_background(lambda: setup_status()[0], self.show_installed)
+        self.look_at_apps()
+        # On the first boot this window opens while the apps are still being
+        # installed. They can also come and go in Armory. Flatpak changes this
+        # file every time.
+        self.apps_pending = 0
+        self.apps_monitors = []
+        for folder in ("/var/lib/flatpak", os.path.expanduser("~/.local/share/flatpak")):
+            monitor = Gio.File.new_for_path(folder + "/.changed").monitor(Gio.FileMonitorFlags.NONE, None)
+            monitor.connect("changed", lambda *_a: self.apps_changed())
+            self.apps_monitors.append(monitor)
+        self.connect("notify::is-active", lambda *_a: self.is_active() and self.apps_changed())
+
+    def look_at_apps(self):
+        look_in_background(installed_apps, self.show_installed)
+
+    def apps_changed(self):
+        """Look again, once, when things have settled."""
+        def look():
+            self.apps_pending = 0
+            self.look_at_apps()
+            return False
+        if self.apps_pending:
+            GLib.source_remove(self.apps_pending)
+        self.apps_pending = GLib.timeout_add(500, look)
 
     def load_apps(self):
         try:
@@ -456,6 +484,9 @@ class WelcomeWindow(Gtk.ApplicationWindow):
 
     def show_setup(self, installed, state):
         self.setup_busy = False
+        if installed is None:
+            return False        # it's asked again in a moment
+        self.show_installed(installed)
         total = len(self.setup_apps)
         done = [a for a in self.setup_apps if a in installed]
         waiting = [a for a in self.setup_apps if a not in installed]
@@ -617,8 +648,13 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         self.sync_row.button.set_visible(not syncthing)
 
     def show_installed(self, installed):
+        if installed is None and any(row.known for row in self.app_rows):
+            return              # what was found before still counts
         for row in self.app_rows:
-            row.installed = row.app["id"] in installed
+            if row.installing:
+                continue
+            row.known = installed is not None
+            row.installed = row.app["id"] in (installed or ())
             row.button.set_label(_("Open") if row.installed else _("Install"))
             row.button.set_sensitive(True)
 
@@ -786,7 +822,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         for app in apps:
             if "id" in app:
                 row = Row("application-x-addon-symbolic", app["name"], app.get("summary", ""), _("Install"), None)
-                row.app, row.installed = app, False
+                row.app, row.installed, row.installing, row.known = app, False, False, False
                 row.button.set_sensitive(False)     # until it's known which it is
                 self.app_rows.append(row)
                 self.rebind(row, self.on_app_button)
@@ -805,11 +841,13 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             self.launch(["flatpak", "run", app_id])
             return
         row.busy(True)
-        summary = row.status.get_text()
+        row.installing = True
+        summary = row.app.get("summary", "")
         row.status.set_text(_("Installing… This can take a few minutes."))
 
         def done(code, out):
             row.busy(False)
+            row.installing = False
             if code == 0:
                 row.installed = True
                 row.status.set_text(summary)

@@ -2,7 +2,7 @@
 # to this spec.
 
 Name:           indomitusos-guardroom
-Version:        1.3.0
+Version:        1.3.1
 Release:        1.indomitusos%{?dist}
 Summary:        See how this computer is protected, and what could be better
 License:        GPL-3.0-or-later
@@ -85,6 +85,9 @@ PYTHONPATH=%{buildroot}%{_datadir}/indomitusos-guardroom python3 -B %{SOURCE4}
 %{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Guardroom.svg
 
 %changelog
+* Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.3.1-1.indomitusos
+- Opens the size it was left at
+
 * Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.3.0-1.indomitusos
 - Update signatures: tells apart ours, someone else's and a rule that blocks
   every update, and goes by where updates come from now

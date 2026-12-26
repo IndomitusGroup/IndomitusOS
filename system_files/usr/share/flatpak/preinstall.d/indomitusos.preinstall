@@ -43,6 +43,12 @@ IsRuntime=false
 Branch=stable
 IsRuntime=false
 
+# Contacts: GNOME's address book, from Flathub. The contacts themselves are
+# kept by evolution-data-server, which is part of the image (see build.sh).
+[Flatpak Preinstall org.gnome.Contacts]
+Branch=stable
+IsRuntime=false
+
 # LibreOffice: documents, spreadsheets and presentations. By far the biggest
 # of these, so it's last. Writer and Calc are pinned to the dock.
 [Flatpak Preinstall org.libreoffice.LibreOffice]

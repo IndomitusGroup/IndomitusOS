@@ -12,6 +12,7 @@
             "com.indomitusgroup.indiedit.desktop:flatpak",
             "org.x.velocitty.desktop",
             "com.indomitusgroup.Armory.desktop",
+            "com.indomitusgroup.Guardroom.desktop",
             "cinnamon-settings.desktop",
             "org.x.superlight.desktop"
         ]

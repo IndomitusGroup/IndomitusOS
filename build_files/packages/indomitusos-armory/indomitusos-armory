@@ -498,11 +498,70 @@ class Pictures:
 # ---------------------------------------------------------------------------
 # The window
 # ---------------------------------------------------------------------------
+class RememberSize:
+    """Opens a window the size it was left at, and maximized if it was. Noted a
+    moment after each change, so that logging out doesn't lose it."""
+    FILE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                        "indomitusos", "armory-window.json")
+
+    def __init__(self, window, width, height):
+        self.window, self.timer, self.known = window, 0, {}
+        try:
+            with open(self.FILE, encoding="utf-8") as f:
+                found = json.load(f)
+            self.known = {"width": int(found["width"]), "height": int(found["height"]), "maximized": found["maximized"] is True}
+            width, height = max(self.known["width"], 300), max(self.known["height"], 200)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        # The screen may be a smaller one than last time.
+        display = window.get_display()
+        areas = [display.get_monitor(n).get_workarea() for n in range(display.get_n_monitors())]
+        areas = [a for a in areas if a.width > 0 and a.height > 0]
+        if areas:
+            width, height = min(width, max(a.width for a in areas)), min(height, max(a.height for a in areas))
+        window.set_default_size(width, height)
+        if self.known.get("maximized"):
+            window.maximize()
+        window.connect("configure-event", self.changed)
+        window.connect("window-state-event", self.changed)
+        window.connect("delete-event", lambda *_a: self.save())
+        window.connect("destroy", lambda _w: self.timer and GLib.source_remove(self.timer))
+
+    def changed(self, *_args):
+        if self.timer:
+            GLib.source_remove(self.timer)
+        self.timer = GLib.timeout_add(500, self.save)
+        return False
+
+    def save(self):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        shown = self.window.get_window()
+        if not shown or not self.window.get_visible():
+            return False
+        state, kinds = shown.get_state(), Gdk.WindowState
+        now = dict(self.known, maximized=bool(state & kinds.MAXIMIZED))
+        if not state & (kinds.MAXIMIZED | kinds.FULLSCREEN | kinds.TILED | kinds.LEFT_TILED | kinds.RIGHT_TILED
+                        | kinds.TOP_TILED | kinds.BOTTOM_TILED) or "width" not in now:
+            now["width"], now["height"] = self.window.get_size()
+        if now != self.known:
+            self.known = now
+            try:
+                os.makedirs(os.path.dirname(self.FILE), exist_ok=True)
+                with open(self.FILE + ".new", "w", encoding="utf-8") as f:
+                    json.dump(now, f)
+                os.replace(self.FILE + ".new", self.FILE)
+            except OSError as e:
+                print(f"Couldn't note the window's size: {e}", file=sys.stderr)
+        return False
+
+
 class Window(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title=_("Armory"))
         self.set_icon_name(APP_ID)
-        self.set_default_size(1080, 740)
+        self.size = RememberSize(self, 1080, 740)
         self.catalog = self.installed = None
         self.jobs = Jobs(self.job_changed)
         self.pictures = Pictures()
@@ -573,6 +632,7 @@ class Window(Gtk.ApplicationWindow):
         self.add(body)
         self.connect("delete-event", self.on_close)
         self.connect("key-press-event", self.on_key)
+        self.search.grab_focus()
         self.in_background(self.load, self.loaded)
 
     @staticmethod
@@ -623,8 +683,6 @@ class Window(Gtk.ApplicationWindow):
             self.open_wanted()
         if self.search.get_text().strip():
             self.search_now()
-        else:
-            self.side.get_children()[0].grab_focus()   # typing still searches; see on_key
         if "flathub" not in remotes and not getattr(self, "asked", False):
             # Flatpak hasn't fetched its list yet (a new system, or offline).
             self.asked = True
@@ -1492,6 +1550,8 @@ class App(Gtk.Application):
         if not window:
             window = Window(self)
             window.show_all()
+        elif not window.get_visible():      # closed while something was being installed
+            window.search.grab_focus()
         window.present()
         return window
 
