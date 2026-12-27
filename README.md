@@ -11,7 +11,7 @@ This repository builds the image. It started from Universal Blue's [image-templa
 | Base | Fedora's own bare bootable image, `quay.io/fedora/fedora-bootc:45`, which Fedora rebuilds daily. `build_files/scripts/base.sh` adds what a desktop needs under it: the newest packages and kernel, hardware support and firmware, networking, sound, printing, Flatpak, containers, and video and audio codecs from [negativo17](https://negativo17.org/). It checks that all of it is there and stops the build if something is missing |
 | Desktop | Cinnamon 6.8, Wayland session by default, X11 session still available |
 | Login | LightDM with slick-greeter, the same login screen Linux Mint uses, and Mint's Login Window settings app (lightdm-settings) |
-| Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Fifteen wallpapers, nine with the IndomitusOS shield and six with Indomitus Group's winged guardian (`system_files/usr/share/backgrounds/indomitusos/`, IndomitusOS 1 by default, also on the login screen), replace Fedora's. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Pinned to the dock for new users: Firefox, indiMailbox, Files, LibreOffice Writer and Calc, Document Viewer, Pix, indiEdit, Velocitty, Armory, Guardroom, System Settings and System Monitor; the ones installed on first boot appear as they arrive (`build_files/scripts/dock-defaults.py`). Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it. The boot and shutdown screen and any program that shows the system's logo get IndomitusOS's, from the `indomitusos-logos` package; Fedora's logo package isn't in the image (its logos are a trademark). |
+| Look | Linux Mint's Mint-Y theme, dark with the teal accent (Mint-Y-Dark-Teal), Mint-Y-Cyan icons and the Bibata Modern Classic cursor, on the desktop and the login screen. Fifteen wallpapers, nine with the IndomitusOS shield and six with Indomitus Group's winged guardian (`system_files/usr/share/backgrounds/indomitusos/`, IndomitusOS 1 by default, also on the login screen), replace Fedora's. Two panels: a top bar (menu with the IndomitusOS shield, clock in the middle, status icons) and a bottom dock with the window list that hides when a window needs the space. Pinned to the dock for new users: Firefox, indiMailbox, Files, LibreOffice Writer and Calc, Document Viewer, Pix, indiEdit, Velocitty, Armory, Guardroom, System Settings and System Monitor; the ones installed on first boot appear as they arrive (`build_files/scripts/dock-defaults.py`). Settings are defaults in `system_files/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override`; per-applet defaults for new users are in `system_files/etc/skel/.config/cinnamon/spices/`. Users can change all of it. The boot and shutdown screen and any program that shows the system's logo get IndomitusOS's, from the `indomitusos-logos` package; Fedora's logo package isn't in the image (its logos are a trademark). Flatpak apps get the same GTK 3 themes (`build_files/scripts/flatpak-themes.sh`); apps made with libadwaita keep their own look and take only light or dark and the accent color |
 | Classic look | Indomitus Classic, an optional 1990s-style look: a switch in Welcome (First steps), or `indomitus-classic on` and `off`. It also moves the close button to the left, keeps scroll bars visible and switches to light mode, and puts everything back when turned off. The theme alone is in System Settings > Themes. GTK 3 Flatpaks follow it; newer GNOME apps and the login screen keep their own look. Source and how to change it: `build_files/packages/indomitus-classic-theme/` |
 | Welcome | IndomitusOS Welcome opens at login until turned off: checks updates, the firewall, Secure Boot, graphics and the fingerprint reader; one-click installs of the indiSuite apps and recommended apps from Flathub; help links. Source in `build_files/packages/indomitusos-welcome/`; the app lists are in its `apps.json` |
 | Passwords | Kept in the oo7 keyring, which your login password unlocks. Passwords and Keys (Seahorse) shows what's stored |
@@ -104,7 +104,11 @@ Nothing is scanned in the background. `clamscan FILE` scans a file in a terminal
 
 Errors are in `journalctl -t indomitusos-scan`. If you install and start ClamAV's own service (`clamd@scan`), it takes over the address.
 
-### Fingerprint reader (Dell laptops)
+### Fingerprint readers
+
+Add fingers in **Fingerprints** (Mint's Fingwit), in the menu and in System Settings. It can also switch fingerprints off. After that, a finger unlocks the lock screen and answers `sudo` and other questions for the password. As on Linux Mint, the lock screen offers the password after one try or 15 seconds, and the login screen always asks for the password, because that also unlocks the saved ones. `build_files/variants/dell.sh` sets this up, for every computer, in an authselect profile called `indomitusos`.
+
+In the terminal:
 
 ```bash
 fprintd-enroll                     # enroll a finger
@@ -176,11 +180,11 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | python3-caldav | 1.6.0 | CalDAV library Calendar needs; not in Fedora 45. Held at 1.x, the series Mint ships, because Calendar uses an API that 2.x deprecates |
 | python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
 | python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
-| indomitusos-welcome | 1.6.4 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
+| indomitusos-welcome | 1.6.5 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | hardened_malloc | git d84693b | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
 | indomitusos-hardening | 1.1.0 | IndomitusOS security settings and the `indomitusos-security` command |
 | indomitusos-updates | 1.3.0 | Update checks, the update icon, notifications and optional automatic downloads |
-| indomitusos-boxes | 1.7.0 | App boxes and the App Boxes app |
+| indomitusos-boxes | 1.7.1 | App boxes and the App Boxes app |
 | indomitusos-file-dialogs | 1.0.0 | Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked |
 | indomitusos-armory | 0.5.1 | Armory, the app store |
 | indomitusos-guardroom | 1.3.1 | Guardroom, the security overview |
@@ -191,6 +195,7 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | bulky | 4.6 | Mint's file renamer; not in Fedora 45 |
 | thingy | 1.2.10 | Mint's document library; not in Fedora 45 |
 | sticky | 1.36 | Mint's sticky notes; not in Fedora 45 |
+| fingwit | 1.1.4 | Mint's Fingerprints, changed to use Fedora's authselect (`fedora-authselect.patch`) and without its PAM module; not in Fedora 45 |
 | xepub | 1.0.9 | XApp e-book reader; not in Fedora 45 |
 | superlight | 1.0.11 | XApp system monitor; not in Fedora 45 |
 | unfold | 1.0.8 | XApp archive manager (uses Fedora's 7zip, and bsdtar for rar through `unfold-rar.patch`, since Fedora's 7zip leaves rar out); not in Fedora 45 |
@@ -267,7 +272,7 @@ It replaced ufw and Gufw in December 2026: Fedora's ufw dates from 2016, needed 
 | Part | Size | Notes |
 |---|---|---|
 | Root filesystem | Rest of the disk | ext4, not btrfs. Set in `system_files/usr/lib/bootc/install/50-indomitusos.toml`, which disk images and `bootc install` read; the installer has its own (see below). System rollback doesn't depend on btrfs: bootc keeps the previous version and offers it in the boot menu. |
-| `/boot` | 2 GiB | Fedora's default since Fedora 43, pinned in `disk_config/disk.toml` for disk images. IndomitusOS keeps only the current and previous system versions (plus a downloaded update, if one is waiting), so this is several times what it uses. |
+| `/boot` | 3 GiB | Fedora's 2 GiB is made for ordinary systems. IndomitusOS keeps about 400 MB here for each version: the current and the previous one, plus a downloaded update if one is waiting. This leaves room for a few pinned versions, and it can't be made larger later. Set in `live/build.sh` for the installer and `disk_config/disk.toml` for disk images. Installs from before December 27, 2026 have 2 GiB, which is enough for normal use. |
 | Swap | zram + 4 GiB file | No swap partition. zram (compressed swap in RAM, Fedora's default) is used first; `/var/swap/swapfile` is created on first boot as overflow, if the disk has room. On btrfs it gets its own subvolume. Change `SIZE_GIB` in `system_files/usr/libexec/indomitusos-swapfile` for a different size. |
 
 The installer doesn't read that bootc setting, and Fedora's default for it is btrfs. `live/files/etc/anaconda/profile.d/indomitusos.conf` makes it use ext4, with one big root filesystem and no separate `/home`. ISOs made before 25 December 2026 install btrfs, which works but keeps btrfs until the computer is reinstalled. To check: `findmnt -no FSTYPE /sysroot`.

@@ -2,7 +2,7 @@
 # this folder (no download), so it builds from the files next to this spec.
 
 Name:           indomitusos-welcome
-Version:        1.6.4
+Version:        1.6.5
 Release:        1.indomitusos%{?dist}
 Summary:        First steps, apps and help for IndomitusOS
 License:        GPL-3.0-or-later
@@ -66,6 +66,10 @@ desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-welco
 %{_datadir}/icons/hicolor/128x128/apps/indomitusos-welcome.png
 
 %changelog
+* Sun Dec 27 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.5-1.indomitusos
+- The fingerprint reader's row opens Fingerprints. It said Users and Groups,
+  which has nothing for fingerprints on Cinnamon
+
 * Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.4-1.indomitusos
 - Apps that get installed while the window is open, as on the first boot, no
   longer keep saying Install

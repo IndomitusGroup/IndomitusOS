@@ -1,0 +1,46 @@
+Use Fedora's way of switching fingerprints on and off (authselect) instead of
+Debian's (pam-auth-update), and find the license where Fedora keeps it.
+
+Upstream also has a PAM module, which decides when to ask for a fingerprint.
+It isn't used here: see build_files/variants/dell.sh.
+
+--- a/fingwit
++++ b/fingwit
+@@ -133,7 +133,7 @@
+         dlg.set_program_name("Fingwit")
+         dlg.set_comments(_("Fingerprint configuration tool"))
+         try:
+-            h = open('/usr/share/common-licenses/GPL', encoding="utf-8")
++            h = open('/usr/share/licenses/fingwit/LICENSE', encoding="utf-8")
+             s = h.readlines()
+             gpl = ""
+             for line in s:
+@@ -158,14 +158,14 @@
+ 
+     def enable_fprintd(self, widget=None):
+         try:
+-            subprocess.check_output(["pkexec", "pam-auth-update", "--package", "--enable", "fingwit"])
++            subprocess.check_output(["pkexec", "authselect", "enable-feature", "with-fingerprint"])
+         except:
+             pass
+         self.detect()
+ 
+     def disable_fprintd(self, widget=None):
+         try:
+-            subprocess.check_output(["pkexec", "pam-auth-update", "--package", "--disable", "fingwit"])
++            subprocess.check_output(["pkexec", "authselect", "disable-feature", "with-fingerprint"])
+         except:
+             pass
+         self.detect()
+@@ -384,9 +384,9 @@
+ 
+     def check_pam_fprintd_enabled(self):
+         try:
+-            with open('/etc/pam.d/common-auth', 'r') as f:
++            with open('/etc/pam.d/system-auth', 'r') as f:
+                 content = f.read()
+-                if 'pam_fingwit.so' in content:
++                if 'pam_fprintd.so' in content:
+                     return True
+         except Exception as e:
+             print(e)

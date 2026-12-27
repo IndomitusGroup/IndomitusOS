@@ -3,7 +3,7 @@
 # to this spec.
 
 Name:           indomitusos-boxes
-Version:        1.7.0
+Version:        1.7.1
 Release:        1.indomitusos%{?dist}
 Summary:        Install .deb and .rpm packages and development tools in app boxes
 License:        GPL-3.0-or-later
@@ -108,6 +108,9 @@ python3 -B %{SOURCE20}
 %{_userunitdir}/indomitusos-boxes-tidy.service
 
 %changelog
+* Sun Dec 27 2026 IndomitusOS <hello@indomitusgroup.com> - 1.7.1-1.indomitusos
+- npm in the Development box no longer asks to be updated; the box does that
+
 * Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.7.0-1.indomitusos
 - A rebuild that can't put everything back changes nothing, and asks whether to
   go on without it

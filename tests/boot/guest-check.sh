@@ -285,7 +285,7 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
     BROKEN=()
     TRIED=0
     for app in pix xed xreader xviewer nemo velocitty superlight clockenstein-calendar bulky \
-            sticky thingy unfold xepub webapp-manager clockenstein-clocks cinnamon-settings \
+            sticky thingy fingwit unfold xepub webapp-manager clockenstein-clocks cinnamon-settings \
             indomitusos-welcome indomitusos-armory indomitusos-app-boxes indomitusos-guardroom; do
         if ! command -v "${app}" >/dev/null; then BROKEN+=("${app} (not installed)"); continue; fi
         TRIED=$((TRIED + 1))
@@ -502,7 +502,7 @@ sys.exit(os.waitstatus_to_exitcode(pty.spawn(["bash", "-ic", "figlet -v"])))' < 
     FF="$(timeout 60 runuser -u tester -- env HOME="$(getent passwd tester | cut -d: -f6)" \
         XDG_RUNTIME_DIR="/run/user/${uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus" \
         flatpak run --command=sh org.mozilla.firefox -c \
-        'grep -c DisableTelemetry /app/etc/firefox/policies/policies.json; ls /usr/share/runtime/share/themes' 2>&1 </dev/null)"
+        'grep -c DisableTelemetry /app/etc/firefox/policies/policies.json; cd /usr/share/runtime/share/themes; ls; for t in Mint-Y*; do head -c 1 $t/gtk-3.0/gtk.css >/dev/null && ls $t/gtk-3.0/assets/*.png >/dev/null && ! find $t -xtype l | grep . && echo "complete $t"; done' 2>&1 </dev/null)"
     if grep -qx 1 <<< "${FF}"; then
         pass "Firefox installed on first boot, with IndomitusOS's privacy settings"
     else
@@ -512,6 +512,41 @@ sys.exit(os.waitstatus_to_exitcode(pty.spawn(["bash", "-ic", "figlet -v"])))' < 
         pass "Flatpak apps can use the Indomitus Classic theme"
     else
         warn "Flatpak apps can't see the Indomitus Classic theme"
+    fi
+    TOLD="$(timeout 30 runuser -u tester -- env -i "${SESSION[@]}" gdbus call --session \
+        --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop \
+        --method org.freedesktop.portal.Settings.ReadOne org.gnome.desktop.interface gtk-theme 2>&1 </dev/null)"
+    MINT="$(grep -c '^complete Mint-Y' <<< "${FF}")"
+    if grep -qx 'complete Mint-Y-Dark-Teal' <<< "${FF}" && (( MINT >= 20 )) && [[ "${TOLD}" == *Mint-Y-Dark-Teal* ]]; then
+        pass "Flatpak apps get the desktop's theme and accent color (${MINT} Mint-Y themes)"
+    else
+        warn "Flatpak apps don't get the desktop's theme: ${MINT} complete Mint-Y themes, and apps are told ${TOLD}"
+    fi
+    # The Themes window leaves out colors whose themes aren't installed.
+    COLORS="$(python3 - 2>&1 <<'PY'
+import json, os
+share = "/usr/share"
+missing, colors, used = set(), 0, []
+with open(f"{share}/cinnamon/styles.d/90_indomitusos.styles") as f:
+    styles = json.load(f)["styles"]
+for style in styles:
+    for mode in ("mixed", "dark", "light"):
+        for v in style.get(mode, []):
+            gtk, icons, desktop = (v.get(k, v.get("themes")) for k in ("gtk", "icons", "cinnamon"))
+            colors += 1
+            for path in (f"themes/{gtk}/gtk-3.0", f"icons/{icons}/index.theme",
+                         f"themes/{desktop}/cinnamon", f"icons/{v['cursor']}/cursors"):
+                if not os.path.exists(f"{share}/{path}"):
+                    missing.add(path)
+            if (gtk, icons, desktop) == ("Mint-Y-Dark-Teal", "Mint-Y-Cyan", "Mint-Y-Dark-Teal"):
+                used.append(v["name"])
+print("missing " + " ".join(sorted(missing)) if missing else "complete", colors, *used)
+PY
+)"
+    if [[ "${COLORS}" == "complete "*" cyan" ]]; then
+        pass "every color in the Themes window is installed"
+    else
+        warn "the Themes window won't show every color: ${COLORS}"
     fi
     # So is indiEdit, from our own repository. The command in /usr/bin opens it.
     for _ in $(seq 60); do
@@ -552,6 +587,14 @@ else
     warn "couldn't create a test user, so the desktop wasn't checked"
 fi
 
+LOGIN=/usr/lib/pam.d/lightdm
+[[ -e /etc/pam.d/lightdm ]] && LOGIN=/etc/pam.d/lightdm
+if authselect check >/dev/null 2>&1 && grep -q 'pam_fprintd.so max-tries=1 timeout=15' /etc/pam.d/system-auth \
+        && ! grep -q pam_fprintd /etc/pam.d/password-auth && grep -Eq '^auth.*password-auth' "${LOGIN}"; then
+    pass "fingerprints work for the lock screen and sudo, and the login screen asks for the password"
+else
+    fail "signing in with fingerprints isn't set up right: $(authselect current 2>&1 | tr '\n' ' ')"
+fi
 if compgen -G '/usr/lib64/libfprint-2/tod-1/*cv3plus*.so*' >/dev/null \
         && compgen -G '/usr/share/indomitusos/fprint-fw/.broadcomCv3plusFW/*.bin' >/dev/null; then
     pass "the Dell fingerprint driver and its firmware are included"

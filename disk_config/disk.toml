@@ -2,10 +2,11 @@
 mountpoint = "/"
 minsize = "20 GiB"
 
-# Fedora's default since Fedora 43; pinned here so it can't shrink.
+# As the installer does (see live/build.sh). Each installed version keeps about
+# 400 MB here, and there can be three of them during an update.
 [[customizations.filesystem]]
 mountpoint = "/boot"
-minsize = "2 GiB"
+minsize = "3 GiB"
 
 # For a local test VM (just build-qcow2), Cinnamon needs a user account to
 # log in with. Uncomment and fill in locally; don't commit a real password.

@@ -614,7 +614,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
 
         if has_usb_device(*DELL_FPRINT_USB):
             lb.add(Row("fingerprint-symbolic", _("Fingerprint reader"),
-                       _("Supported. Add your fingerprint in Users and Groups.")))
+                       _("Supported. Add a finger to unlock the screen with it, and to use it instead of your password."),
+                       _("Open"), lambda _row: self.launch(["fingwit"])))
 
         lb.add(Row("com.indomitusgroup.AppBoxes", _("App boxes"),
                    _("Where apps from .deb and .rpm packages run. Update them, or repair one that stopped working."),

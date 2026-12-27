@@ -158,11 +158,35 @@ if (( ${#dropins[@]} > 0 )); then
     install -m0644 "${dropins[@]}" /usr/lib/systemd/system/fprintd.service.d/
 fi
 
-# Allow fingerprint login and sudo, as Fedora does by default. Without a
-# reader or an enrolled finger it's skipped. If this can't run during the
-# build, run it once on the installed system instead.
-authselect enable-feature with-fingerprint || \
-    echo "NOTE: run 'sudo authselect enable-feature with-fingerprint' after install"
+# Signing in with a fingerprint, on any computer with a reader. Without one, or
+# without a finger added in Fingerprints (Fingwit), it's skipped.
+#
+# Fedora's settings allow three tries of 30 seconds each. Cinnamon's lock screen
+# hides the password box for as long, so do as Linux Mint does: one try, for 15
+# seconds. Fedora's settings can't be changed in place, so make a copy with that
+# difference. It's made again for each image, from Fedora's settings of the day.
+PROFILE=/usr/share/authselect/vendor/indomitusos
+read -ra current < <(authselect current --raw)      # the profile, and what's on in it
+[[ "${current[0]}" == local ]]
+authselect create-profile indomitusos --vendor --base-on=local
+sed -Ei '/pam_fprintd\.so/s/pam_fprintd\.so[[:space:]]*/pam_fprintd.so max-tries=1 timeout=15 /' "${PROFILE}/system-auth"
+grep -Eq '^auth[[:space:]]+sufficient[[:space:]]+pam_fprintd\.so max-tries=1 timeout=15 ' "${PROFILE}/system-auth"
+sed -i '1s/.*/IndomitusOS: local users only/' "${PROFILE}/README"
+authselect select indomitusos "${current[@]:1}" --force
+authselect enable-feature with-fingerprint
+authselect check
+grep -Eq '^auth[[:space:]]+sufficient[[:space:]]+pam_fprintd\.so max-tries=1 timeout=15$' /etc/authselect/system-auth
+
+# The login screen asks for the password, also as Linux Mint does: saved
+# passwords are locked with it, and after a fingerprint, the first app that
+# needs one would ask for the password anyway. Fingerprints are for the lock
+# screen, sudo and other questions for the password. (password-auth is the same
+# as system-auth, without fingerprints.)
+LOGIN=/etc/pam.d/lightdm       # counts before the one in /usr/lib
+[[ -e "${LOGIN}" ]] || LOGIN=/usr/lib/pam.d/lightdm
+sed -Ei '/^-?auth[[:space:]]/s/([[:space:]])system-auth([[:space:]]|$)/\1password-auth\2/' "${LOGIN}"
+grep -Eq '^auth[[:space:]]+(substack|include)[[:space:]]+password-auth' "${LOGIN}"
+if grep -E '^-?auth[[:space:]].*(system-auth|pam_fprintd)' "${LOGIN}"; then exit 1; fi
 
 # ---------------------------------------------------------------------------
 # Wi-Fi and Bluetooth: Intel BE200

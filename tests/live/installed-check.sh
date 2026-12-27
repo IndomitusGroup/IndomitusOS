@@ -20,7 +20,12 @@ fi
 check "the filesystem is ext4" "the filesystem is $(findmnt -no FSTYPE /sysroot), not ext4" \
     test "$(findmnt -no FSTYPE /sysroot)" = ext4
 BOOT="$(( $(lsblk -bno SIZE "$(findmnt -no SOURCE /boot)" | head -n 1) / 1048576 ))"
-if (( BOOT >= 1900 && BOOT <= 3200 )); then pass "/boot has ${BOOT} MB"; else warn "/boot has ${BOOT} MB"; fi
+USED="$(df --output=used -m /boot | tail -n 1 | tr -d ' ')"
+if (( BOOT >= 2900 && BOOT <= 3300 )); then
+    pass "/boot has ${BOOT} MB, of which this version uses ${USED}"
+else
+    fail "/boot has ${BOOT} MB, not 3 GB"
+fi
 check "SELinux is enforcing" "SELinux isn't enforcing" test "$(getenforce)" = Enforcing
 check "the computer is called indomitusos" "the computer is called $(hostname)" test "$(hostname)" = indomitusos
 check "the user account is there and may administer" "the user account isn't set up right: $(id tester 2>&1)" \

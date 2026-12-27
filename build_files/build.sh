@@ -144,7 +144,7 @@ shopt -u nullglob
 test ${#LOCAL_RPMS[@]} -gt 0
 dnf5 -y install "${LOCAL_RPMS[@]}"
 rpm -q xviewer pix clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme \
-    webapp-manager bulky thingy sticky xepub superlight unfold indomitusos-backgrounds \
+    webapp-manager bulky thingy sticky fingwit xepub superlight unfold indomitusos-backgrounds \
     hardened_malloc indomitusos-hardening indomitusos-updates indomitusos-boxes indomitusos-armory indomitus-classic-theme \
     indomitusos-logos indomitusos-guardroom indomitusos-file-dialogs
 # indomitusos-logos took its place, so nothing shows Fedora's logo any more.
@@ -652,6 +652,9 @@ if [[ -n "$(find /usr/share/themes /usr/share/icons -type l \
     echo "Some theme or icon links still lead to a fixed path" >&2
     exit 1
 fi
+# Flatpak apps can't see the themes at all by themselves.
+/ctx/scripts/flatpak-themes.sh
+grep -q 'Gtk3theme.Mint-Y-Dark-Teal/' /usr/lib/tmpfiles.d/indomitusos-flatpak-themes.conf
 
 # Compile GSettings schemas so IndomitusOS's defaults
 # (/usr/share/glib-2.0/schemas/zz-indomitusos.gschema.override) take effect.

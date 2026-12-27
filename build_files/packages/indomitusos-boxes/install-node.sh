@@ -26,6 +26,13 @@ if [ "${1:-}" = --check ]; then
     if [ "${current}" = "${new}" ]; then echo 0; else echo 1; fi
     exit 0
 fi
+# npm comes with Node.js and is updated with it. Without this it keeps asking
+# people to update it with a command that has no permission to.
+NPMRC="${NPMRC:-/usr/local/etc/npmrc}"
+if ! grep -qs '^update-notifier' "${NPMRC}"; then
+    mkdir -p "$(dirname "${NPMRC}")"
+    echo 'update-notifier=false' >> "${NPMRC}"
+fi
 if [ "${current}" = "${new}" ]; then
     echo "Node.js ${new} is up to date."
     exit 0

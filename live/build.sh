@@ -46,6 +46,23 @@ gtk-update-icon-cache -q -f /usr/share/icons/hicolor || true
   grep -qx "os_id = ${ID}" /etc/anaconda/profile.d/indomitusos.conf
   grep -qx "variant_id = ${VARIANT_ID}" /etc/anaconda/profile.d/indomitusos.conf )
 
+# Fedora's 2 GiB for /boot, which has no setting, is made for ordinary systems.
+# Each version of this one keeps about 400 MB there; there can be three of them
+# during an update, and more if someone pins some. It can't grow later.
+PLATFORM="$(find /usr/lib64/python3.* /usr/lib/python3.* -path '*/pyanaconda/modules/storage/platform.py' 2>/dev/null | head -n 1)"
+python3 - "${PLATFORM}" <<'PYEOF'
+import re
+import sys
+path = sys.argv[1]
+text = open(path).read()
+# The one that computers with BIOS and UEFI use; other platforms have their own
+text, count = re.subn(r'(\nclass Platform\b(?:(?!\nclass ).)*?mountpoint="/boot",\s*size=Size\(")2 ?GiB("\))',
+                      r"\g<1>3GiB\2", text, count=1, flags=re.S)
+if count != 1:
+    sys.exit("The installer's size for /boot isn't where it was: see live/build.sh")
+open(path, "w").write(text)
+PYEOF
+
 # --- The live session -------------------------------------------------------
 # The dock starts with the installer and the Firefox that's here.
 PINS=/etc/skel/.config/cinnamon/spices/grouped-window-list@cinnamon.org/2.json
