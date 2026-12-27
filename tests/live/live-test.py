@@ -27,7 +27,10 @@ boot_test = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(boot_test)
 
 UNIT = "indomitus-live-test.service"
-PASSPHRASE = "indomitustest"
+# The test installs with a German keyboard, where these two are swapped. Typing
+# the passphrase shows if the question for it uses the layout that was chosen.
+PASSPHRASE = "indomituszy"
+GERMAN = {"z": "y", "y": "z"}
 OVMF = "/usr/share/OVMF/"
 FIRMWARE = {"uefi": (OVMF + "OVMF_CODE_4M.fd", OVMF + "OVMF_VARS_4M.fd"),
             "secure": (OVMF + "OVMF_CODE_4M.ms.fd", OVMF + "OVMF_VARS_4M.ms.fd")}
@@ -50,8 +53,6 @@ ExecStart=/bin/bash -c "mkdir -p /run/live-test; echo {files} | base64 -d | tar 
 """
     wanted = [(f"systemd.extra-unit.{UNIT}", unit),
               ("systemd.unit-dropin.graphical.target~live-test", f"[Unit]\nWants={UNIT}\n")]
-    if script == "installed-check.sh":
-        wanted.append(("cryptsetup.passphrase", PASSPHRASE))
     options = []
     for name, text in wanted:
         path = os.path.join(folder, f".credential-{len(options)}")
@@ -106,11 +107,12 @@ def run(name, out, firmware, drives, script, mode, digest, minutes):
                     stopped = "the live system didn't start"
                 if stopped:
                     break
-                # The disk's passphrase comes as a credential. If it's asked
-                # for after all, type it, as a person would.
-                if script == "installed-check.sh" and not heard and waited > 75 * (typed + 1) and typed < 4:
+                # Type the disk's passphrase, as a person would. If that doesn't
+                # work, try it as if the keyboard were an American one.
+                if script == "installed-check.sh" and not heard and waited > 50 * (typed + 1) and typed < 6:
+                    layout = {} if typed % 2 else GERMAN
                     monitor.screenshot(os.path.join(folder, f"passphrase-{typed}.png"))
-                    for key in [*PASSPHRASE, "ret"]:
+                    for key in [*(layout.get(letter, letter) for letter in PASSPHRASE), "ret"]:
                         monitor.command("send-key", keys=[{"type": "qcode", "data": key}])
                         time.sleep(0.2)
                     typed += 1
@@ -120,6 +122,10 @@ def run(name, out, firmware, drives, script, mode, digest, minutes):
             if not partial.endswith("\n"):
                 continue
             line, partial = partial.rstrip("\r\n"), ""
+            if typed and not heard:
+                results.append(("PASS", "the disk's passphrase is typed with the chosen keyboard layout") if typed % 2
+                               else ("WARN", "the question for the disk's passphrase uses the American keyboard layout"))
+                print(*results[-1], flush=True)
             heard = True
             kind, _, text = line.partition(" ")
             if kind == "J":

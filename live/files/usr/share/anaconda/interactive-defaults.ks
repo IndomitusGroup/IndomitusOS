@@ -6,6 +6,11 @@
 # it already has, and its first update only downloads what's new.
 bootc --source-imgref=containers-storage:ghcr.io/indomitusgroup/indomitusos:latest --target-imgref=ghcr.io/indomitusgroup/indomitusos:latest
 
+# The picture while starting, which is also where the disk's passphrase is asked
+# for. The installer adds these if it finds Plymouth on the new system, but for
+# this kind of system it looks before there's anything on it.
+bootloader --append="rhgb quiet"
+
 # The computer's name. It can be changed on the last page before installing.
 network --hostname=indomitusos
 # Without this, the installer opens SSH in the firewall of every computer it

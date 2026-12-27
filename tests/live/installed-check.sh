@@ -25,11 +25,9 @@ check "SELinux is enforcing" "SELinux isn't enforcing" test "$(getenforce)" = En
 check "the computer is called indomitusos" "the computer is called $(hostname)" test "$(hostname)" = indomitusos
 check "the user account is there and may administer" "the user account isn't set up right: $(id tester 2>&1)" \
     bash -c 'id -nG tester | grep -qw wheel'
-if grep -qw 'vconsole.keymap=de' /proc/cmdline; then
-    pass "the passphrase is asked for with the chosen keyboard layout"
-else
-    warn "the question for the passphrase doesn't get the chosen keyboard layout"
-fi
+grep -qw 'vconsole.keymap=de' /proc/cmdline || warn "the question for the passphrase isn't told the chosen keyboard layout"
+check "there's a picture while starting, instead of messages" "messages are shown while starting, instead of a picture" \
+    bash -c 'grep -qw rhgb /proc/cmdline && grep -qw quiet /proc/cmdline'
 
 # Updates: signed ones only, and what's installed isn't offered again
 if grep -qx 'container-image-reference=ostree-image-signed:docker://ghcr.io/indomitusgroup/indomitusos:latest' \
