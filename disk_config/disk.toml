@@ -6,7 +6,7 @@ minsize = "20 GiB"
 # 400 MB here, and there can be three of them during an update.
 [[customizations.filesystem]]
 mountpoint = "/boot"
-minsize = "3 GiB"
+minsize = "5 GiB"
 
 # For a local test VM (just build-qcow2), Cinnamon needs a user account to
 # log in with. Uncomment and fill in locally; don't commit a real password.
