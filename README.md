@@ -106,7 +106,7 @@ Errors are in `journalctl -t indomitusos-scan`. If you install and start ClamAV'
 
 ### Fingerprint readers
 
-Add fingers in **Fingerprints** (Mint's Fingwit), in the menu and in System Settings. It can also switch fingerprints off. After that, a finger unlocks the lock screen and answers `sudo` and other questions for the password. As on Linux Mint, the lock screen offers the password after one try or 15 seconds, and the login screen always asks for the password, because that also unlocks the saved ones. `build_files/variants/dell.sh` sets this up, for every computer, in an authselect profile called `indomitusos`.
+Add fingers in **Fingerprints** (Mint's Fingwit), in the menu and in System Settings. It can also switch fingerprints off. After that, a finger unlocks the lock screen and answers `sudo` and other questions for the password. As on Linux Mint, the lock screen offers the password after one try or 15 seconds, and the login screen always asks for the password first after a start or restart. Once you've signed in there, it also takes a finger, until the next restart; saved passwords stay locked after that, so the first app that needs one asks for your password. `build_files/variants/dell.sh` sets this up, for every computer, in an authselect profile called `indomitusos`.
 
 In the terminal:
 

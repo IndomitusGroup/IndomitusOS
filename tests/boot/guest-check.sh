@@ -591,10 +591,68 @@ LOGIN=/usr/lib/pam.d/lightdm
 [[ -e /etc/pam.d/lightdm ]] && LOGIN=/etc/pam.d/lightdm
 if authselect check >/dev/null 2>&1 && grep -q 'pam_fprintd.so max-tries=1 timeout=15' /etc/pam.d/system-auth \
         && ! grep -q pam_fprintd /etc/pam.d/password-auth && grep -Eq '^auth.*password-auth' "${LOGIN}"; then
-    pass "fingerprints work for the lock screen and sudo, and the login screen asks for the password"
+    pass "fingerprints work for the lock screen and sudo"
 else
     fail "signing in with fingerprints isn't set up right: $(authselect current 2>&1 | tr '\n' ' ')"
 fi
+# The login screen: a password after each start, a finger too after that. Signs
+# in through its rules, before and after the person is on its list, and asks
+# SELinux whether the login screen may write that list.
+if ENTRY="$(useradd -M entrytest 2>&1 3>&- && PAM_TYPE=open_session PAM_SERVICE=lightdm PAM_USER=entrytest \
+        python3 - 2>&1 3>&- <<'PY'
+import ctypes as C, os, secrets, subprocess, sys
+LIST = "/run/indomitusos-password-logins"
+password = secrets.token_hex(12)
+subprocess.run(["chpasswd"], input=f"entrytest:{password}", text=True, check=True)
+pam, libc = C.CDLL("libpam.so.0"), C.CDLL(None)
+libc.calloc.restype = libc.strdup.restype = C.c_void_p
+class Message(C.Structure): _fields_ = [("style", C.c_int), ("text", C.c_char_p)]
+class Response(C.Structure): _fields_ = [("text", C.c_void_p), ("code", C.c_int)]
+Talk = C.CFUNCTYPE(C.c_int, C.c_int, C.POINTER(C.POINTER(Message)), C.POINTER(C.POINTER(Response)), C.c_void_p)
+class Conversation(C.Structure): _fields_ = [("talk", Talk), ("data", C.c_void_p)]
+def sign_in(answer):
+    def talk(count, messages, responses, _):
+        answers = C.cast(libc.calloc(count, C.sizeof(Response)), C.POINTER(Response))
+        for i in range(count):
+            if messages[i].contents.style in (1, 2):
+                answers[i].text = libc.strdup(answer.encode())
+        responses[0] = answers
+        return 0
+    talk = Talk(talk)
+    conversation, handle = Conversation(talk, None), C.c_void_p()
+    pam.pam_start(b"lightdm", b"entrytest", C.byref(conversation), C.byref(handle))
+    result = pam.pam_authenticate(handle, 0)
+    pam.pam_end(handle, result)
+    return result == 0
+if os.path.exists(LIST) and "entrytest" in open(LIST).read().split():
+    sys.exit("the list isn't empty after a start")
+if not sign_in(password) or sign_in("wrong"):
+    sys.exit("the first sign-in doesn't go by the password")
+subprocess.run(["/usr/libexec/indomitusos-password-login"], check=True)
+if "entrytest" not in open(LIST).read().split():
+    sys.exit("someone who signed in isn't on the list")
+if not sign_in(password) or sign_in("wrong"):
+    sys.exit("the password doesn't work any more once someone is on the list")
+selinux = C.CDLL("libselinux.so.1")
+login = b"system_u:system_r:xdm_t:s0-s0:c0.c1023"
+label = C.c_char_p()
+if selinux.security_compute_create(login, b"system_u:object_r:var_run_t:s0",
+                                   selinux.string_to_security_class(b"file"), C.byref(label)):
+    sys.exit("couldn't ask SELinux")
+for target, kind, right in ((b"system_u:object_r:var_run_t:s0", b"dir", b"add_name"), (label.value, b"file", b"create"),
+                            (label.value, b"file", b"append"), (label.value, b"file", b"read"),
+                            (b"system_u:object_r:bin_t:s0", b"file", b"execute_no_trans")):
+    if selinux.selinux_check_access(login, target, kind, right, None):
+        sys.exit(f"SELinux doesn't let the login screen {right.decode()} a {kind.decode()} ({target.decode()})")
+print("fine")
+PY
+)"; then
+    pass "the login screen wants the password after a start, and takes a finger after that"
+else
+    warn "the login screen's fingerprint rule doesn't work: $(tail -n 2 <<< "${ENTRY}" | tr '\n' ' ')"
+fi
+userdel entrytest >/dev/null 2>&1 3>&-
+sed -i '/^entrytest$/d' /run/indomitusos-password-logins 2>/dev/null
 if compgen -G '/usr/lib64/libfprint-2/tod-1/*cv3plus*.so*' >/dev/null \
         && compgen -G '/usr/share/indomitusos/fprint-fw/.broadcomCv3plusFW/*.bin' >/dev/null; then
     pass "the Dell fingerprint driver and its firmware are included"
@@ -676,9 +734,19 @@ fi
 cat /root/rpm-ostreed.conf > /etc/rpm-ostreed.conf
 rpm-ostree reload
 
-# SELinux denials on this first boot, each distinct one once.
+# SELinux denials on this first boot, each distinct one once. Two come from
+# Fedora's own rules in every build and are only in the log: bootupctl reading
+# bootc's note about the install (allowed anyway: permissive=1), and TuneD
+# labeling a file (refused; the power profiles work).
+KNOWN='for comm="bootupctl" .*\.bootc-aleph\.json" .*:bootupd_t:.* permissive=1$'
+KNOWN+='|\{ mac_admin \} for comm="chcon" .*:tuned_t:.*:tuned_t:'
 while read -r count line; do
-    [[ -n "${line}" ]] && warn "SELinux denial (${count}x): ${line}"
+    [[ -n "${line}" ]] || continue
+    if [[ "${line}" =~ ${KNOWN} ]]; then
+        say "KNOWN SELinux denial (${count}x): ${line}"
+    else
+        warn "SELinux denial (${count}x): ${line}"
+    fi
 done < <(journalctl -b --no-pager -o cat 2>/dev/null | grep -E 'avc: +denied' \
     | sed -E 's/^.*(avc: +denied)/\1/; s/ (pid|ino)=[0-9]+//g' | sort | uniq -c)
 

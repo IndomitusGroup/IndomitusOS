@@ -177,16 +177,46 @@ authselect enable-feature with-fingerprint
 authselect check
 grep -Eq '^auth[[:space:]]+sufficient[[:space:]]+pam_fprintd\.so max-tries=1 timeout=15$' /etc/authselect/system-auth
 
-# The login screen asks for the password, also as Linux Mint does: saved
-# passwords are locked with it, and after a fingerprint, the first app that
-# needs one would ask for the password anyway. Fingerprints are for the lock
-# screen, sudo and other questions for the password. (password-auth is the same
-# as system-auth, without fingerprints.)
+# The login screen asks for the password the first time after each start, and
+# takes a finger after that, until the computer is off or restarted. Whoever
+# signs in there gets added to a list in /run, which starts out empty each time.
+# (A finger doesn't unlock the saved passwords, so the first app that needs one
+# asks. password-auth is the same as system-auth, without fingerprints.)
+LIST=/run/indomitusos-password-logins
+cat > /usr/libexec/indomitusos-password-login <<SCRIPT
+#!/bin/bash
+# Run by the login screen (/etc/pam.d/lightdm) when someone signs in: from now
+# on, their finger is enough there, until the computer restarts. See
+# build_files/variants/dell.sh in the IndomitusOS repository.
+[[ "\${PAM_TYPE}" == open_session && "\${PAM_SERVICE}" == lightdm && -n "\${PAM_USER}" ]] || exit 0
+umask 077
+grep -qxFe "\${PAM_USER}" ${LIST} 2>/dev/null || printf '%s\n' "\${PAM_USER}" >> ${LIST}
+SCRIPT
+chmod 0755 /usr/libexec/indomitusos-password-login
 LOGIN=/etc/pam.d/lightdm       # counts before the one in /usr/lib
 [[ -e "${LOGIN}" ]] || LOGIN=/usr/lib/pam.d/lightdm
-sed -Ei '/^-?auth[[:space:]]/s/([[:space:]])system-auth([[:space:]]|$)/\1password-auth\2/' "${LOGIN}"
-grep -Eq '^auth[[:space:]]+(substack|include)[[:space:]]+password-auth' "${LOGIN}"
-if grep -E '^-?auth[[:space:]].*(system-auth|pam_fprintd)' "${LOGIN}"; then exit 1; fi
+python3 - "${LOGIN}" "${LIST}" <<'PYEOF'
+import re
+import sys
+path, users = sys.argv[1:]
+text = open(path).read()
+text, count = re.subn(r"^auth[ \t]+(?:substack|include)[ \t]+system-auth[ \t]*$", f"""\
+# IndomitusOS: the password first, and a finger too once this person has signed
+# in here since the computer started. On the list, it skips two lines.
+auth        [success=2 default=ignore] pam_listfile.so item=user sense=allow file={users} onerr=fail quiet
+auth        substack      password-auth
+auth        [default=1]   pam_permit.so
+auth        substack      system-auth""", text, flags=re.M)
+if count != 1:
+    sys.exit(f"{path} asks for the password in another way: see build_files/variants/dell.sh")
+# Before pam_selinux, so that it runs with the login screen's own rights
+text, count = re.subn(r"^session[ \t]", "session     optional      pam_exec.so quiet /usr/libexec/indomitusos-password-login\n\\g<0>",
+                      text, count=1, flags=re.M)
+if count != 1:
+    sys.exit(f"{path} has no session rules")
+open(path, "w").write(text)
+PYEOF
+cat "${LOGIN}"
 
 # ---------------------------------------------------------------------------
 # Wi-Fi and Bluetooth: Intel BE200
