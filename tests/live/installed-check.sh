@@ -68,8 +68,8 @@ if [[ "$(firewall-cmd --state 2>&1)" == running && "$(firewall-cmd --get-default
 else
     fail "something is open to other computers: $(tr '\n' ' ' <<< "${ABOUT}")"
 fi
-WRONG="$(restorecon -nRv /etc /var/lib /var/home /boot 2>/dev/null | grep -c 'Would relabel')"
-(( WRONG == 0 )) || warn "${WRONG} files have the wrong SELinux label, such as: $(restorecon -nRv /etc /var/lib /var/home /boot 2>/dev/null | grep 'Would relabel' | head -n 3 | tr '\n' ' ')"
+WRONG="$(restorecon -nRv /etc /var/lib /var/home /var/roothome /boot 2>/dev/null | grep -c 'Would relabel')"
+(( WRONG == 0 )) || warn "${WRONG} files have the wrong SELinux label, such as: $(restorecon -nRv /etc /var/lib /var/home /var/roothome /boot 2>/dev/null | grep 'Would relabel' | head -n 3 | tr '\n' ' ')"
 id liveuser >/dev/null 2>&1 && fail "the live system's user is on the installed system"
 
 # Sign in and look at the desktop

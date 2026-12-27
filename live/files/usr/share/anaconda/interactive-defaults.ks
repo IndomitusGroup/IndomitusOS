@@ -55,11 +55,11 @@ done
 ostree admin --sysroot=/mnt/sysimage instutil set-kargs --merge "vconsole.keymap=$KEYMAP"
 %end
 
-# SELinux labels for the files the installer wrote, such as the keyboard layout
-# and time zone. It tries this itself, but from inside the new system, where it
-# has no effect on a live ISO.
+# SELinux labels for what the installer made: files such as the keyboard layout
+# and time zone, and the user's home folder. It tries this itself, but from
+# inside the new system, where it has no effect on a live ISO.
 %post --nochroot --interpreter=/bin/bash --log=/tmp/indomitusos-labels.log
 set -euxo pipefail
 contexts=/mnt/sysroot/etc/selinux/targeted/contexts/files/file_contexts
-setfiles -v -r /mnt/sysroot "$contexts" /mnt/sysroot/etc
+setfiles -v -r /mnt/sysroot "$contexts" /mnt/sysroot/etc /mnt/sysroot/var/home /mnt/sysroot/var/roothome
 %end
