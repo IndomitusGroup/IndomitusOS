@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Try or install IndomitusOS
+Exec=/usr/bin/indomitusos-live-greeting
+Icon=com.indomitusgroup.Installer
+NoDisplay=true

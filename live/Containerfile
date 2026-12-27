@@ -1,0 +1,10 @@
+# The live system on the installer ISO: IndomitusOS itself, plus Fedora's web
+# installer (Anaconda). It's only used while the computer runs from the ISO.
+# What gets installed is the published image, which make-iso.sh adds unchanged.
+#
+# BASE is the published image, by digest, so that both are the same version.
+ARG BASE
+FROM ${BASE}
+COPY files /tmp/live/files
+COPY build.sh /tmp/live/build.sh
+RUN bash /tmp/live/build.sh && rm -rf /tmp/live

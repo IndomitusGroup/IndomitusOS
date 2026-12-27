@@ -1,0 +1,71 @@
+#!/usr/bin/python3
+"""The first window on the live ISO: install, or look around first."""
+import os
+import subprocess
+
+import gi
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, Gtk
+
+GIB = 1024 ** 3
+ENOUGH = 3.5 * GIB      # sold as 4 GB
+
+
+def text(label, dim=False):
+    widget = Gtk.Label(label=label, wrap=True, max_width_chars=52, justify=Gtk.Justification.CENTER)
+    if dim:
+        widget.get_style_context().add_class("dim-label")
+    return widget
+
+
+class Greeting(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="IndomitusOS", resizable=False)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("com.indomitusgroup.Installer")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, border_width=32)
+        self.add(box)
+        logo = Gtk.Image.new_from_icon_name("com.indomitusgroup.Installer", Gtk.IconSize.DIALOG)
+        logo.set_pixel_size(128)
+        box.add(logo)
+        box.add(Gtk.Label(use_markup=True,
+                          label="<span size='xx-large' weight='bold'>Welcome to IndomitusOS</span>"))
+        box.add(text("Install it now, or look around first. Nothing on this computer changes "
+                     "until you choose a disk in the installer and confirm it."))
+        memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+        if memory < ENOUGH:
+            box.add(text(f"This computer has {memory / GIB:.1f} GB of memory. Installing needs "
+                         "4 GB and may not finish with less."))
+        buttons = Gtk.Box(spacing=12, homogeneous=True, margin_top=12, halign=Gtk.Align.CENTER)
+        later = Gtk.Button(label="Try It First")
+        later.connect("clicked", lambda _button: self.destroy())
+        install = Gtk.Button(label="Install IndomitusOS")
+        install.get_style_context().add_class("suggested-action")
+        install.connect("clicked", self.on_install)
+        buttons.add(later)
+        buttons.add(install)
+        box.add(buttons)
+        box.add(text("The installer is also on the desktop and in the dock.", dim=True))
+        self.connect("key-press-event", self.on_key)
+        install.grab_focus()
+
+    def on_key(self, _window, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.destroy()
+            return True
+        return False
+
+    def on_install(self, _button):
+        subprocess.Popen(["/usr/bin/liveinst"], start_new_session=True)
+        self.destroy()
+
+
+def show(app):
+    (app.get_windows() or [Greeting(app)])[0].show_all()
+
+
+app = Gtk.Application(application_id="com.indomitusgroup.LiveGreeting")
+app.connect("activate", show)
+app.run([])

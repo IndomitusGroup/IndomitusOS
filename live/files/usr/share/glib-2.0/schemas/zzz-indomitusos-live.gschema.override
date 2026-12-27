@@ -1,0 +1,13 @@
+# Only on the installer ISO: no lock (there's no password) and no suspending
+# in the middle of an installation.
+[org.cinnamon.desktop.screensaver]
+lock-enabled=false
+
+[org.cinnamon.desktop.session]
+idle-delay=uint32 0
+
+[org.cinnamon.settings-daemon.plugins.power]
+sleep-display-ac=0
+sleep-display-battery=0
+sleep-inactive-ac-timeout=0
+sleep-inactive-battery-timeout=0

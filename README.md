@@ -50,7 +50,7 @@ Hardening packages, Mint-style defaults and the `:stable` channel come in later 
 1. **Create the GitHub organization** (here, `IndomitusGroup`). If you use a different name, change it in three places, writing it in lowercase in the last two:
    - `REPO_ORGANIZATION` in `image-template.env`
    - `SIGNING_SCOPE` in `build_files/build.sh`
-   - the image address in `disk_config/iso.toml`
+   - the image address in `live/files/usr/share/anaconda/interactive-defaults.ks`
 2. **Create an empty public repository** named `IndomitusOS` in that organization. Capitalization doesn't matter here: image addresses are always lowercase.
 3. **Push these files** from inside this folder:
    ```bash
@@ -94,7 +94,9 @@ The image rebuilds every day at 10:05 UTC and on every push to `main`.
 
 ### From an installer ISO
 
-Go to **Actions → Build disk images → Run workflow**. The ISO is attached to the run as an artifact, named after the Fedora release and the day its system image was built, such as `IndomitusOS-45-20261225-x86_64.iso`, with its checksum. The installer creates the user account and turns on signature checking.
+Go to **Actions → Build disk images → Run workflow**. The ISO is attached to the run as an artifact, named after the Fedora release and the day its system image was built, such as `IndomitusOS-45-20261225-x86_64.iso`, with its checksum.
+
+It starts a live system: IndomitusOS as it is, to look around in or to install from. **Install IndomitusOS** opens Fedora's web installer, where **Use entire disk** erases the disk, other choices keep what's there, and encryption is a checkbox. It needs 4 GB of memory. The run also tests the ISO (see below); if something doesn't work, the artifact's name ends in `FAILED-ITS-TEST`.
 
 ### Virus scanning
 
@@ -256,7 +258,7 @@ Fedora's **firewalld** is on from the first boot and refuses all incoming connec
 - **In a terminal**, `firewall-cmd` works as usual, for example `sudo firewall-cmd --permanent --zone=home --add-service=syncthing` and then `sudo firewall-cmd --reload`. Guardroom shows what was opened that way too.
 - **To add a program to the page**, add it to `SERVICES` in Guardroom's `checks.py` and to the list in `build_files/scripts/firewall.sh`. If firewalld doesn't know it, add a file like `localsend.xml`.
 
-The boot test connects from a second network inside the VM, and an image where a closed port can be reached isn't published. It installs without Fedora's installer, though, which opens SSH in the firewall unless its kickstart has `firewall --use-system-defaults` (`disk_config/iso.toml`). After changing the installer, check that a fresh install says "Other devices can't reach anything on this computer" on the Firewall page.
+The boot test connects from a second network inside the VM, and an image where a closed port can be reached isn't published. It installs without Fedora's installer, though, which opens SSH in the firewall unless its kickstart has `firewall --use-system-defaults` (`live/files/usr/share/anaconda/interactive-defaults.ks`). After changing the installer, check that a fresh install says "Other devices can't reach anything on this computer" on the Firewall page.
 
 It replaced ufw and Gufw in December 2026: Fedora's ufw dates from 2016, needed several corrections and switched off one of our kernel settings.
 
@@ -268,7 +270,7 @@ It replaced ufw and Gufw in December 2026: Fedora's ufw dates from 2016, needed 
 | `/boot` | 2 GiB | Fedora's default since Fedora 43, pinned in `disk_config/disk.toml` for disk images. IndomitusOS keeps only the current and previous system versions (plus a downloaded update, if one is waiting), so this is several times what it uses. |
 | Swap | zram + 4 GiB file | No swap partition. zram (compressed swap in RAM, Fedora's default) is used first; `/var/swap/swapfile` is created on first boot as overflow, if the disk has room. On btrfs it gets its own subvolume. Change `SIZE_GIB` in `system_files/usr/libexec/indomitusos-swapfile` for a different size. |
 
-The installer doesn't read that bootc setting, and Fedora's default for it is btrfs. `branding/installer/99-indomitusos.conf`, which the build adds to the ISO, makes **Automatic** partitioning use ext4, with one big root filesystem and no separate `/home`. ISOs made before 25 December 2026 install btrfs, which works but keeps btrfs until the computer is reinstalled. To check: `findmnt -no FSTYPE /sysroot`.
+The installer doesn't read that bootc setting, and Fedora's default for it is btrfs. `live/files/etc/anaconda/profile.d/indomitusos.conf` makes it use ext4, with one big root filesystem and no separate `/home`. ISOs made before 25 December 2026 install btrfs, which works but keeps btrfs until the computer is reinstalled. To check: `findmnt -no FSTYPE /sysroot`.
 
 Hibernation isn't supported: with Secure Boot on, the kernel's lockdown mode disables it.
 
@@ -311,7 +313,7 @@ Change `FEDORA_VERSION` in the `Containerfile`, push, test the build, then let i
 2. **Phase 2:** ✅ Mint-like defaults (theme, panel, applets), ✅ an app store (Armory), ✅ welcome app, ✅ indiSuite apps as optional Flatpaks
 3. ✅ **Phase 3:** hardening (see **Security** below), update notifications with optional automatic downloads
 4. **Phase 4:** ✅ automatic boot test before publishing, daily `:testing` and weekly `:stable` tags, Nvidia image (its driver can't be in the image everyone uses)
-5. **Phase 5:** dogfooding, benchmarks against LMDE 7, public preview. For the preview: give the ISO a label of its own (the build tool labels it `Fedora-S-dvd-…`, so GNOME Boxes and virt-manager take it for Fedora) together with an IndomitusOS entry in [osinfo-db](https://gitlab.com/libosinfo/osinfo-db), which is where they get names and recommended memory from. Without the entry, a new label would make them give the VM too little memory.
+5. **Phase 5:** dogfooding, benchmarks against LMDE 7, public preview. For the preview: the ISO's label is its own now (`IndomitusOS-45`), so GNOME Boxes and virt-manager don't know it and may suggest too little memory; that needs an IndomitusOS entry in [osinfo-db](https://gitlab.com/libosinfo/osinfo-db), which is where they get names and recommended memory from. Until then, give a VM at least 4 GB by hand.
 
 ## Security
 
@@ -371,17 +373,23 @@ IndomitusOS (or `AUTO_DOWNLOAD=yes` in `/etc/indomitusos/updates.conf`) turns th
 metered connections and never restart the computer. bootc's own auto-update timer, which would
 reboot by itself, is masked.
 
-## Installer branding
+## The installer ISO
 
-The ISO's installer (Anaconda) shows IndomitusOS's shield and colors instead of Fedora's logo. After
-bootc-image-builder makes the ISO, the **Build disk images** workflow runs
-`branding/installer/brand-iso.sh`, which adds `images/product.img` (an overlay Anaconda loads at
-start-up) with the pictures in `branding/installer/pixmaps/`. It also puts the system image in the
-ISO exactly as it was published. The builder packs it again, which gives every part another checksum, so
-a new computer's first update would download the whole system. It stops if the ISO was made from another
-image. The last step in `disk_config/iso.toml` notes the installed image under the address that updates
-come from; without it, a new computer is offered the version it already has. The ISO's boot setup, including Secure
-Boot, is kept as it was. The workflow rebuilds when those files change.
+Everything about it is in `live/`:
+
+| File | What it does |
+| --- | --- |
+| `make-iso.sh` | Makes the ISO from a published image, given with its digest |
+| `Containerfile`, `build.sh`, `files/` | Turn that image into the live system: adds Fedora's web installer (Anaconda), a live user, and the window with **Try It First** and **Install IndomitusOS** |
+| `files/usr/share/anaconda/interactive-defaults.ks` | What gets installed, where updates come from, and that they have to be signed |
+| `files/etc/anaconda/profile.d/indomitusos.conf` | The installer's settings, such as ext4 |
+| `pack-iso.sh`, `grub.cfg` | The ISO's boot files and menu, for UEFI (Secure Boot too) and BIOS, from USB sticks and discs |
+
+What gets installed is the published image itself, unchanged. It's on the ISO in a read-only store of its own, so nothing that's added for the live system reaches an installed one, a new computer isn't offered the version it already has, and its first update only downloads what's new. Nearly every file is on the ISO twice that way, but takes up room once.
+
+After making the ISO, the workflow tests it in virtual machines (`tests/live/`): the live desktop and the installer's window with BIOS, then an installation on an encrypted disk with UEFI, then that disk. The screenshots and logs are in the run's `installer-test` artifact. The test answers the installer's questions from a file, so after changing something about its window, also go through it by hand.
+
+The layout of the ISO follows Fedora's own ([lorax](https://github.com/weldr/lorax)). Making a live system from a container image is an idea from [Titanoboa](https://github.com/ublue-os/titanoboa), and [Bazzite](https://github.com/ublue-os/bazzite)'s installer showed what this kind of system needs. Until December 2026, the ISO was made with bootc-image-builder, which isn't developed any more; the VM disk still is.
 
 ## Third-party Cinnamon add-ons
 

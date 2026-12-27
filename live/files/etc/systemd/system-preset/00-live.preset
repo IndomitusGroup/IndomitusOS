@@ -1,0 +1,4 @@
+# The live system starts "for the first time" every time, which is when systemd
+# goes back to the presets.
+enable var-tmp.mount
+enable var-lib-containers.mount

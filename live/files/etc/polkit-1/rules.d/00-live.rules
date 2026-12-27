@@ -1,0 +1,6 @@
+// Only on the installer ISO: the live user has no password to give.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "liveuser") {
+        return polkit.Result.YES;
+    }
+});

@@ -9,8 +9,14 @@ on:
   push:
     branches:
       - main
+    # What isn't in the image doesn't need a new one, and an update for everyone.
     paths-ignore:
       - '**/README.md'
+      - 'live/**'
+      - 'tests/live/**'
+      - 'disk_config/**'
+      - 'branding/name-disk-image.sh'
+      - '.github/workflows/build-disk.yml'
   workflow_dispatch:
     inputs:
       skip_boot_test:

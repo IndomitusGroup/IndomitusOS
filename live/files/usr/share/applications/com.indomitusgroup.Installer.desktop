@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Install IndomitusOS
+Comment=Install IndomitusOS on this computer
+Exec=/usr/bin/liveinst
+Icon=com.indomitusgroup.Installer
+Terminal=false
+Categories=System;
+StartupNotify=false
+StartupWMClass=liveinst

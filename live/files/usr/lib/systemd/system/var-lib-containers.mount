@@ -1,0 +1,11 @@
+[Unit]
+Description=Container storage for the live system
+
+[Mount]
+What=tmpfs
+Where=/var/lib/containers
+Type=tmpfs
+Options=mode=0755,size=25%%
+
+[Install]
+WantedBy=local-fs.target
