@@ -1,3 +1,5 @@
+# Container storage can't be written to on the live system's own filesystem. The
+# image that gets installed isn't in here, but in /usr/lib/containers/storage.
 [Unit]
 Description=Container storage for the live system
 

@@ -16,7 +16,8 @@ RELEASE="$(sed -nE 's/^ARG FEDORA_VERSION="?([0-9]+).*/\1/p' "${HERE}/../Contain
 [[ -n "${RELEASE}" ]]
 LABEL="IndomitusOS-${RELEASE}"
 LIVE=localhost/indomitusos-live
-STORE=usr/share/indomitusos-installer/image
+# Podman, skopeo and bootc look here by themselves for images they may only read
+STORE=usr/lib/containers/storage
 mkdir -p "${WORK}"/{store,iso/LiveOS,iso/images/pxeboot,iso/EFI/BOOT,iso/boot/grub2} "$(dirname "${OUTPUT}")"
 
 step() { printf '\n=== %s (%s)\n' "$*" "$(date +%T)"; df -h "${WORK}" | tail -n 1; }
@@ -36,6 +37,14 @@ if [[ "${stored}" != "${IMAGE#*@}" ]]; then
     echo "The image on the ISO is ${stored}, not the published ${IMAGE#*@}" >&2
     exit 1
 fi
+# And the live system has to find it there, without being told where it is
+found="$(podman run --rm --privileged --security-opt label=disable --tmpfs /var/lib/containers \
+    -v "${WORK}/store:/${STORE}:ro" "${LIVE}" \
+    skopeo inspect --no-tags --format '{{.Digest}}' "containers-storage:${NAME}:latest")"
+if [[ "${found}" != "${IMAGE#*@}" ]]; then
+    echo "The live system doesn't find the image to install: ${found}" >&2
+    exit 1
+fi
 
 # Nearly every file is in there twice, as part of the live system and as part
 # of the image to install. mksquashfs keeps only one copy of each.
@@ -46,6 +55,7 @@ root="$(podman mount "${container}")"
 ln -sfn ../run/systemd/resolve/stub-resolv.conf "${root}/etc/resolv.conf"
 printf '127.0.0.1 localhost\n::1 localhost\n' > "${root}/etc/hosts"
 [[ -s "${root}/etc/hostname" ]] || echo indomitusos > "${root}/etc/hostname"
+[[ ! -L "${root}/${STORE}" ]] || unlink "${root}/${STORE}"
 mkdir -p "${root}/${STORE}"
 mount --bind "${WORK}/store" "${root}/${STORE}"
 trap 'umount "${root}/${STORE}" 2>/dev/null || true' EXIT

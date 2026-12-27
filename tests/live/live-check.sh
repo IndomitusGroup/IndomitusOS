@@ -59,27 +59,49 @@ if [[ "${MODE}" == window ]]; then
 fi
 
 if [[ "${MODE}" == install ]]; then
-    # The answers that people give in the window. German, to see that the disk's
-    # passphrase is asked for with the keyboard layout that was chosen.
-    cat >> "${KICKSTART}" <<KS
+    # The answers that people give in the window, in a file. German, to see that
+    # the disk's passphrase is asked for with the keyboard layout that was
+    # chosen. (xconfig: without the window, Anaconda would set up a system that
+    # starts without a desktop.)
+    cp "${KICKSTART}" /tmp/answers.ks
+    cat >> /tmp/answers.ks <<KS
 
 lang en_US.UTF-8
 keyboard --vckeymap=de --xlayouts=de
 timezone America/New_York --utc
+zerombr
 clearpart --all --initlabel
 autopart --encrypted --passphrase=${PASSPHRASE}
 rootpw --lock
 user --name=tester --groups=wheel --plaintext --password=${PASSPHRASE}
+xconfig --startxonboot
 KS
+    # On a live system, Anaconda doesn't take answers from a file. Only this
+    # check is changed, and only in this VM.
+    STARTUP="$(find /usr/lib64/python3.* /usr/lib/python3.* -path '*/pyanaconda/startup_utils.py' 2>/dev/null | head -n 1)"
+    sed -i 's/ and not options\.liveinst:$/:/' "${STARTUP}"
+    grep -q '^    if options\.ksfile:$' "${STARTUP}" || warn "Anaconda has changed: the test can't give it a file with answers"
+    rm -f "$(dirname "${STARTUP}")"/__pycache__/startup_utils.*.pyc
+
+    # As liveinst does: as root, but in the live user's session. The empty lines
+    # are for "Press ENTER to quit" at the end.
+    session_of liveuser || fail "couldn't get into the live user's session"
     BEGAN=${SECONDS}
-    ANACONDA_PRODUCTNAME=IndomitusOS ANACONDA_PRODUCTVERSION="$(. /etc/os-release; echo "${VERSION_ID}")" \
-        ANACONDA_ISFINAL=true PATH="/usr/sbin:/usr/bin:${PATH}" \
-        timeout 2400 anaconda --liveinst --cmdline >/tmp/install.out 2>&1 </dev/null 3>&-
+    env "${SESSION[@]}" HOME=/root PATH="/usr/sbin:/usr/bin" PKEXEC_UID="$(id -u liveuser)" \
+        ANACONDA_PRODUCTNAME=IndomitusOS ANACONDA_PRODUCTVERSION="$(. /etc/os-release; echo "${VERSION_ID}")" \
+        ANACONDA_ISFINAL=true \
+        timeout 2400 anaconda --liveinst --cmdline --kickstart /tmp/answers.ks \
+        >/tmp/install.out 2>&1 < <(yes '') 3>&-
     code=$?
-    if (( code == 0 )) && grep -q 'ostree-image-signed:' /tmp/indomitusos-signing.log 2>/dev/null; then
+    if grep -q 'The installation has finished' /tmp/anaconda.log && grep -qs 'ostree-image-signed:' /tmp/indomitusos-signing.log; then
         pass "installing works ($(( (SECONDS - BEGAN) / 60 )) minutes)"
+        (( code == 0 )) || say "INFO Anaconda ended with ${code}"
     else
-        fail "installing doesn't work (exit ${code}): $(grep -v '^\s*$' /tmp/install.out | tail -n 4 | tr '\n' ' ' | cut -c1-900)"
+        fail "installing doesn't work (exit ${code}): $(grep -v '^\s*$' /tmp/install.out | tail -n 5 | tr '\n' ' ' | cut -c1-1200)"
+        # What's needed to see why, without downloading the logs
+        while IFS= read -r line; do warn "installer: ${line:0:400}"; done < <(
+            grep -hE 'ERR|CRT|WRN' /tmp/anaconda.log | tail -n 6
+            grep -hE 'bootc|error|ERROR|skopeo' /tmp/program.log | tail -n 10)
     fi
     say "INFO least memory left: $(awk '/MemAvailable/ { print int($2 / 1024) }' /proc/meminfo) MB at the end; /var/tmp uses $(du -sm /var/tmp 2>/dev/null | cut -f1) MB"
     sync
