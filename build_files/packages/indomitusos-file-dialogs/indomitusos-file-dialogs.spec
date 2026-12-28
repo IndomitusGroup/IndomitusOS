@@ -1,12 +1,11 @@
-# Keeps GTK 3's Save and Open dialogs from dropping a list of files over
-# themselves when a folder is clicked. The source is next to this spec.
+# Tidies GTK 3's Save and Open dialogs. The source is next to this spec.
 
 %global module indomitusos-file-dialogs
 
 Name:           indomitusos-file-dialogs
-Version:        1.0.0
+Version:        1.1.0
 Release:        1.indomitusos%{?dist}
-Summary:        No surprise lists in Save and Open dialogs
+Summary:        Tidier Save and Open dialogs
 License:        GPL-3.0-or-later
 URL:            https://github.com/IndomitusGroup/IndomitusOS
 Source0:        %{name}.c
@@ -19,7 +18,9 @@ BuildRequires:  pkgconfig(gmodule-2.0)
 
 %description
 A small module for GTK 3. In its Save and Open dialogs, the list that completes
-file names opens only while typing, and not when another folder is clicked.
+file names opens only while typing, and not when another folder is clicked. In
+Save dialogs, it's only for typing a path. The
+home folder goes by one name, so files aren't listed twice under Recent.
 
 %prep
 cp -p %{SOURCE0} .
@@ -42,5 +43,10 @@ nm -D lib%{module}.so | grep -q ' T gtk_module_init$'
 %{_prefix}/lib/environment.d/60-%{name}.conf
 
 %changelog
+* Sun Dec 27 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.0-1.indomitusos
+- Always call the home folder /home: no files listed twice under Recent
+- No list for the folder that a dialog opens in, or while typing a plain name in
+  a Save dialog
+
 * Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.0.0-1.indomitusos
 - First version

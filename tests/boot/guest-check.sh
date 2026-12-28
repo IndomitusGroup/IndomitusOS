@@ -734,19 +734,9 @@ fi
 cat /root/rpm-ostreed.conf > /etc/rpm-ostreed.conf
 rpm-ostree reload
 
-# SELinux denials on this first boot, each distinct one once. Two come from
-# Fedora's own rules in every build and are only in the log: bootupctl reading
-# bootc's note about the install (allowed anyway: permissive=1), and TuneD
-# labeling a file (refused; the power profiles work).
-KNOWN='for comm="bootupctl" .*\.bootc-aleph\.json" .*:bootupd_t:.* permissive=1$'
-KNOWN+='|\{ mac_admin \} for comm="chcon" .*:tuned_t:.*:tuned_t:'
+# SELinux denials on this first boot, each distinct one once.
 while read -r count line; do
-    [[ -n "${line}" ]] || continue
-    if [[ "${line}" =~ ${KNOWN} ]]; then
-        say "KNOWN SELinux denial (${count}x): ${line}"
-    else
-        warn "SELinux denial (${count}x): ${line}"
-    fi
+    [[ -n "${line}" ]] && warn "SELinux denial (${count}x): ${line}"
 done < <(journalctl -b --no-pager -o cat 2>/dev/null | grep -E 'avc: +denied' \
     | sed -E 's/^.*(avc: +denied)/\1/; s/ (pid|ino)=[0-9]+//g' | sort | uniq -c)
 

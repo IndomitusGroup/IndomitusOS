@@ -3,7 +3,7 @@ mountpoint = "/"
 minsize = "20 GiB"
 
 # As the installer does (see live/build.sh). Each installed version keeps about
-# 400 MB here, and there can be three of them during an update.
+# 300 MB here, and there can be three of them during an update.
 [[customizations.filesystem]]
 mountpoint = "/boot"
 minsize = "5 GiB"

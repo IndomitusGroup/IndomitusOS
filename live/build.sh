@@ -47,9 +47,9 @@ gtk-update-icon-cache -q -f /usr/share/icons/hicolor || true
   grep -qx "variant_id = ${VARIANT_ID}" /etc/anaconda/profile.d/indomitusos.conf )
 
 # Fedora's 2 GiB for /boot, which has no setting, is made for ordinary systems.
-# Each version of this one keeps about 400 MB there; there can be three of them
+# Each version of this one keeps about 300 MB there; there can be three of them
 # during an update, and more if someone pins some or has larger drivers in it.
-# It can't grow later, so 5 GiB: room for ten or so.
+# It can't grow later, so 5 GiB: room for fifteen or so.
 PLATFORM="$(find /usr/lib64/python3.* /usr/lib/python3.* -path '*/pyanaconda/modules/storage/platform.py' 2>/dev/null | head -n 1)"
 python3 - "${PLATFORM}" <<'PYEOF'
 import importlib.machinery

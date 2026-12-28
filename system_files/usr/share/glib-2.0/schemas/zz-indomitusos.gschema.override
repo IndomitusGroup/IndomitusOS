@@ -68,6 +68,19 @@ icon-theme='Mint-Y-Cyan'
 cursor-theme='Bibata-Modern-Classic'
 color-scheme='prefer-dark'
 
+# Save and Open dialogs start in the home folder instead of under Recent, unless
+# the app has another folder in mind. (GTK calls it the current folder, and apps
+# are started in the home folder.) Flatpak apps get these dialogs too.
+[org.gtk.Settings.FileChooser]
+startup-mode='cwd'
+
+[org.gtk.gtk4.Settings.FileChooser]
+startup-mode='cwd'
+
+# Bluetooth: a symbolic icon in the panel, like the ones next to it.
+[org.blueman.general]
+symbolic-status-icons=true
+
 # Files: show the folders as buttons in the toolbar, as on Linux Mint. Fedora
 # shows the address as text. Ctrl+L still switches to it.
 [org.nemo.preferences]

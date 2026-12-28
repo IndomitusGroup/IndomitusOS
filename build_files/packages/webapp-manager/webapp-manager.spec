@@ -6,11 +6,12 @@
 
 Name:           webapp-manager
 Version:        1.4.10
-Release:        1.indomitusos%{?dist}
+Release:        2.indomitusos%{?dist}
 Summary:        Run websites as if they were apps (Linux Mint's Web Apps)
 License:        GPL-3.0-or-later
 URL:            https://github.com/linuxmint/webapp-manager
 Source0:        %{url}/archive/%{commit}/%{name}-%{commit}.tar.gz
+Patch0:         flatpak-windows.patch
 BuildArch:      noarch
 
 BuildRequires:  make
@@ -34,7 +35,7 @@ Web Apps turns websites into apps with their own launcher, window and
 icon. Linux Mint's XApp.
 
 %prep
-%autosetup -n %{name}-%{commit}
+%autosetup -n %{name}-%{commit} -p1
 
 %build
 %make_build
@@ -63,5 +64,8 @@ for f in %{buildroot}%{_datadir}/applications/*.desktop; do desktop-file-validat
 %license LICENSE
 
 %changelog
+* Sun Dec 27 2026 IndomitusOS <hello@indomitusgroup.com> - 1.4.10-2.indomitusos
+- Give web apps of Flatpak browsers their own icon in the panel
+
 * Mon Dec 21 2026 IndomitusOS <hello@indomitusgroup.com> - 1.4.10-1.indomitusos
 - First IndomitusOS build of 1.4.10

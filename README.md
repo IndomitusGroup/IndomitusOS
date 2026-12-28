@@ -185,13 +185,13 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | indomitusos-hardening | 1.1.0 | IndomitusOS security settings and the `indomitusos-security` command |
 | indomitusos-updates | 1.3.0 | Update checks, the update icon, notifications and optional automatic downloads |
 | indomitusos-boxes | 1.7.1 | App boxes and the App Boxes app |
-| indomitusos-file-dialogs | 1.0.0 | Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked |
+| indomitusos-file-dialogs | 1.1.0 | Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked or a name is typed, and files from being listed twice under Recent |
 | indomitusos-armory | 0.5.1 | Armory, the app store |
 | indomitusos-guardroom | 1.3.1 | Guardroom, the security overview |
 | indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
 | indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |
-| webapp-manager | 1.4.10 | Mint's Web Apps; not in Fedora 45 |
+| webapp-manager | 1.4.10 | Mint's Web Apps, changed so that web apps of Flatpak browsers get their own icon in the panel (`flatpak-windows.patch`); not in Fedora 45 |
 | bulky | 4.6 | Mint's file renamer; not in Fedora 45 |
 | thingy | 1.2.10 | Mint's document library; not in Fedora 45 |
 | sticky | 1.36 | Mint's sticky notes; not in Fedora 45 |
@@ -272,7 +272,7 @@ It replaced ufw and Gufw in December 2026: Fedora's ufw dates from 2016, needed 
 | Part | Size | Notes |
 |---|---|---|
 | Root filesystem | Rest of the disk | ext4, not btrfs. Set in `system_files/usr/lib/bootc/install/50-indomitusos.toml`, which disk images and `bootc install` read; the installer has its own (see below). System rollback doesn't depend on btrfs: bootc keeps the previous version and offers it in the boot menu. |
-| `/boot` | 5 GiB | Fedora's 2 GiB is made for ordinary systems. IndomitusOS keeps about 400 MB here for each version: the current and the previous one, plus a downloaded update if one is waiting. This leaves room to pin several versions, with Nvidia's drivers too, and it can't be made larger later. Set in `live/build.sh` for the installer and `disk_config/disk.toml` for disk images. Installs from before December 27, 2026 have 2 GiB, which is enough for normal use. |
+| `/boot` | 5 GiB | Fedora's 2 GiB is made for ordinary systems. IndomitusOS keeps about 300 MB here for each version: the current and the previous one, plus a downloaded update if one is waiting. This leaves room to pin several versions, with Nvidia's drivers too, and it can't be made larger later. Set in `live/build.sh` for the installer and `disk_config/disk.toml` for disk images. Installs from before December 27, 2026 have 2 GiB, which is enough for normal use. |
 | Swap | zram + 4 GiB file | No swap partition. zram (compressed swap in RAM, Fedora's default) is used first; `/var/swap/swapfile` is created on first boot as overflow, if the disk has room. On btrfs it gets its own subvolume. Change `SIZE_GIB` in `system_files/usr/libexec/indomitusos-swapfile` for a different size. |
 
 The installer doesn't read that bootc setting, and Fedora's default for it is btrfs. `live/files/etc/anaconda/profile.d/indomitusos.conf` makes it use ext4, with one big root filesystem and no separate `/home`. ISOs made before 25 December 2026 install btrfs, which works but keeps btrfs until the computer is reinstalled. To check: `findmnt -no FSTYPE /sysroot`.

@@ -1,4 +1,6 @@
-/* IndomitusOS: no surprise lists in Save and Open dialogs.
+/* IndomitusOS: tidier Save and Open dialogs. Two things:
+ *
+ * 1. No surprise lists.
  *
  * GTK 3 completes file names in the name field of its file dialogs. When
  * another folder is clicked while there's a name in the field, it also drops
@@ -7,13 +9,28 @@
  *
  * This GTK module lets the list open only after typing in the field. GTK opens
  * it when it has finished reading the folder; for just that moment, the field
- * gets an empty list. Only public functions are used, and if GTK changes the
+ * gets an empty list. In Save dialogs, typing a plain name doesn't open it
+ * either: it's for a new file, so the existing ones are only in the way. It
+ * still helps with typing a path. Only public functions are used, and if GTK changes the
  * parts known by name here, the module does nothing.
+ *
+ * 2. One name for the home folder. Home folders really live in /var/home, and
+ * /home is a link to it. A program that asks for its folder gets the real
+ * path, and then the dialog doesn't notice that it's showing the home folder,
+ * and files show up twice under Recent, once under each name. This puts /home
+ * in its place, for the folder a dialog starts in and for the files there.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include <gtk/gtk.h>
+#include <glib/gstdio.h>
 #include <gmodule.h>
+#include <string.h>
+
+#ifndef HOMES                       /* the test has its own */
+#define HOMES "/home/"
+#define REAL_HOMES "/var/home/"
+#endif
 
 #define SEEN "indomitusos-file-dialogs"
 #define QUIET "indomitusos-file-dialogs-quiet"
@@ -103,6 +120,15 @@ folder_changed (GtkFileChooser *chooser, GtkEntryCompletion *completion)
     g_signal_connect_object (files, "finished-loading", G_CALLBACK (after_loaded), completion, 0);
 }
 
+/* In a Save dialog, only a path gets the list. */
+static void
+name_changed (GtkEntry *entry, GtkEntryCompletion *completion)
+{
+    const gchar *text = gtk_entry_get_text (entry);
+
+    gtk_entry_completion_set_popup_completion (completion, strchr (text, G_DIR_SEPARATOR) != NULL || text[0] == '~');
+}
+
 /* Typing asks for the list, also when the folder is still being read. */
 static gboolean
 key_pressed (GtkWidget *entry, GdkEvent *event, GtkEntryCompletion *completion)
@@ -111,9 +137,58 @@ key_pressed (GtkWidget *entry, GdkEvent *event, GtkEntryCompletion *completion)
 
     (void) entry;
     (void) event;
-    if (files != NULL)
+    if (files != NULL && gtk_entry_completion_get_popup_completion (completion))
         g_object_set_data (G_OBJECT (files), QUIET, NULL);
     return GDK_EVENT_PROPAGATE;
+}
+
+static gboolean
+same_folder (const gchar *a, const gchar *b)
+{
+    GStatBuf x, y;
+
+    return g_stat (a, &x) == 0 && g_stat (b, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+}
+
+/* GTK asks GLib for the folder to start in, and GLib believes PWD if it's the
+ * right folder. A shell sets it, but not everything is started from one. */
+static void
+use_home_name (void)
+{
+    g_autofree gchar *here = g_get_current_dir ();
+    g_autofree gchar *path = NULL;
+
+    /* With a slash, since the home folder itself could be the end of it */
+    if (!g_str_has_prefix (here, REAL_HOMES))
+        return;
+    path = g_strconcat (HOMES, here + strlen (REAL_HOMES), NULL);
+    if (same_folder (here, path))
+        g_setenv ("PWD", path, TRUE);
+}
+
+static void
+tidy_recent_files (void)
+{
+    GtkRecentManager *manager;
+    GList *items;
+
+    if (!same_folder (HOMES, REAL_HOMES))
+        return;
+    manager = gtk_recent_manager_get_default ();
+    items = gtk_recent_manager_get_items (manager);
+    for (GList *l = items; l != NULL; l = l->next) {
+        const gchar *uri = gtk_recent_info_get_uri (l->data);
+        g_autofree gchar *better = NULL;
+
+        if (!g_str_has_prefix (uri, "file://" REAL_HOMES))
+            continue;
+        better = g_strconcat ("file://" HOMES, uri + strlen ("file://" REAL_HOMES), NULL);
+        if (gtk_recent_manager_has_item (manager, better))
+            gtk_recent_manager_remove_item (manager, uri, NULL);
+        else
+            gtk_recent_manager_move_item (manager, uri, better, NULL);
+    }
+    g_list_free_full (items, (GDestroyNotify) gtk_recent_info_unref);
 }
 
 static gboolean
@@ -121,11 +196,16 @@ widget_shown (GSignalInvocationHint *hint, guint n_values, const GValue *values,
 {
     GObject *widget = g_value_get_object (&values[0]);
     GtkEntryCompletion *completion;
+    GtkFileChooserAction action;
     GtkWidget *chooser;
 
     (void) hint;
     (void) n_values;
     (void) data;
+    if (GTK_IS_FILE_CHOOSER_WIDGET (widget)) {
+        tidy_recent_files ();
+        return TRUE;
+    }
     /* The type is private to GTK, so it's only known by name. */
     if (!GTK_IS_ENTRY (widget) || !g_str_equal (G_OBJECT_TYPE_NAME (widget), "GtkFileChooserEntry")
         || g_object_get_data (widget, SEEN) != NULL)
@@ -137,6 +217,13 @@ widget_shown (GSignalInvocationHint *hint, guint n_values, const GValue *values,
     g_object_set_data (widget, SEEN, GINT_TO_POINTER (1));
     g_signal_connect_object (widget, "key-press-event", G_CALLBACK (key_pressed), completion, 0);
     g_signal_connect_object (chooser, "current-folder-changed", G_CALLBACK (folder_changed), completion, 0);
+    action = gtk_file_chooser_get_action (GTK_FILE_CHOOSER (chooser));
+    if (action == GTK_FILE_CHOOSER_ACTION_SAVE || action == GTK_FILE_CHOOSER_ACTION_CREATE_FOLDER) {
+        g_signal_connect_object (widget, "changed", G_CALLBACK (name_changed), completion, 0);
+        name_changed (GTK_ENTRY (widget), completion);
+    }
+    /* The app may have chosen a folder before showing the dialog. */
+    folder_changed (GTK_FILE_CHOOSER (chooser), completion);
     return TRUE;
 }
 
@@ -157,6 +244,7 @@ gtk_module_init (gint *argc, gchar ***argv)
     if (started)
         return;
     started = TRUE;
+    use_home_name ();
     g_type_class_ref (GTK_TYPE_WIDGET);
     g_signal_add_emission_hook (g_signal_lookup ("map", GTK_TYPE_WIDGET), 0, widget_shown, NULL, NULL);
 }

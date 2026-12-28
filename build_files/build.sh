@@ -682,6 +682,10 @@ print(f"{pyc}: flags={flags}")
 sys.exit(0 if flags == 1 else "firewalld's bytecode is not unchecked-hash")
 PYEOF
 
+# Keep a few harmless SELinux denials quiet that would show a notice each time
+semodule -n -X 400 -i /usr/share/selinux/packages/indomitusos-quiet.cil
+[[ "$(semodule -l)" == *indomitusos-quiet* ]]
+
 # Nothing installed since may bring the old password keyring back.
 if [[ -e /usr/share/xdg-desktop-portal/portals/gnome-keyring.portal ]]; then
     echo "gnome-keyring is back in the image; see \"Password keyring\" above" >&2

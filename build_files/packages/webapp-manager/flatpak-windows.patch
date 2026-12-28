@@ -1,0 +1,25 @@
+--- a/usr/lib/webapp-manager/common.py	2026-12-14 08:18:23.000000000 -0500
++++ b/usr/lib/webapp-manager/common.py	2026-12-27 22:56:54.308726118 -0500
+@@ -6,6 +6,7 @@
+ from io import BytesIO
+ import locale
+ import os
++import re
+ from random import choice
+ import shutil
+ import string
+@@ -441,6 +442,14 @@
+             if custom_parameters:
+                 exec_string += " {}".format(custom_parameters)
+ 
++        # Cinnamon only takes a window of a Flatpak browser for the web app's if
++        # the launcher runs a Flatpak itself. With "sh -c" in between, it counts
++        # as another window of the browser.
++        shell = re.fullmatch(r"sh -c 'XAPP_FORCE_GTKWINDOW_ICON=\"[^\"]*\" (.*)'", exec_string)
++        if shell and "flatpak/exports/bin/" in browser.exec_path:
++            exec_string = shell.group(1)
++            if not browser.exec_path.startswith("/"):
++                exec_string = os.path.expanduser("~/") + exec_string
+         return exec_string
+ 
+     def edit_webapp(self, path, name, desc, browser, url, icon, category, custom_parameters, codename, isolate_profile, navbar, privatewindow):

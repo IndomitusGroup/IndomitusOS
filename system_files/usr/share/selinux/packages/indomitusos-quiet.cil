@@ -1,0 +1,18 @@
+; Things that SELinux reports again and again, with a notice on the desktop,
+; although nothing is wrong. These rules only keep them out of the log. They
+; allow nothing: what was refused still is.
+;
+; TuneD, the service for the power profiles, looks which options bootc has.
+; bootc then tries a label that doesn't exist, to find out what it may do, and
+; expects to be refused (test_install_t in its lsm.rs).
+(optional indomitusos_quiet_tuned
+    (dontaudit tuned_t self (capability2 (mac_admin))))
+; bootupd reads the note that bootc left about the installation. Fedora's rules
+; for bootupd are new, and only report so far.
+(optional indomitusos_quiet_bootupd
+    (dontaudit bootupd_t default_t (file (getattr open read))))
+; Broadcom's driver for Dell's fingerprint reader wants to leave a status file
+; in /run each time fprintd starts. The reader works without it, and fprintd
+; has no other business there.
+(optional indomitusos_quiet_fprintd
+    (dontaudit fprintd_t var_run_t (dir (write))))
