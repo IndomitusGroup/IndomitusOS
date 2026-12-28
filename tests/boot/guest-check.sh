@@ -222,7 +222,7 @@ else
 fi
 cat /root/fstab > /etc/fstab
 
-for unit in systemd-resolved chronyd tuned cups.socket avahi-daemon ModemManager systemd-oomd; do
+for unit in systemd-resolved chronyd tuned cups.socket cups-browsed avahi-daemon ModemManager systemd-oomd; do
     systemctl is-active --quiet "${unit}" || warn "${unit} isn't running"
 done
 if [[ "$(readlink -m /etc/resolv.conf)" != /run/systemd/resolve/* ]]; then

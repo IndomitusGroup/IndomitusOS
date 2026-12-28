@@ -643,6 +643,9 @@ systemd-tmpfiles --cat-config | grep '^d /var/cache/lightdm ' >/dev/null
 # Apps pinned to the dock, and showing them once the Flatpaks are installed.
 python3 /ctx/scripts/dock-defaults.py
 
+# The Add Printer window froze when an HP printer on the network was chosen.
+python3 /ctx/scripts/add-printer-window.py
+
 # Links in the theme, icon and font folders have to work in app boxes too,
 # which see those folders somewhere else. Without this, apps in a box look plain.
 python3 /ctx/scripts/portable-theme-links.py

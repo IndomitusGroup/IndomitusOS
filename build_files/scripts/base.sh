@@ -175,7 +175,7 @@ PACKAGES=(
     # Security keys
     pam-u2f pamu2fcfg pam_yubico yubikey-manager gnupg2-scdaemon
     # Printers
-    cups samba-client c2esp dymo-cups-drivers printer-driver-brlaser
+    cups cups-browsed samba-client c2esp dymo-cups-drivers printer-driver-brlaser
     ptouch-driver splix
     # Graphics and sound
     xorg-x11-server-Xorg xorg-x11-server-Xwayland xorg-x11-drv-libinput
@@ -293,8 +293,19 @@ if [[ -x /usr/libexec/samba/cups_backend_smb && ! -e /usr/lib/cups/backend/smb ]
     ln -s /usr/libexec/samba/cups_backend_smb /usr/lib/cups/backend/smb
 fi
 
+# Add printers on the network by themselves, as on Linux Mint. Unless told so,
+# cups-browsed only adds the ones other computers share. It doesn't listen for
+# anything itself: it asks Avahi, which hears about printers only on networks
+# where "Finding printers and other devices" is open on the Firewall page.
+if grep -q '^CreateIPPPrinterQueues' /etc/cups/cups-browsed.conf; then
+    echo "::warning::cups-browsed.conf now says which printers to add; see build_files/scripts/base.sh"
+else
+    printf '\n# IndomitusOS: add printers on the network by themselves\nCreateIPPPrinterQueues All\n' \
+        >> /etc/cups/cups-browsed.conf
+fi
+
 for unit in NetworkManager.service systemd-resolved.service systemd-oomd.service \
-        chronyd.service bluetooth.service cups.socket avahi-daemon.service \
+        chronyd.service bluetooth.service cups.socket cups-browsed.service avahi-daemon.service \
         ModemManager.service tuned.service tuned-ppd.service \
         switcheroo-control.service fstrim.timer fwupd-refresh.timer \
         bootc-update-ca-trust.service bootc-update-crypto-policies.service; do
@@ -333,6 +344,7 @@ need "sound session manager"       command -v wireplumber
 need "PulseAudio support"          command -v pipewire-pulse
 need "printing"                    command -v cupsd
 need "network printer discovery"   command -v avahi-daemon
+need "network printers by themselves" test -e /etc/systemd/system/multi-user.target.wants/cups-browsed.service
 need "Intel Wi-Fi firmware"        has_firmware 'iwlwifi-*'
 need "Intel BE200 Wi-Fi 7 firmware" has_firmware 'iwlwifi-gl-*'
 need "Realtek firmware"            has_firmware 'rtl_nic'

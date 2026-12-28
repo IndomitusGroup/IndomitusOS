@@ -2,6 +2,7 @@
 # boot; this file comes before Fedora's own presets, so its choices win.
 enable firewalld.service
 enable lightdm.service
+enable cups-browsed.service
 enable clamav-freshclam.service
 enable indomitusos-scan.socket
 enable indomitusos-flathub.service

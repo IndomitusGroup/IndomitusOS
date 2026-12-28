@@ -339,7 +339,8 @@ Change `FEDORA_VERSION` in the `Containerfile`, push, test the build, then let i
 **No open ports:** nothing can connect in until the user opens it on Guardroom's Firewall page (see
 **Firewall** above). This includes SSH and network discovery (mDNS), which Fedora leaves open. The SSH
 server is also off: `sudo systemctl enable --now sshd` turns it on. If printers or other devices aren't
-found automatically, open "Finding printers and other devices" on that page.
+found automatically, open "Finding printers and other devices" on that page. Printers on the network are
+then added by themselves (`cups-browsed`), and go away again when you leave that network.
 
 **Strict level (opt-in, per computer):** `sudo indomitusos-security strict on`, or the Security level
 row in Welcome to IndomitusOS. Adds kernel options `lockdown=confidentiality`,
