@@ -52,9 +52,25 @@ gtk-update-icon-cache -q -f /usr/share/icons/hicolor || true
 # It can't grow later, so 5 GiB: room for ten or so.
 PLATFORM="$(find /usr/lib64/python3.* /usr/lib/python3.* -path '*/pyanaconda/modules/storage/platform.py' 2>/dev/null | head -n 1)"
 python3 - "${PLATFORM}" <<'PYEOF'
+import importlib.machinery
+import importlib.util
+import py_compile
 import re
 import sys
+import types
 path = sys.argv[1]
+
+
+def size_in_use():
+    """The size in what Python runs. That's the compiled copy in __pycache__,
+    if it takes it for current, and not what the file says."""
+    def inside(code, name):
+        return next(c for c in code.co_consts if isinstance(c, types.CodeType) and c.co_name == name)
+    code = importlib.machinery.SourceFileLoader("platform_to_check", path).get_code("platform_to_check")
+    code = inside(inside(code, "Platform"), "_boot_partition")
+    return next(c for c in code.co_consts if isinstance(c, str) and re.fullmatch(r"\d+ ?GiB", c))
+
+
 text = open(path).read()
 # The one that computers with BIOS and UEFI use; other platforms have their own
 text, count = re.subn(r'(\nclass Platform\b(?:(?!\nclass ).)*?mountpoint="/boot",\s*size=Size\(")2 ?GiB("\))',
@@ -62,6 +78,14 @@ text, count = re.subn(r'(\nclass Platform\b(?:(?!\nclass ).)*?mountpoint="/boot"
 if count != 1:
     sys.exit("The installer's size for /boot isn't where it was: see live/build.sh")
 open(path, "w").write(text)
+print("Size of /boot with the old compiled copy:", size_in_use())
+for optimize in (0, 1, 2):
+    py_compile.compile(path, cfile=importlib.util.cache_from_source(path, optimization=optimize or ""),
+                       doraise=True, optimize=optimize,
+                       invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+print("Size of /boot now:", size_in_use())
+if size_in_use() != "5GiB":
+    sys.exit("The installer would still make /boot another size: see live/build.sh")
 PYEOF
 
 # --- The live session -------------------------------------------------------

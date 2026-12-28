@@ -59,6 +59,20 @@ if [[ "${MODE}" == window ]]; then
 fi
 
 if [[ "${MODE}" == install ]]; then
+    # What the installer is going to make, before spending the time on it. The
+    # installed system's own test looks at what it did make.
+    PLAN="$(python3 - 2>&1 3>&- <<'PY' | tail -n 1
+from pyanaconda.modules.storage.partitioning.automatic.utils import get_default_partitioning
+print(*(int(p.size) // 1048576 for p in get_default_partitioning() if p.mountpoint == "/boot"))
+PY
+)"
+    case "${PLAN}" in
+        5120) pass "the installer plans 5 GB for /boot" ;;
+        *[!0-9]*|"") say "INFO couldn't ask the installer about /boot: ${PLAN}" ;;
+        *) fail "the installer plans ${PLAN} MB for /boot, not 5 GB"; NO_INSTALL=1 ;;
+    esac
+fi
+if [[ "${MODE}" == install && -z "${NO_INSTALL:-}" ]]; then
     # The answers that people give in the window, in a file. German, to see that
     # the disk's passphrase is asked for with the keyboard layout that was
     # chosen. (xconfig: without the window, Anaconda would set up a system that
