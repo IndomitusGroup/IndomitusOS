@@ -73,11 +73,11 @@ def once(function):
     return look
 
 
-def read(path, binary=False):
-    """A file's contents, or None if it can't be read."""
+def read(path, binary=False, most=-1):
+    """A file's contents, or None if it can't be read. most: only the start"""
     try:
         with open(ROOT + path, "rb" if binary else "r", **({} if binary else {"errors": "replace"})) as f:
-            return f.read()
+            return f.read(most)
     except OSError:
         return None
 
@@ -95,11 +95,23 @@ def read_json(path):
 
 
 def unit_on(*units):
-    """Whether any of these services runs or starts by itself. None: can't tell."""
+    """Whether any of these services runs or starts by itself. None: can't tell.
+    For what opens this computer to others, where either is worth knowing."""
     code, out = run("systemctl", "show", "--property=ActiveState,UnitFileState", *units)
     if code != 0 or "ActiveState=" not in out:
         return None
     return bool(re.search(r"^(ActiveState=(active|activating|reloading)|UnitFileState=enabled(-runtime)?)$", out, re.M))
+
+
+def service(unit):
+    """(whether it runs now, whether it starts by itself), or None: can't tell.
+    To say that something protects this computer, it has to be running: a
+    service that's set to start can have failed."""
+    code, out = run("systemctl", "show", "--property=ActiveState,UnitFileState", unit)
+    if code != 0 or "ActiveState=" not in out:
+        return None
+    return (bool(re.search(r"^ActiveState=(active|activating|reloading)$", out, re.M)),
+            bool(re.search(r"^UnitFileState=enabled(-runtime)?$", out, re.M)))
 
 
 def ago(seconds):
@@ -143,6 +155,10 @@ def system_updates():
     when = _("Last checked {}.").format(ago(max(time.time() - checked, 0))) if checked else ""
     state, urgent = status.get("system"), [n.get("why", "") for n in status.get("urgent") or []]
     if urgent and waiting:
+        if state == "staged" and status.get("urgent_fix") == "unsure":
+            return Finding(LOOK, _("There's an important security update. Another update is downloaded, but whether it has "
+                                   "this fix couldn't be found out. Restart, and look here again."), urgent,
+                           (_("Restart…"), ["cinnamon-session-quit", "--reboot"]))
         if state == "staged":
             return Finding(LOOK, _("An important security update is downloaded. Restart to use it."), urgent,
                            (_("Restart…"), ["cinnamon-session-quit", "--reboot"]))
@@ -206,7 +222,10 @@ def update_signature():
         ours, now = read("/usr" + OUR_KEY), read(OUR_KEY)
         if now is None:
             return Finding(UNKNOWN, _("Updates need a signature, but the key it's checked with couldn't be read."), [image, OUR_KEY])
-        if ours is not None and ours.split() != now.split():
+        if ours is None:
+            return Finding(UNKNOWN, _("Updates need a signature. Whether it's Indomitus Group's couldn't be confirmed, because "
+                                      "the key that came with the system couldn't be read."), [image, OUR_KEY, "/usr" + OUR_KEY])
+        if ours.split() != now.split():
             return Finding(LOOK, _("The key that updates are checked with isn't the one that came with IndomitusOS."),
                            [image, OUR_KEY], mark="key:" + now)
         return Finding(GOOD, _("Updates are only accepted if they carry Indomitus Group's signature."), [image])
@@ -232,6 +251,8 @@ def app_updates():
         details.append(ngettext("{} update in app boxes", "{} updates in app boxes", waiting).format(waiting))
     if flatpaks is not None and time.time() - looked > 2 * DAY:
         details.append(_("The Flatpak apps were last looked at {}.").format(ago(time.time() - looked)))
+    if boxes.get("unsure"):
+        details.append(_("App boxes couldn't be looked at the last time. What's shown for them is from before."))
     if files(f"{data}/flatpak/app/*"):
         details.append(_("Flatpak apps installed only for you aren't counted here. Armory shows their updates."))
     failed = [name for name, times in boxes.get("failed", {}).items() if times >= 3]
@@ -245,6 +266,8 @@ def app_updates():
                        if status.get("checked") else _("IndomitusOS hasn't looked for app updates yet since it started."), details)
     if time.time() - looked > 2 * DAY:
         return Finding(UNKNOWN, _("IndomitusOS hasn't been able to look for app updates for a while."), details, armory)
+    if boxes.get("unsure"):
+        return Finding(UNKNOWN, _("Your Flatpak apps are up to date. App boxes couldn't be looked at."), details, armory)
     return Finding(GOOD, _("Your apps are up to date."), details)
 
 
@@ -499,12 +522,18 @@ def remote_login():
     if on is None:
         return Finding(UNKNOWN, _("Couldn't find out whether remote login (SSH) is on."))
     status = firewall_status()
-    # Which port it uses is only written where administrators can read it. So
-    # either it's seen on the usual one, or the firewall has to block all.
-    ports = {port for protocol, port, _program in listening() or [] if protocol == "tcp"}
-    if on and status and status["on"] and not lets_all_in(status) and not unclear(status) and ports \
-            and not any(reach(status, "tcp", port) for port in ({22} if 22 in ports else ports)):
-        return Finding(NOTE, _("On, but the firewall doesn't let anyone reach it."), action=FIREWALL)
+    # Which port it uses is only written where administrators can read it, and
+    # whose ports are open isn't said for the system's own programs. So it's
+    # safe if the firewall closes every port that could be SSH's.
+    ports = sorted({port for protocol, port, program in listening() or []
+                    if protocol == "tcp" and program in ("", "sshd", "systemd")})
+    if on and status and status["on"] and not lets_all_in(status) and not unclear(status) and ports:
+        open_ones = [port for port in ports if reach(status, "tcp", port)]
+        if not open_ones:
+            return Finding(NOTE, _("On, but the firewall doesn't let anyone reach it."), action=FIREWALL)
+        if 22 in ports and 22 not in open_ones:
+            return Finding(UNKNOWN, _("On. The firewall closes its usual port, but it may be using another one that's open: {}."
+                                      ).format(listed(map(str, open_ones))), action=FIREWALL)
     if on:
         return Finding(LOOK, _("On. Someone who can reach this computer and knows a password can sign in from elsewhere."),
                        [_("Turning it off ends any connections that are open.")],
@@ -714,7 +743,7 @@ def hardening():
 
 def strict_level(rules, compared):
     """The parts of strict that aren't among the settings compared already"""
-    missing, waiting = [], []
+    missing, waiting, notes = [], [], []
     if rules is None:
         missing.append(_("Its list of settings is missing."))
     options = re.sub(r"(?m)^ *#.*$", "", read("/usr/share/indomitusos/strict-kernel-options") or "").split()
@@ -723,37 +752,70 @@ def strict_level(rules, compared):
         missing.append(_("Its kernel options couldn't be checked."))
     else:
         waiting = [option for option in options if option not in line.split()]
-    if not os.path.exists(ROOT + "/etc/modprobe.d/70-indomitusos-strict.conf"):
+    blocked = set(re.findall(r"(?m)^\s*install\s+(firewire[-_]\w+)\s+/(?:usr/)?bin/false\s*$",
+                             read("/etc/modprobe.d/70-indomitusos-strict.conf") or ""))
+    if not {"core", "ohci", "sbp2"} <= {name[9:] for name in blocked}:
         missing.append(_("FireWire isn't blocked."))
-    usb = unit_on("usbguard.service")
-    if not usb:
-        missing.append(_("New USB devices aren't blocked: USBGuard isn't running.") if usb is False
-                       else _("Couldn't find out whether new USB devices are blocked."))
+    elif re.search(r"(?m)^firewire_", read("/proc/modules") or ""):
+        waiting.append(_("the block on FireWire, which is in use now"))
+    usb, unsure = usb_protection()
+    if usb:
+        (notes if unsure else missing).append(usb)
     if missing:
         return Finding(LOOK, _("Strict was turned on, but not all of it is in use. Turning it on again in Welcome may help."),
                        missing + ([_("Not in use: {}").format(", ".join(waiting))] if waiting else []),
                        (_("Open Welcome"), WELCOME), mark="|".join(missing))
     if waiting:
-        return Finding(NOTE, _("Strict. Its kernel options are used after the next restart."), [", ".join(waiting)])
+        return Finding(NOTE, _("Strict. Some of it is used after the next restart."), [", ".join(waiting), *notes])
+    if notes:
+        return Finding(NOTE, _("Strict. {} settings and {} kernel options are in use.").format(compared, len(options)), notes)
     return Finding(GOOD, _("Strict. {} settings, {} kernel options and the block on new USB devices are in use.").format(
         compared, len(options)))
 
 
+def usb_protection():
+    """(what's wrong with the block on new USB devices, whether that's only that
+    it can't be told), or ("", False)"""
+    state = service("usbguard.service")
+    if state is None:
+        return _("Couldn't find out whether new USB devices are blocked."), False
+    if not state[0]:
+        return _("New USB devices aren't blocked: USBGuard isn't running."), False
+    if not state[1]:
+        return _("New USB devices are only blocked until the next restart: USBGuard isn't set to start."), False
+    # An administrator's own rules can say anything, so ask what happens to a
+    # device that no rule is about.
+    rules = {}
+    for name in ("InsertedDevicePolicy", "ImplicitPolicyTarget"):
+        code, out = run("usbguard", "get-parameter", name, timeout=5)
+        rules[name] = out.strip() if code == 0 else ""
+    inserted, other = rules.values()
+    if inserted in ("block", "reject") or inserted == "apply-policy" and other in ("block", "reject"):
+        return "", False
+    if inserted == "apply-policy" and other == "allow":
+        return _("New USB devices aren't blocked: USBGuard is running, but its rules allow them."), False
+    return _("USBGuard is running, but whether its rules block new USB devices couldn't be checked."), True
+
+
 def virus_signatures():
     newest = 0
-    for path in files("/var/lib/clamav/*.c[vl]d"):
-        head = (read(path, binary=True) or b"")[:512].decode("ascii", "replace")
+    # Only the start of the daily list says how old it is. The others are big.
+    for path in files("/var/lib/clamav/daily.c[vl]d"):
+        head = (read(path, binary=True, most=512) or b"").decode("ascii", "replace")
         # ClamAV-VDB:25 Dec 2026 04-25 -0500:27861:...
         found = re.match(r"ClamAV-VDB:(\d+ \w+ \d{4}) (\d\d)-(\d\d)", head)
-        if found and "daily" in path:
+        if found:
             try:
                 newest = max(newest, time.mktime(time.strptime(f"{found[1]} {found[2]}:{found[3]}", "%d %b %Y %H:%M")))
             except ValueError:
                 pass
-    updating = unit_on("clamav-freshclam.service")
+    state = service("clamav-freshclam.service")
     start = (_("Turn on updates"), ["pkexec", "systemctl", "enable", "--now", "clamav-freshclam.service"])
-    if updating is None:
+    if state is None:
         return Finding(UNKNOWN, _("Couldn't find out whether the virus list is being updated."))
+    updating, starts = state
+    if not newest and files("/var/lib/clamav/daily.c[vl]d"):
+        return Finding(UNKNOWN, _("Couldn't tell how old the virus list is."), action=None if updating else start)
     if not newest:
         if updating:
             return Finding(NOTE, _("The virus list hasn't been downloaded yet. That happens by itself, once there's a "
@@ -765,8 +827,11 @@ def virus_signatures():
     if time.time() - newest > 7 * DAY:
         return Finding(LOOK, age + " " + _("Scans can miss anything newer."),
                        action=None if updating else start, mark="old")
-    if updating is False:
-        return Finding(LOOK, age + " " + _("It isn't being updated."), action=start, mark="stopped")
+    if not updating:
+        return Finding(LOOK, age + " " + (_("It isn't being updated: the service for that is on, but isn't running.") if starts
+                                          else _("It isn't being updated.")), action=start, mark="stopped")
+    if not starts:
+        return Finding(NOTE, age + " " + _("It updates by itself, but only until the next restart."), action=start)
     return Finding(GOOD, age + " " + _("It updates by itself."),
                    [_("ClamAV scans when an app such as indiMailbox asks it to. Nothing is scanned in the background.")])
 

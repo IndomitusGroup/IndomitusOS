@@ -152,11 +152,12 @@ rechunk $target_image=image_name $tag=default_tag:
     NOTICES="$(podman run --rm --network=none --entrypoint cat "${target_image}:${tag}" \
         /usr/share/indomitusos/security-notices.json | jq -c .)"
 
+    # chunkah 0.7.1, pinned 2026-12-28. "Check for new app versions" says when to renew it.
     podman run --rm \
       --mount=type=image,src="${target_image}:${tag}",target=/chunkah \
       -v "${CHUNKAH_CONFIG_FILE}:/chunkah-config.json:ro,Z" \
       -v "${CHUNKAH_OUTPUT_DIR}:/run/out:Z" \
-      quay.io/coreos/chunkah:latest \
+      quay.io/coreos/chunkah@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523 \
       build \
       --verbose \
       --compressed \

@@ -4,6 +4,12 @@
 # Started from the menu, an app has nowhere to show an error, so one that can't
 # start would simply do nothing. This says what's going on instead: that the box
 # is still starting (the first time after a restart), or why the app didn't open.
+#
+# What an app prints can hold the names of files and private addresses, so none
+# of it goes to the system's log. If the app doesn't start, the end of it is
+# kept in last-problem.txt for a week, readable by this person only and without
+# such names. To see everything, run this in a terminal, or for all apps started
+# from the menu, set INDOMITUSOS_BOX_LOG=1 in ~/.config/environment.d/box-log.conf.
 # SPDX-License-Identifier: GPL-3.0-or-later
 import collections
 import contextlib
@@ -17,6 +23,8 @@ import time
 STATE = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "indomitusos-boxes")
 LOG = os.path.join(STATE, "last-problem.txt")
 SLOW = 3        # seconds before saying that the box is still starting
+KEEP = 7 * 86400        # how long last-problem.txt is kept
+VERBOSE = os.environ.get("INDOMITUSOS_BOX_LOG") == "1" or sys.stderr.isatty()
 EARLY = 20      # an app that fails within this many seconds didn't start properly
 # What a box says while it starts, and warnings that aren't the reason
 NOISE = re.compile(r"\[ OK \]|Container Setup Complete|^Starting container|^Setting up |^Integrating |"
@@ -75,12 +83,33 @@ def reason(lines, code, box, program):
     return "It closed right away without saying why."
 
 
+def private(text, given):
+    """text without what an app was given to open, addresses and file names.
+    given: the app's arguments"""
+    names = {n for arg in given if arg and not arg.startswith("-") for n in (arg, os.path.basename(arg.rstrip("/"))) if len(n) > 2}
+    for name in sorted(names, key=len, reverse=True):
+        text = text.replace(name, "<what it was given>")
+    text = re.sub(r"\b[a-z][a-z0-9+.-]*://[^\s\"'<>]+", "<address>", text, flags=re.I)
+    text = re.sub(r"\b[\w.+-]+@[\w-]+(\.[\w-]+)+", "<address>", text)
+    # In quotes first: such names can have spaces in them.
+    home = r"(?:/var)?/home/[^/\s\"']+"
+    text = re.sub(rf"([\"'])(?:{home}|/run/media|/mnt|/media|/tmp)/[^\"']*\1", "<file>", text)
+    return re.sub(rf"(?:{home}|/run/media|/mnt|/media|/tmp)(?:/[^\s\"':,;)]*)?", "<file>", text)
+
+
+def forget_old():
+    with contextlib.suppress(OSError):
+        if not 0 <= time.time() - os.stat(LOG).st_mtime < KEEP:
+            os.unlink(LOG)
+
+
 def main(args):
     if len(args) < 3 or args[1] != "--":
         sys.exit("Usage: indomitusos-box-launch BOX -- COMMAND ...")
     box, command = args[0], args[2:]
     name = app_name(command)
     program = next((os.path.basename(w) for w in command if "=" not in w and w != "env"), name)
+    forget_old()
     was_running = running(box)
     clean = lambda text: re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
     lines = collections.deque(maxlen=200)
@@ -97,10 +126,9 @@ def main(args):
             lines.append(line[:2000])
             if began[0] is None and "Container Setup Complete" in line:
                 began[0] = time.monotonic()
-            try:
-                print(line, file=sys.stderr, flush=True)    # to the session's log
-            except OSError:
-                pass
+            if VERBOSE:
+                with contextlib.suppress(OSError):
+                    print(line, file=sys.stderr, flush=True)
 
     reader = threading.Thread(target=listen, daemon=True)
     reader.start()
@@ -121,13 +149,11 @@ def main(args):
     if code in (0, 129, 130, 137, 143) or code < 0 or lasted > EARLY:
         return max(code, 0)
     os.makedirs(STATE, exist_ok=True)
-    # Only for this person, and without what the app was given to open: that's
-    # often a file's name or an address.
     with contextlib.suppress(OSError):
         os.unlink(LOG)
     with open(os.open(LOG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {name}  ({box}: {program})\n"
-                f"Ended with code {code} after {lasted:.1f} seconds\n\n" + "\n".join(lines) + "\n")
+                f"Ended with code {code} after {lasted:.1f} seconds\n\n" + "\n".join(private(line, command[1:]) for line in lines) + "\n")
     notify(f"{name} couldn't start", reason(list(lines), code, box, program), "dialog-error",
            replace=shown, lasts=20000)
     return code

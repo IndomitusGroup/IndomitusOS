@@ -9,6 +9,9 @@
 set -eu
 MAJOR=24
 DIST="${NODE_DIST:-https://nodejs.org/dist}/latest-v${MAJOR}.x"
+# Who may sign a release (see nodejs-keys.txt). In a box, the system's own files
+# are in /run/host.
+KEYS="${NODE_KEYS:-/run/host/usr/share/indomitusos-boxes/nodejs-keys.gpg}"
 
 case "$(uname -m)" in
     x86_64) arch=x64 ;;
@@ -42,6 +45,16 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 cd "${work}"
 echo "Installing Node.js ${new}"
+# The list of checksums has to be signed. It comes from the same place as the
+# download, so on its own it only shows that nothing broke on the way.
+command -v gpgv >/dev/null || { apt-get update -q; apt-get install -yq gpgv; }
+printf '%s\n' "${sums}" > SHASUMS256.txt
+curl -fsSL --retry 3 -o SHASUMS256.txt.sig "${DIST}/SHASUMS256.txt.sig"
+if ! gpgv --keyring "${KEYS}" SHASUMS256.txt.sig SHASUMS256.txt; then
+    echo "Node.js ${new} isn't signed by anyone IndomitusOS knows to make its releases, so it wasn't installed." >&2
+    echo "If somebody new does now, the next system update brings their key." >&2
+    exit 1
+fi
 curl -fsSL --retry 3 -o "${file}" "${DIST}/${file}"
 printf '%s\n' "${line}" | sha256sum -c -
 mkdir node

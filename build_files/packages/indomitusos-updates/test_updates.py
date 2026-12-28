@@ -39,6 +39,7 @@ class Checker(unittest.TestCase):
         checker.CHANGES = [f"{self.folder}/deploy"]
         self.booted, self.staged, self.newest = A, None, A
         self.online, self.fixes, self.apps, self.ran, self.can_download = True, {}, 0, [], True
+        self.mute, self.no_status = set(), False         # versions whose fixes can't be read
         self.no_flatpak, self.changed = False, set()     # which were changed with rpm-ostree
         checker.run, checker.bootc = self.run_, self.bootc
         checker.print = lambda *_a, **_k: None
@@ -51,6 +52,8 @@ class Checker(unittest.TestCase):
             # As in bootc: what a changed system runs, it doesn't say.
             return digest and {"image": None if slot in self.changed else {"imageDigest": digest},
                                "incompatible": slot in self.changed}
+        if args[0] == "status" and self.no_status:
+            return 1, "", "timeout"
         if args[0] == "status":
             return 0, json.dumps({"spec": {"image": {"image": "ghcr.io/x/y:latest"}},
                                   "status": {"booted": entry("booted", self.booted), "staged": entry("staged", self.staged)}}), ""
@@ -76,6 +79,8 @@ class Checker(unittest.TestCase):
             if not self.online and "--cached" not in cmd:
                 return 1, "", "offline"
             return 0, "app\n" * self.apps, ""
+        if cmd[0] == "skopeo" and cmd[3].split("@")[1] in self.mute:
+            return 1, "", "timeout"
         if cmd[0] == "skopeo":
             label = json.dumps([{"id": k, "why": v} for k, v in self.fixes.get(cmd[3].split("@")[1], {}).items()])
             return (0, json.dumps({"config": {"Labels": {checker.LABEL: label}}}), "") if self.online else (1, "", "offline")
@@ -259,6 +264,46 @@ class Checker(unittest.TestCase):
         self.assertEqual(len(count), 3)
 
 
+    def test_whose_fix(self):
+        """A runs, B is downloaded, C is the newest and has an urgent fix."""
+        fix = [{"id": "x", "why": "Fixes a hole."}]
+        self.staged, self.newest, self.fixes = B, C, {C: {"x": "Fixes a hole."}}
+        self.mute = {B}
+        status = self.expect([], 0, "staged", B, urgent=fix, urgent_fix="unsure", recheck=True)
+        notice = notifier.decide(status, {}, time.time())
+        self.assertIn("couldn't be found out", notice["body"])
+        self.assertNotIn("Restart to use it", icon.understand(status, {}, time.time())[1][0])
+        # Asked again within the hour, and then it's clear
+        self.mute = set()
+        self.expect(["--if-due"], 0, "available", C, urgent=fix, urgent_fix="download", recheck=False)
+        # Restarted into B, which didn't have it
+        self.booted, self.staged = B, None
+        self.expect(["--refresh"], 0, "available", C, urgent=fix, urgent_fix="download")
+        self.expect(["--download"], 0, "staged", C, urgent=fix, urgent_fix="restart")
+        self.assertIn("starts working when you restart", notifier.decide(checker.previous(), {}, time.time())["body"])
+
+    def test_newest_unreadable(self):
+        self.staged, self.newest, self.fixes = B, C, {C: {"x": "Fixes a hole."}}
+        self.mute = {C}
+        self.expect([], 0, "staged", B, urgent=[], urgent_fix="", recheck=True)
+        self.mute = set()
+        self.expect(["--if-due"], 0, "available", C, urgent_fix="download", recheck=False)
+
+    def test_bootc_fails(self):
+        """What was known before still is, but what runs now isn't an update."""
+        good = self.expect([], 0, "none")
+        self.no_status = True
+        self.expect(["--refresh"], 0, "none", recheck=True, booted=A, checked=good["checked"])
+        self.expect([], 1, "error", checked=good["checked"], recheck=True)
+        self.no_status, self.newest = False, B
+        self.expect(["--if-due"], 0, "available", B, recheck=False)
+        self.no_status = True
+        for how in (["--refresh"], []):
+            self.expect(how, 1 if not how else 0, "available", B, booted=A)
+        os.unlink(checker.OUT)
+        self.expect(["--refresh"], 0, "unknown", recheck=True)
+
+
 class Notices(unittest.TestCase):
     def life(self, days, icon, boxes=0, **status):
         """[(day, title)] for one look every hour."""
@@ -301,7 +346,8 @@ class Icon(unittest.TestCase):
                 ({}, {}, "none", "No updates known."),
                 ({"system": "error"}, {}, "none", "Couldn't look"),
                 ({"system": "none", "checked": now}, {}, "none", "Everything is up to date."),
-                ({"system": "none", "checked": now, "flatpak_updates": None}, {}, "none", "IndomitusOS is up to date. Couldn't"),
+                ({"system": "none", "checked": now, "flatpak_updates": None}, {}, "none", "IndomitusOS is up to date."),
+                ({"system": "none", "checked": now - 9 * DAY, "flatpak_checked": now}, {}, "none", "IndomitusOS hasn't been able"),
                 ({"system": "available", "checked": now}, {}, "available", "IndomitusOS update available."),
                 ({"system": "none", "checked": now, "flatpak_updates": 1}, {}, "available", "1 app update."),
                 ({"system": "none", "checked": now, "flatpak_updates": 1}, {"counts": {"a": 2, "b": 0}}, "available", "3 app"),
@@ -317,6 +363,24 @@ class Icon(unittest.TestCase):
             self.assertEqual((download, restart), (status.get("system") == "available",
                                                    status.get("system") in ("staged", "unblocking")))
             self.assertTrue(os.path.exists(f"{HERE}/indomitusos-updates-{got}-symbolic.svg"))
+
+    def test_old_news(self):
+        """A count from days ago, or one nobody could get, isn't shown as today's."""
+        now = time.time()
+        fresh = {"system": "none", "checked": now, "flatpak_updates": 0, "flatpak_checked": now}
+        text = lambda boxes=None, own=False, **more: " ".join(  # noqa: E731
+            icon.understand({**fresh, **more}, boxes or {}, now, own)[1])
+        self.assertIn("Everything is up to date.", text())
+        self.assertIn("Everything is up to date.", text({"counts": {"a": 0}, "failed": {"a": 1}}))
+        for said, words in ((text(flatpak_checked=now - 3 * DAY), "last looked for"),
+                            (text(flatpak_checked=now - 3 * DAY, flatpak_updates=2), "2 app updates. App updates were last looked for"),
+                            (text(flatpak_updates=None, flatpak_checked=0), "Couldn't look for app updates"),
+                            (text({"unsure": True}), "App boxes couldn't be looked at"),
+                            (text({"unsure": True, "counts": {"a": 2}}), "2 app updates. App boxes couldn't"),
+                            (text({"failed": {"a": 3}}), "App boxes couldn't be looked at"),
+                            (text(own=True), "IndomitusOS is up to date. Armory shows")):
+            self.assertIn(words, said)
+            self.assertNotIn("Everything", said)
 
 
 if __name__ == "__main__":

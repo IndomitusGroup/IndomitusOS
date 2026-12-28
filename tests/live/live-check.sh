@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs as root in the live system, started from the ISO (see live-test.py).
-# MODE: start (only see that it starts), window (also open the installer), or
+# MODE: secure (only see that it starts, with Secure Boot), window (also open the installer), or
 # install (install on the VM's empty disk, without questions).
 # shellcheck source=tests/live/common.sh
 . "$(dirname "$0")/common.sh"
@@ -20,8 +20,8 @@ else
     fail "the first window doesn't appear"
 fi
 shot live-desktop
-if [[ "${MODE}" == start ]]; then
-    [[ ! -d /sys/firmware/efi ]] || say "INFO $(mokutil --sb-state 2>&1 | head -n 1)"
+if [[ "${MODE}" == secure ]]; then
+    secure_boot
     finish
 fi
 
@@ -117,6 +117,8 @@ KS
             grep -hE 'ERR|CRT|WRN' /tmp/anaconda.log | tail -n 6
             grep -hE 'bootc|error|ERROR|skopeo' /tmp/program.log | tail -n 10)
     fi
+    # What the installer noted about boot files that were there: none, here
+    [[ ! -s /run/indomitusos-installer-efi ]] || fail "the installer found boot files on an empty disk"
     say "INFO least memory left: $(awk '/MemAvailable/ { print int($2 / 1024) }' /proc/meminfo) MB at the end; /var/tmp uses $(du -sm /var/tmp 2>/dev/null | cut -f1) MB"
     sync
 fi

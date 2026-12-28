@@ -284,7 +284,21 @@ class Card(Gtk.ListBoxRow):
                       lambda job: boxes.remove_app(self.name, app["package"], job))
 
     def on_rebuild(self):
+        how = {}
+
+        def start():
+            self.work(_("Rebuilding. This takes a few minutes."), lambda job: boxes.rebuild_box(self.name, job, **how),
+                      lambda lost: _("Rebuilt without: {}.").format(", ".join(lost)) if lost else "", failed=done)
+
         def done(result, _error):
+            if isinstance(result, boxes.Unreadable) and self.window.ask(
+                    _("Rebuild {} all the same?").format(boxes.title(self.name)),
+                    _("What's installed in the box couldn't be found out, so nothing was changed. This can happen when it "
+                      "doesn't start any more.\n\nIf you go on, what you installed from Armory is put back. The box you have "
+                      "now stays next to the new one, as {}, in case something in it is missing. You can delete it "
+                      "when you don't need it.").format(self.name + "-old"), _("Rebuild")):
+                how["unread"] = True
+                start()
             if not isinstance(result, boxes.Incomplete):
                 return
             if self.window.ask(
@@ -292,16 +306,15 @@ class Card(Gtk.ListBoxRow):
                     _("This couldn't be put back, so nothing was changed: {}.\n\nIf you go on, they're no longer in the "
                       "box and in the menu. Your files and their settings stay. To try once more with everything, "
                       "choose Cancel, and Rebuild again.").format(", ".join(result.missing.values())), _("Rebuild without them")):
-                self.work(_("Rebuilding. This takes a few minutes."),
-                          lambda job: boxes.rebuild_box(self.name, job, without=result.missing),
-                          lambda lost: _("Rebuilt without: {}.").format(", ".join(lost)) if lost else "")
+                how["without"] = result.missing
+                start()
 
         if self.window.ask(
                 _("Rebuild {}?").format(boxes.title(self.name)),
                 _("Use this if apps in this box stopped working. The box is made again from scratch and its apps are "
                   "put back, which takes a few minutes. Close them first.\n\nYour files and the apps' settings stay, as "
                   "they're in your home folder. If something goes wrong, the box you have now is kept."), _("Rebuild")):
-            self.work(_("Rebuilding. This takes a few minutes."), lambda job: boxes.rebuild_box(self.name, job), failed=done)
+            start()
 
     def on_stop_box(self):
         if self.window.ask(_("Stop {}?").format(boxes.title(self.name)),

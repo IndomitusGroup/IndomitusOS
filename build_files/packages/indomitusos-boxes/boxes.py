@@ -42,6 +42,7 @@ MADE = os.path.join(STATE_DIR, "made.json")
 HOMES = f"{HOME}/Boxes"
 # What a box is called while its replacement is being made
 ASIDE = "-before-rebuild"
+REBUILDS = os.path.join(STATE_DIR, "rebuilds.json")     # {box: how far its rebuild is}
 # Exported commands put away because the system has its own (see tidy_exports)
 SET_ASIDE = os.path.join(STATE_DIR, "set-aside")
 SYSTEM_BIN = ("/usr/local/bin", "/usr/bin", "/usr/local/sbin", "/usr/sbin")
@@ -328,6 +329,12 @@ def list_boxes(aside=False, sure=False):
                    for c in found if aside or not c["Names"][0].endswith(ASIDE)), key=lambda b: b["name"])
 
 
+def box_id(box):
+    """Podman's own number for a box, which stays when it's renamed. "" if unknown"""
+    code, out = capture(["podman", "container", "inspect", "--format", "{{.Id}}", box], timeout=30)
+    return out.strip() if code == 0 else ""
+
+
 def exists(box):
     return capture(["podman", "container", "exists", box], timeout=30)[0] == 0
 
@@ -442,8 +449,8 @@ def make_box(name, log):
 
 def discard(name):
     """Delete a container and nothing else ("distrobox rm" also deletes the
-    menu entries of its apps)."""
-    capture(["podman", "rm", "--force", "--volumes", "--time", "5", name], timeout=180)
+    menu entries of its apps). Returns whether it's gone."""
+    return capture(["podman", "rm", "--force", "--volumes", "--time", "5", name], timeout=180)[0] == 0 and not exists(name)
 
 
 def add_graphics(box, log=print):
@@ -521,14 +528,29 @@ class Incomplete(BoxError):
         super().__init__(f"The box is still as it was, because this couldn't be put back: {', '.join(missing.values())}.")
 
 
-def rebuild_box(box, log=print, without=()):
+class Unreadable(BoxError):
+    """What's installed in a box couldn't be found out, so nobody could say
+    what a rebuild would lose. Nothing was changed."""
+
+    def __init__(self, box):
+        super().__init__(f"What's installed in {title(box)} couldn't be found out, so it wasn't rebuilt. "
+                         "It's still as it was.")
+
+
+def rebuild_box(box, log=print, without=(), unread=False):
     """Make a box again from scratch and put its apps back.
 
     The old one is only deleted once the new one has everything, so if this
     fails or is interrupted, nothing has changed. If something can't be put
     back, that's an Incomplete, unless it's in without: packages someone said
-    they can do without. Returns their names. The person's own files aren't in
-    the box, so they're not touched."""
+    they can do without. If what's in the box can't be read, as when it doesn't
+    start any more, that's an Unreadable; with unread it's rebuilt all the
+    same, and the old one stays next to it under another name. Returns the
+    names of what's missing. The person's own files aren't in the box, so
+    they're not touched.
+
+    REBUILDS notes how far this is, so that what was interrupted is finished by
+    what's written there, and not by what the boxes are called."""
     recipe = recipes().get(box)
     if not recipe or not recipe.get("kind"):
         raise BoxError("Only boxes that App Boxes made from Fedora, Debian, Ubuntu or a relative can be rebuilt.")
@@ -537,17 +559,27 @@ def rebuild_box(box, log=print, without=()):
         if not exists(box):
             raise BoxError(f"There's no box called {box}. See: indomitusos-box list")
         kind, old = recipe.get("kind", "deb"), box + ASIDE
+        if exists(old):
+            raise BoxError(f"{title(box)} couldn't be rebuilt, because {old} is still there from the last time. "
+                           f"To delete that one: podman rm --force {old}")
         apps = load_json(APPS_FILE, {}).get(box, {})
         log("Looking at what's installed…")
         say_progress(log, None, "setup", can_cancel=True)
-        had = chosen_packages(box, kind)        # None if the box doesn't even start
+        had = chosen_packages(box, kind)
+        if had is None and not unread:
+            raise Unreadable(box)
         capture(["podman", "stop", "--time", "10", box], timeout=60)
+        with changed_json(REBUILDS) as going:
+            going[box] = {"old": box_id(box), "apps": apps, "done": False}
         if capture(["podman", "rename", box, old], timeout=60)[0] != 0:
+            finish_rebuild(box)
             raise BoxError(f"{title(box)} couldn't be rebuilt. It's still as it was.")
         missing = {}
         try:
             make_box(box, log)
-            fresh = chosen_packages(box, kind) or set()
+            fresh = chosen_packages(box, kind)
+            if fresh is None:
+                raise BoxError("The new box doesn't say what's in it.")
             for app in apps.values():
                 if isinstance(log, Job) and log.cancelled:
                     raise BoxError("Cancelled.")
@@ -572,18 +604,20 @@ def rebuild_box(box, log=print, without=()):
                 raise Incomplete(box, missing)
             # From here on the new box stays.
             say_progress(log, None, "install", can_cancel=False)
+            with changed_json(REBUILDS) as going:
+                going[box].update(done=True, keep=had is None)
         except BaseException as e:
             log("Putting the old box back…")
-            finish_rebuild(box)
-            # What was noted about its apps goes back too.
-            with changed_json(APPS_FILE) as noted:
-                noted[box] = apps
-            if isinstance(e, Incomplete):
+            back = finish_rebuild(box)
+            if isinstance(e, Incomplete) and back:
                 raise
             if isinstance(e, BoxError):
-                raise BoxError(f"{e} The box is still as it was.") from e
+                raise BoxError(f"{e} " + ("The box is still as it was." if back else
+                                          f"The old box is still there, as {old}, and is put back the next time "
+                                          "you sign in.")) from e
             raise
-        discard(old)
+        if not finish_rebuild(box):
+            log(f"The old box couldn't be deleted. That's tried again the next time you sign in ({old}).")
     with lock(box, log=log):
         for package in missing:
             forget_app(box, package)
@@ -603,16 +637,58 @@ def _put_back(box, kind, app, log):
 
 
 def finish_rebuild(only=None):
-    """Go back to the old box if a rebuild stopped half-way, as when the
-    computer was turned off. Does nothing while one is still going on."""
-    for name in [b["name"][:-len(ASIDE)] for b in list_boxes(aside=True) if b["name"].endswith(ASIDE)]:
+    """Finish what a rebuild left behind when it failed or the computer was
+    turned off: go back to the old box, or, if the new one was complete,
+    delete the old one. Doing it again changes nothing. Leaves alone what's
+    being rebuilt right now. Returns whether everything is finished."""
+    finished = True
+    if only is None:
+        # From a version that didn't note anything: a box that's only there
+        # under its other name gets its own back. Nothing is deleted.
+        there, noted = {b["name"] for b in list_boxes(aside=True)}, load_json(REBUILDS, {})
+        for name in [n[:-len(ASIDE)] for n in there if n.endswith(ASIDE)]:
+            if name not in there and name not in noted:
+                with lock(name, wait=False) as free:
+                    if free:
+                        capture(["podman", "rename", name + ASIDE, name], timeout=60)
+    for name, note in load_json(REBUILDS, {}).items():
         if only not in (None, name):
             continue
         with lock(name, wait=False) as free:
-            if free and exists(name + ASIDE):
-                if exists(name):
-                    discard(name)
-                capture(["podman", "rename", name + ASIDE, name], timeout=60)
+            if not free:
+                continue
+            if not _finish(name, note):
+                finished = False
+                continue
+            with changed_json(REBUILDS) as going:
+                going.pop(name, None)
+    return finished
+
+
+def _finish(name, note):
+    old = name + ASIDE
+    try:
+        there = {b["name"] for b in list_boxes(aside=True, sure=True)}
+    except BoxError:
+        return False
+    if old not in there:        # it hadn't begun, or it's finished
+        return True
+    known = note.get("old")
+    if known and box_id(old) != known:
+        return False            # another box that's called that
+    if note.get("done"):
+        if not note.get("keep"):
+            return discard(old)
+        # Nobody knows what's in it, so that's for the person to say.
+        return capture(["podman", "rename", old, free_name(f"{name}-old", there | set(recipes()))], timeout=60)[0] == 0
+    if name in there and (known and box_id(name) == known or not discard(name)):
+        return False
+    if capture(["podman", "rename", old, name], timeout=60)[0] != 0:
+        return False
+    # What was noted about its apps goes back too.
+    with changed_json(APPS_FILE) as noted:
+        noted[name] = note.get("apps") or {}
+    return True
 
 
 def terminal_command(box, folder=None):
@@ -1373,7 +1449,10 @@ def check_updates():
         present = list_boxes(sure=True)
     except BoxError as e:
         # Not the same as having no boxes: what was known stays, and isn't new.
+        # The next time that works, this is gone.
         print(e, file=sys.stderr)
+        with changed_json(UPDATES_FILE) as saved:
+            saved["unsure"] = True
         return {**before, "unsure": True}
     for box in present:
         if box["state"] == "created":   # never opened, so not set up yet

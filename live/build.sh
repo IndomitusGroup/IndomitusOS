@@ -21,7 +21,7 @@ test -e /usr/share/xsessions/cinnamon.desktop
 
 cp -R "${FILES}/." /
 chmod 0440 /etc/sudoers.d/liveuser
-chmod 0755 /usr/bin/indomitusos-live-greeting
+chmod 0755 /usr/bin/indomitusos-live-greeting /usr/libexec/indomitusos-installer-efi
 
 # The installer calls the system what this file says.
 echo "IndomitusOS release $(. /etc/os-release; echo "${VERSION_ID}")" > /tmp/system-release

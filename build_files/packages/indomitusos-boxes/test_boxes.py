@@ -45,7 +45,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.folder)
-        for name in ("STATE_DIR", "KEPT", "APPS_FILE", "UPDATES_FILE", "COMMANDS", "MADE", "CONFIG", "LAUNCHERS", "BIN_DIR", "SET_ASIDE"):
+        for name in ("STATE_DIR", "KEPT", "APPS_FILE", "UPDATES_FILE", "REBUILDS", "COMMANDS", "MADE", "CONFIG", "LAUNCHERS", "BIN_DIR", "SET_ASIDE"):
             self.change(name, f"{self.folder}/{name}")
         self.change("lock", lambda *_a, **_k: contextlib.nullcontext(True))
 
@@ -102,9 +102,10 @@ class Updates(Base):
         for answer in ((125, ""), (0, "not json")):
             self.change("capture", lambda *_a, answer=answer, **_k: answer)
             self.assertTrue(boxes.check_updates()["unsure"])
-            self.assertEqual(boxes.load_json(boxes.UPDATES_FILE, {}), self.known)
+            self.assertEqual(boxes.load_json(boxes.UPDATES_FILE, {}), {**self.known, "unsure": True})
         self.change("capture", lambda *_a, **_k: (0, "[]"))
         self.assertEqual(boxes.check_updates()["counts"], {})      # really none
+        self.assertNotIn("unsure", boxes.load_json(boxes.UPDATES_FILE, {}))
 
     def test_busy_or_unreadable(self):
         self.change("list_boxes", lambda **_k: [{"name": n, "state": "exited"} for n in "abc"])
@@ -133,7 +134,7 @@ class Rebuild(Base):
 
     def setUp(self):
         super().setUp()
-        self.podman, self.broken = {"b"}, set()
+        self.podman, self.broken, self.stuck = {"b": "id-1"}, set(), set()     # {name: number}, and what fails
         app = lambda name, kind="deb": {"package": name, "name": name.title(), "kind": kind, "version": "1", "launchers": [],  # noqa: E731
                                         "source_launchers": ["/x"] if kind == "launcher" else [], "commands": []}
         self.apps = {"b": {"one": app("one"), "two": app("two"), "three": app("three", "launcher")}}
@@ -146,7 +147,7 @@ class Rebuild(Base):
         self.change("exists", lambda name: name in self.podman)
         self.change("capture", self.capture)
         self.change("list_boxes", lambda **_k: [{"name": n, "state": "exited"} for n in sorted(self.podman)])
-        self.change("make_box", lambda name, _log: self.podman.add(name))
+        self.change("make_box", lambda name, _log: self.podman.update({name: "id-2"}))
         self.change("chosen_packages", lambda box, _kind: {"base", "libx"} if len(self.podman) == 1 else {"base"})
         self.change("launchers_in", lambda _box: [("/x", "Three")] if "three" not in self.broken else [])
         self.change("_install_file", lambda _b, _k, package, _p, _l: self.fails(package))
@@ -158,22 +159,26 @@ class Rebuild(Base):
             raise boxes.BoxError(f"{package} didn't install.")
 
     def capture(self, cmd, **_more):
+        if cmd[1] in self.stuck:
+            return 125, ""
         if cmd[:2] == ["podman", "rename"]:
-            self.podman.remove(cmd[2])
-            self.podman.add(cmd[3])
+            self.podman[cmd[3]] = self.podman.pop(cmd[2])
         if cmd[:2] == ["podman", "rm"]:
-            self.podman.discard(cmd[-1])
+            self.podman.pop(cmd[-1], None)
+        if cmd[:3] == ["podman", "container", "inspect"]:
+            return (0, self.podman[cmd[-1]] + "\n") if cmd[-1] in self.podman else (125, "")
         return 0, ""
 
-    def unchanged(self):
-        self.assertEqual(self.podman, {"b"})
+    def unchanged(self, number="id-1"):
+        self.assertEqual(self.podman, {"b": number})
+        self.assertEqual(boxes.load_json(boxes.REBUILDS, {}), {})
         self.assertEqual(boxes.load_json(boxes.APPS_FILE, {}), self.apps)
         for name in ("one", "two"):
             self.assertTrue(os.path.exists(boxes.kept_file("b", name, "deb")))
 
     def test_works(self):
         self.assertEqual(boxes.rebuild_box("b", lambda _t: None), [])
-        self.unchanged()
+        self.unchanged("id-2")
 
     def test_something_missing(self):
         for name in ("two", "libx", "three"):
@@ -193,9 +198,68 @@ class Rebuild(Base):
         self.assertFalse(os.path.exists(boxes.kept_file("b", "two", "deb")))
 
     def test_turned_off_half_way(self):
-        self.podman = {"b", "b" + boxes.ASIDE}
-        boxes.finish_rebuild()
+        """Before and after each step that counts, and finishing it twice"""
+        aside, note = "b" + boxes.ASIDE, {"old": "id-1", "apps": self.apps["b"], "done": False}
+        for podman, done, number in (({"b": "id-1"}, False, "id-1"), ({aside: "id-1"}, False, "id-1"),
+                                     ({"b": "id-2", aside: "id-1"}, False, "id-1"),
+                                     ({"b": "id-2", aside: "id-1"}, True, "id-2"), ({"b": "id-2"}, True, "id-2")):
+            self.podman = dict(podman)
+            boxes.save_json(boxes.REBUILDS, {"b": {**note, "done": done}})
+            for _again in range(2):
+                self.assertTrue(boxes.finish_rebuild())
+                self.unchanged(number)
+
+    def test_podman_fails_afterwards(self):
+        """The old box can't be deleted: the new one stays, now and later."""
+        self.stuck = {"rm"}
+        self.assertEqual(boxes.rebuild_box("b", lambda _t: None), [])
+        both = {"b": "id-2", "b" + boxes.ASIDE: "id-1"}
+        self.assertEqual(self.podman, both)
+        self.assertFalse(boxes.finish_rebuild())
+        self.assertEqual(self.podman, both)
+        with self.assertRaisesRegex(boxes.BoxError, "still there"):
+            boxes.rebuild_box("b", lambda _t: None)
+        self.stuck = set()
+        self.assertTrue(boxes.finish_rebuild())
+        self.unchanged("id-2")
+
+    def test_cannot_go_back(self):
+        """Something is missing, and then Podman stops working."""
+        self.broken = {"libx"}
+        self.change("launchers_in", lambda _b: self.stuck.update({"rm", "rename"}) or [("/x", "Three")])
+        with self.assertRaisesRegex(boxes.BoxError, "still there, as b" + boxes.ASIDE):
+            boxes.rebuild_box("b", lambda _t: None)
+        self.stuck = set()
+        self.assertTrue(boxes.finish_rebuild())
         self.unchanged()
+
+    def test_contents_unknown(self):
+        self.change("chosen_packages", lambda box, _kind: {"base"} if self.podman[box] == "id-2" else None)
+        with self.assertRaises(boxes.Unreadable):
+            boxes.rebuild_box("b", lambda _t: None)
+        self.unchanged()
+        boxes.rebuild_box("b", lambda _t: None, unread=True)
+        self.assertEqual(self.podman, {"b": "id-2", "b-old": "id-1"})      # for the person to look at
+        # ... and if the new one can't be read, it isn't known to be complete
+        self.podman = {"b": "id-1"}
+        self.change("chosen_packages", lambda box, _kind: {"base"} if self.podman[box] == "id-1" else None)
+        with self.assertRaisesRegex(boxes.BoxError, "still as it was"):
+            boxes.rebuild_box("b", lambda _t: None)
+        self.unchanged()
+
+    def test_boxes_that_only_look_like_it(self):
+        """Nothing is deleted because of its name alone."""
+        both = {"b": "id-5", "b" + boxes.ASIDE: "id-6"}
+        self.podman = dict(both)
+        boxes.finish_rebuild()
+        self.assertEqual(self.podman, both)
+        boxes.save_json(boxes.REBUILDS, {"b": {"old": "id-1", "apps": {}, "done": True}})
+        self.assertFalse(boxes.finish_rebuild())
+        self.assertEqual(self.podman, both)
+        self.podman = {"b" + boxes.ASIDE: "id-6"}       # left by an older version
+        boxes.save_json(boxes.REBUILDS, {})
+        boxes.finish_rebuild()
+        self.assertEqual(self.podman, {"b": "id-6"})
 
 
 if __name__ == "__main__":

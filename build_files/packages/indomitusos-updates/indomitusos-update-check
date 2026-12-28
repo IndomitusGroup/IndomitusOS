@@ -23,7 +23,12 @@ What it finds goes to /run/indomitusos/updates.json:
             (someone changed the system itself, with "rpm-ostree install" for
             example: bootc refuses to update it) or unblocking (that was
             undone, and updates work again after a restart)
-  update    the version (digest) that's about, and urgent what it fixes
+  update    the version (digest) that's about
+  urgent    the serious flaws that a newer version fixes, and urgent_fix what
+            puts those fixes to use: restart (what's downloaded is known to
+            have them), download (that comes first) or unsure (something is
+            downloaded, but whether it has them couldn't be found out)
+  recheck   something couldn't be found out, so look again within the hour
   booted, staged, newest
             the versions that run, are downloaded, and are known to exist
   checked   when it last looked successfully, 0 if it hasn't since the start
@@ -126,12 +131,16 @@ class System:
     """What bootc knows about this system's images."""
 
     def __init__(self):
-        _code, out, _err = bootc("status", "--json")
+        code, out, err = bootc("status", "--json")
         try:
-            host = json.loads(out)
+            host = json.loads(out) if code == 0 else {}
         except ValueError:
             host = {}
         self.status = host.get("status") or {}
+        # Without what runs now, nothing can be compared with it.
+        self.known = bool(self.status.get("booted"))
+        if not self.known:
+            log(f"bootc doesn't say which versions there are: {(err or out).strip()[:500]}")
         image = ((host.get("spec") or {}).get("image") or {}).get("image") or ""
         self.image = image
         self.repo = re.sub(r"(@sha256:\w+|:[\w.-]+)$", "", image)
@@ -219,14 +228,21 @@ def keep(before, newest, notices, *digests):
         log(f"Couldn't keep what was found: {e}")
 
 
+SYSTEM = ("system", "update", "booted", "staged", "newest", "image", "urgent", "urgent_fix")      # what assess finds
+
+
 def assess(system, newest, seen, last, ask):
     """What to tell the user, from the versions that run, are downloaded and
     exist. ask: whether servers may be asked about versions not seen yet."""
     booted, staged = system.digest("booted"), system.digest("staged")
+    if not system.known:
+        # bootc has a problem. What was known before still is, but nothing new.
+        return {"system": "unknown", "update": "", "booted": "", "staged": "", "newest": newest, "image": "",
+                "urgent": [], "urgent_fix": "", **{k: last[k] for k in SYSTEM if k in last}, "recheck": True}
     if system.blocked():
         # Nothing else can be found out, or done, until that's over.
         return {"system": system.blocked(), "update": "", "booted": booted, "staged": staged, "newest": newest,
-                "image": system.image or last.get("image") or "", "recheck": False, "urgent": []}
+                "image": system.image or last.get("image") or "", "recheck": False, "urgent": [], "urgent_fix": ""}
     newest = newest if newest != booted else ""
     notices, own = dict(seen["notices"]), own_notices()
     for digest in {staged, newest} - {""}:
@@ -236,32 +252,35 @@ def assess(system, newest, seen, last, ask):
     def fixes(digest):
         return {k: v for k, v in (notices.get(digest) or {}).items() if k not in own}
 
-    recheck = False
-    if staged and newest not in ("", staged) and set(fixes(newest)) - set(fixes(staged)):
+    if staged and notices.get(staged) is None:
+        # Nobody can say now what it fixes. It may be newer than the newest one
+        # known here, if someone just downloaded it. Either way, restarting
+        # comes first, but without a promise that it helps.
+        state, digest, urgent, how = "staged", staged, fixes(newest), "unsure"
+    elif staged and set(fixes(newest)) - set(fixes(staged)):
         # The downloaded update lacks an urgent fix that a newer one has.
-        state, digest = "available", newest
-        if notices.get(staged) is None:
-            # Unless it's newer still, which can't be found out now: someone
-            # just downloaded it. Either way, restarting comes first.
-            state, digest, recheck = "staged", staged, True
+        state, digest, urgent, how = "available", newest, fixes(newest), "download"
     elif staged:
-        state, digest = "staged", staged
-        recheck = notices.get(staged) is None
+        state, digest, urgent, how = "staged", staged, fixes(staged), "restart"
     elif newest:
-        state, digest = "available", newest
-        recheck = notices.get(newest) is None
+        state, digest, urgent, how = "available", newest, fixes(newest), "download"
     else:
-        state, digest = "none", ""
-    urgent = fixes(newest) if digest == staged and notices.get(staged) is None else fixes(digest)
+        state, digest, urgent, how = "none", "", {}, ""
+    recheck = any(notices.get(d) is None for d in {staged, newest} - {""})
     keep(seen, newest, notices, booted, staged, newest)
     return {"system": state, "update": digest, "booted": booted, "staged": staged, "newest": newest or staged or booted,
             "image": system.image or last.get("image") or "", "recheck": recheck,
-            "urgent": [{"id": k, "why": v} for k, v in urgent.items()]}
+            "urgent": [{"id": k, "why": v} for k, v in urgent.items()], "urgent_fix": how if urgent else ""}
 
 
 def check_system(download, last):
     """(whether it could look, whether a download failed, what assess says)"""
     system, seen = System(), kept()
+    if not system.known:
+        found = assess(system, seen["newest"], seen, last, ask=False)
+        if found["system"] in ("none", "unknown"):
+            found["system"] = "error"
+        return False, download, found
     if system.blocked():
         log("bootc doesn't update this system, because it was changed with rpm-ostree")
         return False, download, assess(system, last.get("newest") or seen["newest"], seen, last, ask=False)
@@ -274,6 +293,9 @@ def check_system(download, last):
             found["system"] = "error"
         return False, download, found
     system = System()               # now with what the check found
+    if not system.known:
+        found = assess(system, seen["newest"], seen, last, ask=False)
+        return False, download, {**found, "system": "error"} if found["system"] in ("none", "unknown") else found
     booted, staged = system.digest("booted"), system.digest("staged")
     newest, failed = staged or booted, False
     if "Update available" in out:
@@ -285,7 +307,8 @@ def check_system(download, last):
             if code != 0:
                 log((err or out).strip())
                 failed = True
-            system = System()
+            after = System()
+            system = after if after.known else system
             if not failed:
                 newest = system.digest("staged") or newest
     found = assess(system, newest, seen, last, ask=True)
@@ -314,7 +337,7 @@ def refresh():
               "flatpak_checked": 0, **last, **assess(system, last.get("newest") or seen["newest"], seen, last, ask=False)}
     if result["system"] == "none" and last.get("system") in (None, "unknown", "error"):
         result["system"] = last.get("system") or "unknown"
-    if last.get("system") in BLOCKED and result["system"] not in BLOCKED:
+    if system.known and last.get("system") in BLOCKED and result["system"] not in BLOCKED:
         # Now it can look again, and it's been a while.
         result.update(recheck=True, **({"system": "unknown"} if result["system"] == "none" else {}))
     if last.get("flatpak_checked"):

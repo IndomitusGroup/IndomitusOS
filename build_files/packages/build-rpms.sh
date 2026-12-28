@@ -23,9 +23,16 @@ dnf -y install rpm-build rpmdevtools dnf5-plugins
 # was chosen: sources.sha256 next to the spec has a line for each file. After
 # changing a version, the message here says what the new line is.
 check_sources() {
-    local spec="$1" folder="$2" list url file sum
+    local spec="$1" folder="$2" list urls url file sum checked="" expected
     list="$(dirname "${spec}")/sources.sha256"
+    # Not finding out what there is to check isn't the same as nothing to check.
+    if ! urls="$(spectool -l "${spec}")"; then
+        echo "::error::$(basename "${spec}"): couldn't find out what it downloads."
+        return 1
+    fi
+    urls="$(sed -nE 's/^(Source|Patch)[0-9]*: *([a-z][a-z0-9+.-]*:\/\/.*)$/\2/p' <<< "${urls}")"
     while read -r url; do
+        [[ -n "${url}" ]] || continue
         file="$(basename "${url##*#/}")"
         sum="$(cd "${folder}" && sha256sum "${file}")"
         if ! grep -qxF "${sum}" "${list}" 2>/dev/null; then
@@ -35,7 +42,15 @@ check_sources() {
             return 1
         fi
         echo "Checked: ${file}"
-    done < <(spectool -l "${spec}" | sed -nE 's/^(Source|Patch)[0-9]*: *(https?:.*)$/\2/p')
+        checked+="${sum}"$'\n'
+    done <<< "${urls}"
+    # And the other way around: a line for a file that isn't used any more, or
+    # that wasn't looked at just now
+    expected="$(grep . "${list}" 2>/dev/null || true)"
+    if [[ "$(sort -u <<< "${checked%$'\n'}")" != "$(sort -u <<< "${expected}")" ]]; then
+        echo "::error::$(basename "${spec}"): sources.sha256 has other files than the ones it downloads."
+        return 1
+    fi
 }
 
 for spec in "${specs[@]}"; do

@@ -2,7 +2,7 @@
 # to this spec.
 
 Name:           indomitusos-guardroom
-Version:        1.3.1
+Version:        1.4.0
 Release:        1.indomitusos%{?dist}
 Summary:        See how this computer is protected, and what could be better
 License:        GPL-3.0-or-later
@@ -38,7 +38,7 @@ Requires:       procps-ng
 Requires:       util-linux
 Requires:       indomitusos-boxes
 Requires:       indomitusos-hardening
-Requires:       indomitusos-updates
+Requires:       indomitusos-updates >= 1.4.0
 
 %description
 Guardroom shows how a computer is protected: updates and their signatures, the
@@ -85,6 +85,15 @@ PYTHONPATH=%{buildroot}%{_datadir}/indomitusos-guardroom python3 -B %{SOURCE4}
 %{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Guardroom.svg
 
 %changelog
+* Mon Dec 28 2026 IndomitusOS <hello@indomitusgroup.com> - 1.4.0-1.indomitusos
+- Says that something protects this computer only if it's really running, not if
+  it's just set to start
+- Strict: also looks at what USBGuard does with new devices, and at FireWire
+- Remote login: says so if another open port may be the one it uses
+- Updates: says so if the signing key can't be compared with the original, or if
+  it isn't known whether a downloaded update has an urgent fix
+- Reads only the start of the virus list, not the whole file
+
 * Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.3.1-1.indomitusos
 - Opens the size it was left at
 

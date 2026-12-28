@@ -362,13 +362,23 @@ def main(args):
     if command == "rebuild" and len(rest) == 1:
         if ask(f"Make {boxes.title(rest[0])} again from scratch and put its apps back? This takes a few "
                "minutes and closes its open apps. Your own files stay."):
-            try:
-                lost = boxes.rebuild_box(rest[0], say)
-            except boxes.Incomplete as e:
-                say(str(e))
-                if not sys.stdin.isatty() or not ask(f"Rebuild it without {', '.join(e.missing.values())}?"):
-                    return 1
-                lost = boxes.rebuild_box(rest[0], say, without=e.missing)
+            how = {}
+            while True:
+                try:
+                    lost = boxes.rebuild_box(rest[0], say, **how)
+                    break
+                except boxes.Unreadable as e:
+                    say(str(e))
+                    say(f"You can rebuild it all the same. What was installed from Armory is put back, and the box you have "
+                        f"now stays next to the new one, called {rest[0]}-old.")
+                    if not sys.stdin.isatty() or not ask("Rebuild it?"):
+                        return 1
+                    how["unread"] = True
+                except boxes.Incomplete as e:
+                    say(str(e))
+                    if not sys.stdin.isatty() or not ask(f"Rebuild it without {', '.join(e.missing.values())}?"):
+                        return 1
+                    how["without"] = e.missing
             say(f"{boxes.title(rest[0])} is rebuilt.")
             if lost:
                 say("Couldn't put back: " + ", ".join(lost))

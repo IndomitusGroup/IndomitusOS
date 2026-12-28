@@ -2,7 +2,7 @@
 # this folder (no download), so it builds from the files next to this spec.
 
 Name:           indomitusos-welcome
-Version:        1.6.5
+Version:        1.6.6
 Release:        1.indomitusos%{?dist}
 Summary:        First steps, apps and help for IndomitusOS
 License:        GPL-3.0-or-later
@@ -28,7 +28,7 @@ Requires:       rpm-ostree
 Requires:       bootc
 Requires:       indomitusos-updates >= 1.2.0
 Requires:       indomitusos-hardening
-Requires:       indomitusos-boxes >= 1.4.0
+Requires:       indomitusos-boxes >= 1.8.0
 Requires:       indomitusos-guardroom >= 1.1.0
 Requires:       indomitus-classic-theme
 
@@ -66,6 +66,10 @@ desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-welco
 %{_datadir}/icons/hicolor/128x128/apps/indomitusos-welcome.png
 
 %changelog
+* Mon Dec 28 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.6-1.indomitusos
+- Switching the Classic look doesn't hold up the window
+- Says when it isn't known whether a downloaded update has an urgent fix
+
 * Sun Dec 27 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.5-1.indomitusos
 - The fingerprint reader's row opens Fingerprints. It said Users and Groups,
   which has nothing for fingerprints on Cinnamon

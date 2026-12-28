@@ -5,10 +5,11 @@ Usage: live-test.py IMAGE.iso OUTPUT-FOLDER [sha256:DIGEST-OF-THE-SYSTEM-IMAGE]
 
   1. BIOS, from a USB stick: the desktop starts and the installer opens
   2. UEFI, from a disc: installs on an empty, encrypted disk
-  3. that disk: IndomitusOS starts from it and is set up right
-  4. UEFI with Secure Boot: the ISO starts (only reported)
+  3. that disk, with Secure Boot: IndomitusOS starts from it and is set up right
+  4. UEFI with Secure Boot: the ISO starts
 
-Exits 0 if everything that must work does. OUTPUT-FOLDER gets screenshots, logs
+Exits 0 if everything that must work does. Secure Boot is only left out if this
+computer doesn't have the firmware for it, and then the summary says so. OUTPUT-FOLDER gets screenshots, logs
 and a summary. The scripts that run inside are handed to the VM as a systemd
 credential, so the ISO under test is exactly the one that people download.
 """
@@ -124,7 +125,7 @@ def run(name, out, firmware, drives, script, mode, digest, minutes):
             line, partial = partial.rstrip("\r\n"), ""
             if typed and not heard:
                 results.append(("PASS", "the disk's passphrase is typed with the chosen keyboard layout") if typed % 2
-                               else ("WARN", "the question for the disk's passphrase uses the American keyboard layout"))
+                               else ("FAIL", "the question for the disk's passphrase uses the American keyboard layout"))
                 print(*results[-1], flush=True)
             heard = True
             kind, _, text = line.partition(" ")
@@ -169,6 +170,7 @@ def main():
     hard = ["-drive", f"if=none,id=disk,format=qcow2,cache=unsafe,discard=unmap,file={disk}",
             "-device", "virtio-blk-pci,drive=disk,bootindex=2"]
 
+    secure = all(os.path.exists(path) for path in FIRMWARE["secure"])
     everything = []
     first = run("1-desktop-and-installer", out, "bios", [*stick, *hard], "live-check.sh", "window", digest, 20)
     everything.append(("The live desktop and the installer's window (BIOS, USB)", first))
@@ -178,11 +180,12 @@ def main():
         everything.append(("The installed system", [("WARN", "not tried: it wasn't installed")]))
     else:
         everything.append(("The installed system", run(
-            "3-installed-system", out, "uefi", hard, "installed-check.sh", "installed", digest, 25)))
-    if os.path.exists(FIRMWARE["secure"][0]):
-        fourth = run("4-secure-boot", out, "secure", disc, "live-check.sh", "start", digest, 10)
-        # This is as much a test of the VM's own Secure Boot as of the ISO's.
-        everything.append(("Secure Boot", [("WARN" if kind == "FAIL" else kind, text) for kind, text in fourth]))
+            "3-installed-system", out, "secure" if secure else "uefi", hard, "installed-check.sh",
+            "secure" if secure else "installed", digest, 25)))
+    if secure:
+        everything.append(("Secure Boot", run("4-secure-boot", out, "secure", disc, "live-check.sh", "secure", digest, 10)))
+    else:
+        everything.append(("Secure Boot", [("WARN", "not tried: there's no firmware for it here")]))
     os.unlink(disk)
 
     failed = [text for _, results in everything for kind, text in results if kind == "FAIL"]

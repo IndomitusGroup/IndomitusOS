@@ -30,7 +30,9 @@ check "SELinux is enforcing" "SELinux isn't enforcing" test "$(getenforce)" = En
 check "the computer is called indomitusos" "the computer is called $(hostname)" test "$(hostname)" = indomitusos
 check "the user account is there and may administer" "the user account isn't set up right: $(id tester 2>&1)" \
     bash -c 'id -nG tester | grep -qw wheel'
-grep -qw 'vconsole.keymap=de' /proc/cmdline || warn "the question for the passphrase isn't told the chosen keyboard layout"
+check "the question for the passphrase is told the chosen keyboard layout" \
+    "the question for the passphrase isn't told the chosen keyboard layout" grep -qw 'vconsole.keymap=de' /proc/cmdline
+[[ "${MODE}" != secure ]] || secure_boot
 check "there's a picture while starting, instead of messages" "messages are shown while starting, instead of a picture" \
     bash -c 'grep -qw rhgb /proc/cmdline && grep -qw quiet /proc/cmdline'
 
@@ -65,17 +67,55 @@ else
     fail "an update is offered for what was just installed: $(tail -n 3 /run/live-test-out | tr '\n' ' ')"
 fi
 
+# ... and with another key, updates are refused. With the right one, they work again.
+KEY=/etc/pki/containers/indomitusos.pub
+look_again() {
+    : > /run/live-test-out
+    timeout 240 systemd-run --quiet --wait --collect --property="StandardOutput=file:/run/live-test-out" \
+        --property="StandardError=file:/run/live-test-out" bootc upgrade --check
+}
+cp "${KEY}" /root/real-key.pub
+openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl ec -pubout -out "${KEY}" 2>/dev/null
+look_again
+WRONG="$(cat /run/live-test-out)"
+cat /root/real-key.pub > "${KEY}"
+look_again
+if grep -qE '^(Update available|No changes)' <<< "${WRONG}"; then
+    fail "an update signed with a different key was accepted"
+elif ! grep -qiE 'signature|rejected' <<< "${WRONG}" || ! grep -qE '^(Update available|No changes)' /run/live-test-out; then
+    warn "couldn't test an update signed with a different key: $(tail -n 2 <<< "${WRONG}" | tr '\n' ' ')"
+else
+    pass "an update signed with a different key is refused"
+fi
+
 ABOUT="$(LC_ALL=C firewall-cmd --list-all 2>&1)"
+# Every zone that a network uses, and not only the one for new networks
+ACTIVE="$(firewall-cmd --get-active-zones 2>/dev/null | grep -vE '^ ' | sed 's/ (.*//' | grep -vx public | tr '\n' ' ')"
 if [[ "$(firewall-cmd --state 2>&1)" == running && "$(firewall-cmd --get-default-zone)" == public ]] \
         && grep -qx '  services: dhcpv6-client' <<< "${ABOUT}" && ! grep -qE '^  ports: *[^ ]' <<< "${ABOUT}" \
-        && ! systemctl is-active --quiet sshd.service && ! systemctl is-enabled --quiet sshd.service 2>/dev/null; then
+        && ! grep -qE '^  (protocols|forward-ports|source-ports): *[^ ]|^\s+rule ' <<< "${ABOUT}" && [[ -z "${ACTIVE}" ]]; then
     pass "nothing is open to other computers"
 else
-    fail "something is open to other computers: $(tr '\n' ' ' <<< "${ABOUT}")"
+    fail "something is open to other computers: $(tr '\n' ' ' <<< "${ABOUT}") ${ACTIVE:+(other zones: ${ACTIVE})}"
 fi
-WRONG="$(restorecon -nRv /etc /var/lib /var/home /var/roothome /boot 2>/dev/null | grep -c 'Would relabel')"
-(( WRONG == 0 )) || warn "${WRONG} files have the wrong SELinux label, such as: $(restorecon -nRv /etc /var/lib /var/home /var/roothome /boot 2>/dev/null | grep 'Would relabel' | head -n 3 | tr '\n' ' ')"
-id liveuser >/dev/null 2>&1 && fail "the live system's user is on the installed system"
+ON=""
+for unit in sshd.service sshd.socket; do
+    if systemctl is-active --quiet "${unit}" || systemctl is-enabled --quiet "${unit}" 2>/dev/null; then ON+="${unit} "; fi
+done
+check "remote login (sshd) is off" "remote login is on: ${ON}" test -z "${ON}"
+# Labels: what signing in and a person's own files depend on has to be right.
+LABELS="$(restorecon -nRv /etc /var/lib /var/home /var/roothome /boot 2>/dev/null | grep 'Would relabel')"
+BAD="$(grep -E 'Would relabel (/var/home|/var/roothome|/boot|/etc/(passwd|shadow|group|gshadow|subuid|subgid|fstab|crypttab|hostname|locale\.conf|vconsole\.conf|localtime|sudoers|ssh|pam\.d|lightdm|containers|pki|NetworkManager|selinux|X11)\b)' <<< "${LABELS}")"
+check "home folders and system files have the right SELinux labels" \
+    "files that matter have the wrong SELinux label: $(head -n 3 <<< "${BAD}" | tr '\n' ' ')" test -z "${BAD}"
+[[ -z "${LABELS}" || -n "${BAD}" ]] || warn "$(wc -l <<< "${LABELS}") files have the wrong SELinux label, such as: $(head -n 3 <<< "${LABELS}" | tr '\n' ' ')"
+# What gives the live system's user every right, without a password
+LEFT="$(for path in /etc/sudoers.d/liveuser /etc/polkit-1/rules.d/00-live.rules /etc/lightdm/lightdm.conf.d/99-live.conf \
+        /etc/systemd/system-preset/00-live.preset /etc/xdg/autostart/indomitusos-live-greeting.desktop \
+        /usr/bin/indomitusos-live-greeting /usr/libexec/indomitusos-installer-efi; do
+    [[ ! -e "${path}" ]] || echo "${path}"
+done; getent passwd liveuser; grep -rlE '^[^#]*NOPASSWD' /etc/sudoers /etc/sudoers.d 2>/dev/null; grep -rlE '^autologin-user=.' /etc/lightdm 2>/dev/null)"
+check "nothing of the live system is left on it" "left from the live system: $(tr '\n' ' ' <<< "${LEFT}")" test -z "${LEFT}"
 
 # Sign in and look at the desktop
 mkdir -p /etc/lightdm/lightdm.conf.d

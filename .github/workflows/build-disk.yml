@@ -17,13 +17,15 @@ on:
       - 'live/**'
       - 'tests/live/**'
       - 'branding/name-disk-image.sh'
+      - '.github/scripts/sign-media.sh'
       - '.github/workflows/build-disk.yml'
 
 env:
   IMAGE_NAME: ${{ github.event.repository.name }} # output of build.yml, keep in sync
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
   DEFAULT_TAG: "latest"
-  BIB_IMAGE: "quay.io/centos-bootc/bootc-image-builder:latest"
+  # Pinned 2026-12-28. "Check for new app versions" says when to renew it.
+  BIB_IMAGE: "quay.io/centos-bootc/bootc-image-builder@sha256:705513cdf429c3c02828b213a40ae37990499dcd95870ba70a64c505b2a43e5d"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
@@ -74,6 +76,7 @@ jobs:
       - name: Make the ISO
         run: |
           set -euo pipefail
+          bash tests/live/test-installer-efi.sh
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends squashfs-tools xorriso mtools dosfstools isomd5sum
           image="${IMAGE_REGISTRY}/${IMAGE_NAME}@${IMAGE_DIGEST}"
@@ -108,8 +111,17 @@ jobs:
           retention-days: 14
           overwrite: true
 
+      - name: Sign the ISO
+        id: sign
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+        run: .github/scripts/sign-media.sh output "${IMAGE_REGISTRY}/${IMAGE_NAME}@${IMAGE_DIGEST}"
+
+      # One that failed its test is kept to look into, without a signature. One
+      # that passed isn't, if signing it failed.
       - name: Upload the ISO and its checksum
-        if: ${{ !cancelled() && steps.test.conclusion != 'skipped' && inputs.upload-to-s3 != true && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && steps.test.conclusion != 'skipped' && steps.sign.outcome != 'failure' && inputs.upload-to-s3 != true && github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.IMAGE_NAME }}-iso${{ steps.test.outcome != 'success' && '-FAILED-ITS-TEST' || '' }}
@@ -169,7 +181,7 @@ jobs:
           cosign-release: 'v3.1.5'
 
       # Nobody installs a system from an image that isn't signed with our key.
-      # Notes exactly which one it is; "Name the image" checks that it still is.
+      # Notes exactly which one it is, and that's the one that goes on the disk.
       - name: Check the image's signature
         run: |
           set -euo pipefail
@@ -180,34 +192,81 @@ jobs:
           echo "IMAGE_DIGEST=${digest}" >> "${GITHUB_ENV}"
           echo "Made from \`${image}@${digest}\`, signed with cosign.pub" >> "${GITHUB_STEP_SUMMARY}"
 
+      # The builder gets exactly the image that was checked, under its usual name,
+      # because that's where the installed system looks for updates. The name
+      # can't lead to another one meanwhile: nothing is downloaded after this.
+      # (As osbuild/bootc-image-builder-action does it, which would download by
+      # name. For the storage settings, see osbuild/bootc-image-builder#446.)
       - name: Build the disk
-        id: build
-        uses: osbuild/bootc-image-builder-action@8661cd3832544ad68c12dcde8681b13ab0f56a8d # main
-        with:
-          builder-image: ${{ env.BIB_IMAGE }}
-          config-file: ./disk_config/disk.toml
-          image: ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.DEFAULT_TAG }}
-          chown: ${{ steps.user.outputs.ids }}
-          types: qcow2
-          additional-args: --use-librepo=True
+        env:
+          OWNER: ${{ steps.user.outputs.ids }}
+        run: |
+          set -euo pipefail
+          image="${IMAGE_REGISTRY}/${IMAGE_NAME}"
+          sudo rm -rf /var/lib/containers/storage
+          sudo mkdir -p /etc/containers
+          printf '[storage]\ndriver = "overlay"\nrunroot = "/run/containers/storage"\ngraphroot = "/var/lib/containers/storage"\n' \
+            | sudo tee /etc/containers/storage.conf >/dev/null
+          sudo podman pull --quiet "${BIB_IMAGE}"
+          sudo podman pull --quiet "${image}@${IMAGE_DIGEST}"
+          sudo podman tag "${image}@${IMAGE_DIGEST}" "${image}:${DEFAULT_TAG}"
+          mkdir -p output
+          sudo podman run --rm --privileged --pull=never --security-opt label=type:unconfined_t \
+            --volume /var/lib/containers/storage:/var/lib/containers/storage \
+            --volume "${PWD}/output:/output" --volume "${PWD}/disk_config/disk.toml:/config.toml:ro" \
+            "${BIB_IMAGE}" build --output /output --chown "${OWNER}" --use-librepo=True --type qcow2 "${image}:${DEFAULT_TAG}"
+
+      - name: Check which system is on the disk
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-utils ostree
+          disk="$(find output -name '*.qcow2')"
+          qemu-img convert -O raw "${disk}" "${RUNNER_TEMP}/disk.raw"
+          loop="$(sudo losetup --find --show --read-only --partscan "${RUNNER_TEMP}/disk.raw")"
+          sudo udevadm settle
+          mkdir -p "${RUNNER_TEMP}/disk"
+          found=""
+          for part in "${loop}"p*; do
+            sudo mount -o ro,noload "${part}" "${RUNNER_TEMP}/disk" 2>/dev/null \
+              || sudo mount -o ro "${part}" "${RUNNER_TEMP}/disk" 2>/dev/null || continue
+            repo="${RUNNER_TEMP}/disk/ostree/repo"
+            if [[ -d "${repo}" ]]; then
+              while read -r ref; do
+                found+="$(sudo ostree --repo="${repo}" show --print-metadata-key=ostree.manifest-digest "${ref}" 2>/dev/null || true) "
+              done < <(sudo ostree --repo="${repo}" refs | grep '^ostree/container/image/')
+            fi
+            sudo umount "${RUNNER_TEMP}/disk"
+          done
+          sudo losetup --detach "${loop}"
+          rm "${RUNNER_TEMP}/disk.raw"
+          echo "On the disk: ${found:-unknown}"
+          if [[ "${found}" == *"${IMAGE_DIGEST}"* ]]; then
+            echo "The disk has exactly that image." >> "${GITHUB_STEP_SUMMARY}"
+          elif [[ "${found}" == *sha256:* ]]; then
+            echo "::error::The disk has another image on it: ${found}"
+            exit 1
+          else
+            echo "::warning::Couldn't read from the disk which image is on it. It was made from ${IMAGE_DIGEST}."
+          fi
 
       - name: Name the image and make its checksum
         run: |
           set -euo pipefail
-          image="${IMAGE_REGISTRY}/${IMAGE_NAME}"
-          now="$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://${image}:${DEFAULT_TAG}")"
-          if [[ "${now}" != "${IMAGE_DIGEST}" ]]; then
-            echo "::error::A new image was published while this was being made, so it's not certain which one is in it. Run this workflow again."
-            exit 1
-          fi
-          ./branding/name-disk-image.sh "${{ steps.build.outputs.output-directory }}" "${image}@${IMAGE_DIGEST}"
+          ./branding/name-disk-image.sh output "${IMAGE_REGISTRY}/${IMAGE_NAME}@${IMAGE_DIGEST}"
+
+      - name: Sign the disk
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+        run: .github/scripts/sign-media.sh output "${IMAGE_REGISTRY}/${IMAGE_NAME}@${IMAGE_DIGEST}"
 
       - name: Upload disk images and Checksum to Job Artifacts
         if: inputs.upload-to-s3 != true && github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.IMAGE_NAME }}-qcow2
-          path: ${{ steps.build.outputs.output-directory }}
+          path: output
           if-no-files-found: error
           retention-days: 0
           compression-level: 0
@@ -223,7 +282,7 @@ jobs:
           RCLONE_CONFIG_S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
           RCLONE_CONFIG_S3_REGION: ${{ secrets.S3_REGION }}
           RCLONE_CONFIG_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-          SOURCE_DIR: ${{ steps.build.outputs.output-directory }}
+          SOURCE_DIR: output
         run: |
           sudo apt-get update
           sudo apt-get install -y rclone

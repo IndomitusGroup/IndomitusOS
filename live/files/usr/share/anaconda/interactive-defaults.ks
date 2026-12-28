@@ -17,14 +17,14 @@ network --hostname=indomitusos
 # sets up. The image's own settings have nothing open.
 firewall --use-system-defaults
 
-# Next to a Fedora that stays: both keep their boot files in a folder with this
-# name on the EFI partition, and the new ones need an empty one.
-%pre-install --interpreter=/bin/bash --log=/tmp/indomitusos-efi.log
-for efi in /mnt/sysroot/boot/efi/EFI /mnt/sysimage/boot/efi/EFI; do
-    [[ -d "$efi/fedora" ]] || continue
-    rm -rf "$efi/fedora.before-indomitusos"
-    mv -v "$efi/fedora" "$efi/fedora.before-indomitusos"
-done
+# An EFI partition that's kept may have the boot files of another Fedora in the
+# folder that the new ones need. If that system stays on the computer, this
+# stops before anything is lost; see the script.
+%pre-install --erroronfail --interpreter=/bin/bash --log=/tmp/indomitusos-efi.log
+/usr/libexec/indomitusos-installer-efi aside
+%end
+%onerror --interpreter=/bin/bash --log=/tmp/indomitusos-efi-back.log
+/usr/libexec/indomitusos-installer-efi back
 %end
 
 # Updates have to be signed; the installer has no setting for that. If this
@@ -43,8 +43,10 @@ grep -qxF "$signed" "${origins[0]}"
 %end
 
 # The keyboard layout for the disk's passphrase. The installer doesn't pass it
-# on for this kind of system yet, and without it the question uses the US one.
-%post --nochroot --interpreter=/bin/bash --log=/tmp/indomitusos-keymap.log
+# on for this kind of system yet, and without it the question uses the US one:
+# someone who typed the passphrase with another layout couldn't open their disk.
+# So if this doesn't work, it says so and stops.
+%post --nochroot --erroronfail --interpreter=/bin/bash --log=/tmp/indomitusos-keymap.log
 set -euxo pipefail
 KEYMAP=
 [[ ! -e /mnt/sysroot/etc/vconsole.conf ]] || . /mnt/sysroot/etc/vconsole.conf
@@ -53,11 +55,14 @@ for place in /mnt/sysimage /mnt/sysimage/boot; do
     ! mountpoint -q "$place" || mount -o remount,rw "$place"
 done
 ostree admin --sysroot=/mnt/sysimage instutil set-kargs --merge "vconsole.keymap=$KEYMAP"
+grep -qrF "vconsole.keymap=$KEYMAP" /mnt/sysimage/boot/loader/entries/
 %end
 
 # SELinux labels for what the installer made: files such as the keyboard layout
 # and time zone, and the user's home folder. It tries this itself, but from
-# inside the new system, where it has no effect on a live ISO.
+# inside the new system, where it has no effect on a live ISO. (If it doesn't
+# work, the system still starts and can be repaired, so this doesn't stop. The
+# ISO's test does: no ISO is offered with which this goes wrong.)
 %post --nochroot --interpreter=/bin/bash --log=/tmp/indomitusos-labels.log
 set -euxo pipefail
 contexts=/mnt/sysroot/etc/selinux/targeted/contexts/files/file_contexts

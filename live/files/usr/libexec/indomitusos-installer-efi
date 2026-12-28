@@ -1,0 +1,74 @@
+#!/bin/bash
+# Used by the installer (interactive-defaults.ks) when the disk already has an
+# EFI partition that's kept. Every Fedora system, and IndomitusOS is one here,
+# has its boot files in the same folder on it, EFI/fedora. That's where the
+# signed boot files look, so it can't have another name, and only one system
+# can be there.
+#
+#   aside   before installing. Is the folder used by a system that stays on this
+#           computer? Then stop, because that one couldn't start any more. If
+#           it's a leftover, keep it under a new name, next to earlier ones.
+#   back    if installing fails: put it back as it was
+set -euo pipefail
+shopt -s nullglob
+STATE="${INSTALLER_EFI_STATE:-/run/indomitusos-installer-efi}"
+read -ra PLACES <<< "${INSTALLER_EFI_PLACES:-/mnt/sysroot/boot/efi/EFI /mnt/sysimage/boot/efi/EFI}"
+
+sums() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum); }
+
+aside() {
+    local efi id used disks kept number before
+    disks="$(lsblk -rno UUID | grep . || true)"
+    for efi in "${PLACES[@]}"; do
+        [[ -d "${efi}/fedora" ]] || continue
+        # Its settings name the partition that the system starts from.
+        used="$(find "${efi}/fedora" -type f -iname '*.cfg' -exec grep -ohiE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' {} + | sort -u || true)"
+        while read -r id; do
+            [[ -n "${id}" ]] || continue
+            if grep -qixF "${id}" <<< "${disks}"; then
+                cat <<EOF
+This computer has another Fedora system, or an IndomitusOS, that would stay on
+it. Both need the same folder on the EFI partition for their boot files, so the
+other one couldn't start any more. Nothing of it was changed.
+
+To install IndomitusOS, choose to use the entire disk, delete the other system
+first, or use another disk that gets an EFI partition of its own.
+(The other system starts from the partition ${id}.)
+EOF
+                return 1
+            fi
+        done <<< "${used}"
+        kept="${efi}/fedora.before-indomitusos" number=1
+        while [[ -e "${kept}" ]]; do
+            number=$((number + 1))
+            kept="${efi}/fedora.before-indomitusos-${number}"
+        done
+        before="$(sums "${efi}/fedora")"
+        printf '%s\n%s\n' "${efi}" "${kept}" >> "${STATE}"
+        mv -vT "${efi}/fedora" "${kept}"
+        sync -f "${efi}"
+        if [[ "$(sums "${kept}")" != "${before}" ]]; then
+            echo "The boot files that were there couldn't be kept, so nothing is installed."
+            return 1
+        fi
+    done
+}
+
+back() {
+    local efi kept
+    [[ -s "${STATE}" ]] || return 0
+    while read -r efi && read -r kept; do
+        [[ -n "${efi}" && -d "${kept}" ]] || continue
+        # What's there now is from the installation that failed.
+        rm -rf "${efi:?}/fedora"
+        mv -vT "${kept}" "${efi}/fedora"
+        sync -f "${efi}"
+    done < "${STATE}"
+    rm -f "${STATE}"
+}
+
+case "${1:-}" in
+    aside) aside ;;
+    back) back ;;
+    *) echo "Usage: ${0##*/} aside|back" >&2; exit 2 ;;
+esac

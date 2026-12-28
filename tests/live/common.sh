@@ -42,6 +42,17 @@ session_of() {
     (( ${#SESSION[@]} ))
 }
 
+# Started with Secure Boot on (the VM's firmware has it on, with Microsoft's keys)
+secure_boot() {
+    local said
+    said="$(mokutil --sb-state 2>&1 | head -n 1)"
+    if [[ "${said}" == "SecureBoot enabled" ]]; then
+        pass "it starts with Secure Boot on"
+    else
+        fail "Secure Boot isn't on, although it is in the VM's firmware: ${said}"
+    fi
+}
+
 failed_units() {
     local units
     units="$(systemctl list-units --failed --plain --no-legend | awk '{ print $1 }' | tr '\n' ' ')"

@@ -32,7 +32,11 @@ _ = gettext.gettext
 
 APP_ID = "com.indomitusgroup.Armory"
 SYSTEM_APPS = "/usr/share/applications"
-REMOTES = {"flathub": "Flathub", "indomitus": "Indomitus Group", "fedora": "Fedora Flatpaks"}
+# Names for sources that are known by their address. What a source is called
+# on this computer can be anything.
+KNOWN = [("Flathub", catalog.is_flathub),
+         ("Indomitus Group", lambda url: catalog.same_place(url, "https://downloads.indomitusgroup.com/flatpak/")),
+         ("Fedora Flatpaks", lambda url: url.startswith("oci+https://registry.fedoraproject.org"))]
 PAGE = 60          # apps shown before "Show more"
 SHOT_HEIGHT = 230
 CHECK_AGAIN = 3600  # seconds before boxes are checked for updates again
@@ -49,7 +53,9 @@ def source_name(offer):
     if offer is SYSTEM:
         return "IndomitusOS"
     if offer["src"] == "flatpak":
-        return REMOTES.get(offer["remote"], offer["remote"].capitalize())
+        name = next((name for name, fits in KNOWN if fits(offer["url"])), None) or \
+            f"{offer['remote']} ({urllib.parse.urlsplit(offer['url'].removeprefix('oci+')).netloc or offer['url']})"
+        return _("{}, only for you").format(name) if offer["where"] == "user" else name
     return REPOSITORIES[offer["src"]]
 
 
@@ -74,7 +80,8 @@ class Installed:
         here = [o for o in entry.offers if (o["id"] in self.flatpaks if o["src"] == "flatpak" else
                                             (catalog.BOXES[o["src"]], o["pkg"]) in self.boxed)]
         # Two Flatpak sources can have the same app.
-        return next((o for o in here if o["src"] != "flatpak" or self.origins[o["id"]] in ("", o["remote"])),
+        return next((o for o in here if o["src"] != "flatpak" or self.origins[o["id"]] in ("", o["remote"])
+                     and self.flatpaks[o["id"]] == o["where"]),
                     here[0] if here else None)
 
     def current(self, entry):
@@ -103,14 +110,16 @@ class Installed:
 
 def install(offer, log, replace=False):
     if offer["src"] == "flatpak":
-        flatpaks.install(offer["remote"], offer["id"], log, _("It didn't install. The details show what went wrong."), replace)
+        flatpaks.install(offer["where"], offer["remote"], offer["url"], offer["id"], log, _("It didn't install. The details show what went wrong."), replace)
     elif not boxes.install_package(catalog.BOXES[offer["src"]], offer["pkg"], log)["launchers"]:
         raise boxes.BoxError(_("It's installed, but couldn't be added to the menu. The details show why."))
 
 
-def remove(offer, log):
+def remove(offer, log, where=None):
+    """where: which one, if a Flatpak is installed both for everybody and for
+    this person"""
     if offer["src"] == "flatpak":
-        flatpaks.remove(offer["id"], Installed().flatpaks.get(offer["id"], "system"), log,
+        flatpaks.remove(offer["id"], where or Installed().flatpaks.get(offer["id"], "system"), log,
                         _("It couldn't be removed. The details show what went wrong."))
         for path in glob.glob(os.path.join(boxes.BIN_DIR, "*")):    # see take_command()
             if instead_of_system(path) == offer["id"]:
@@ -125,14 +134,15 @@ def switch(old, new, log):
     if new is SYSTEM:
         remove(old, log)
         return
-    same = old["src"] == new["src"] == "flatpak" and old["id"] == new["id"]
+    where = Installed().flatpaks.get(old["id"]) if old["src"] == "flatpak" else None
+    same = old["src"] == new["src"] == "flatpak" and old["id"] == new["id"] and where == new["where"]
     install(new, log, replace=same)
     if old is SYSTEM:
         take_command(new)
     elif not same:
         log(f"Removing the one from {source_name(old)}")
         try:
-            remove(old, log)
+            remove(old, log, where)
         except boxes.BoxError as e:
             raise boxes.BoxError(_("The new one is installed, but the old one couldn't be removed. The details show why.")) from e
         if new["src"] != "flatpak":     # its commands couldn't be added while the old one had them
@@ -224,9 +234,14 @@ def find_updates(apps, installed, look_in_boxes):
     status = boxes.update_status()
     if look_in_boxes and time.time() - status["checked"] > look_in_boxes:
         status = boxes.check_updates()
-    present = {b["name"] for b in boxes.list_boxes()}
+    try:
+        present = {b["name"] for b in boxes.list_boxes(sure=True)}
+    except boxes.BoxError:
+        present = None      # so what's known from before is shown, and said to be old
+    if present is None or status.get("unsure"):
+        failed.append(_("App boxes"))
     for box, count in sorted(status["counts"].items()):
-        if not count or box not in present:
+        if not count or present is not None and box not in present:
             continue
         names = [installed.boxed[box, package]["name"] for package, _new in status["updates"].get(box, [])
                  if (box, package) in installed.boxed]
@@ -239,7 +254,7 @@ def find_updates(apps, installed, look_in_boxes):
         else:
             detail = gettext.ngettext("{} package", "{} packages", count).format(count)
         found.append(Update(("box", box), boxes.title(box), detail, box=box, count=count, names=names))
-    failed += [boxes.title(b) for b in status["failed"] if b in present]
+    failed += [boxes.title(b) for b in status["failed"] if present is None or b in present]
     return found, failed
 
 
@@ -567,12 +582,14 @@ class Window(Gtk.ApplicationWindow):
         self.pictures = Pictures()
         self.view, self.shown, self.entry, self.choice = ("home", None), PAGE, None, None
         self.cards, self.search_timer = {}, 0
+        self.asked_for = 0      # goes up with each search, and with all that replaces one
         # None: not looked yet
         self.updates, self.unchecked, self.looking, self.update_rows = None, [], "", {}
         self.look_again, self.system_versions = 0, {}   # {launcher: version} of the system's own apps
         self.log_view = self.log_lines = None
         self.wanted = None      # an app to show once the catalog is open
-        self.wanted_from = ""   # the address of its source, if a file names one
+        self.wanted_from = ""   # the address of its source, if a file names one,
+        self.wanted_fits = None     # and whether another address is that source
         self.fresh = None       # a newer catalog, not in use yet
 
         css = Gtk.CssProvider()
@@ -669,13 +686,13 @@ class Window(Gtk.ApplicationWindow):
     @staticmethod
     def load():
         boxes.tidy_exports()
-        return catalog.Catalog.load(), Installed(), [remote for remote, _folder in catalog.flatpak_catalogs()]
+        return catalog.Catalog.load(), Installed(), any(catalog.is_flathub(s["url"]) for s in catalog.flatpak_sources())
 
     def loaded(self, result):
         if not result:
             self.waiting.set_text(_("The catalog couldn't be opened."))
             return
-        self.catalog, self.installed, remotes = result
+        self.catalog, self.installed, has_flathub = result
         self.again.set_sensitive(True)
         self.show_list()
         self.look_for_updates()
@@ -683,7 +700,7 @@ class Window(Gtk.ApplicationWindow):
             self.open_wanted()
         if self.search.get_text().strip():
             self.search_now()
-        if "flathub" not in remotes and not getattr(self, "asked", False):
+        if not has_flathub and not getattr(self, "asked", False):
             # Flatpak hasn't fetched its list yet (a new system, or offline).
             self.asked = True
             self.refresh()
@@ -727,7 +744,7 @@ class Window(Gtk.ApplicationWindow):
         app's open page stays as it is, unless the person asked (now)."""
         if not self.fresh or self.jobs.pending or (self.entry is not None and not now):
             return
-        (self.catalog, self.installed, _remotes), self.fresh = self.fresh, None
+        (self.catalog, self.installed, _has_flathub), self.fresh = self.fresh, None
         open_page, position = self.entry, self.list_scroll.get_vadjustment().get_value()
         self.show_list()
         entry = self.catalog.by_id.get(open_page.id.casefold()) if open_page else None
@@ -753,14 +770,23 @@ class Window(Gtk.ApplicationWindow):
         self.search_timer = GLib.timeout_add(180, self.search_now)
 
     def search_now(self):
+        """Search in the background, so that typing is never held up. An answer
+        that comes when something else was typed or clicked is dropped."""
         self.search_timer = 0
-        text = self.search.get_text().strip()
-        self.shown = PAGE
-        if text:
-            self.view = ("search", text)
-        elif self.view[0] == "search":
-            self.view = ("home", None)
-        self.show_list()
+        self.asked_for += 1
+        text, number, apps = self.search.get_text().strip(), self.asked_for, self.catalog
+        if not text or not apps:
+            if self.view[0] == "search":
+                self.view, self.shown = ("home", None), PAGE
+                self.show_list()
+            return False
+
+        def done(found):
+            if number != self.asked_for or apps is not self.catalog or found is None:
+                return
+            self.view, self.shown = ("search", text), PAGE
+            self.show_list(found)
+        self.in_background(lambda: apps.search(text), done)
         return False
 
     def go_back(self, _button=None):
@@ -790,9 +816,11 @@ class Window(Gtk.ApplicationWindow):
         return False
 
     # -- Lists --------------------------------------------------------------
-    def show_list(self):
+    def show_list(self, results=None):
+        """results: what a search found, if that's known already"""
         if not self.catalog:
             return
+        self.asked_for += 1
         self.entry = None
         self.back.set_sensitive(False)
         kind, what = self.view
@@ -819,7 +847,7 @@ class Window(Gtk.ApplicationWindow):
             title = _(next(c[1] for c in catalog.CATEGORIES if c[0] == what))
             found = self.catalog.category(what)
         else:
-            title, found = _("Results for “{}”").format(what), self.catalog.search(what)
+            title, found = _("Results for “{}”").format(what), self.catalog.search(what) if results is None else results
             if not found:
                 note = _("Nothing found. Try fewer or different words.")
         self.list_box.pack_start(label(title, style="store-title"), False, False, 0)
@@ -1058,6 +1086,11 @@ class Window(Gtk.ApplicationWindow):
 
     # -- One app ------------------------------------------------------------
     def show_app(self, entry):
+        # A search that's still going on, or about to, doesn't close it.
+        self.asked_for += 1
+        if self.search_timer:
+            GLib.source_remove(self.search_timer)
+            self.search_timer = 0
         self.list_position = self.list_scroll.get_vadjustment().get_value()
         self.entry = entry
         self.choice = self.installed.current(entry) or entry.offers[0]
@@ -1217,7 +1250,7 @@ class Window(Gtk.ApplicationWindow):
         if offer["src"] == "flatpak":
             if offer.get("verified"):
                 text.append(_("A Flatpak from {}, published by the app's own developer.").format(source_name(offer)))
-            elif offer["remote"] == "flathub":
+            elif offer["flathub"]:
                 text.append(_("A Flatpak from Flathub. It isn't verified as coming from the app's own developer."))
             else:
                 text.append(_("A Flatpak from {}.").format(source_name(offer)))
@@ -1488,13 +1521,14 @@ class Window(Gtk.ApplicationWindow):
     # -- Links from websites ------------------------------------------------
     def open_file(self, file):
         """A .flatpakref file, or a link from a site such as Flathub."""
-        uri, name, self.wanted_from = file.get_uri(), None, ""
+        uri, name, self.wanted_from, self.wanted_fits = file.get_uri(), None, "", catalog.same_place
         if file.get_path():
             offered = flatpaks.read_flatpakref(file.get_path())
             name, self.wanted_from = offered or (None, "")
         elif uri.startswith("appstream:"):
             name = urllib.parse.unquote(uri[10:]).strip("/")
         elif uri.startswith("flatpak+https:"):
+            self.wanted_from, self.wanted_fits = uri.removeprefix("flatpak+"), catalog.link_fits
             name = os.path.basename(urllib.parse.unquote(urllib.parse.urlsplit(uri).path)).removesuffix(".flatpakref")
         self.wanted = (name or "").removesuffix(".desktop") or "?"
         if self.catalog:
@@ -1505,9 +1539,8 @@ class Window(Gtk.ApplicationWindow):
         entry = self.catalog.by_id.get(name.casefold())
         if entry:
             self.show_app(entry)
-            urls = catalog.remote_urls() if self.wanted_from else {}
             offers = [i for i, o in enumerate(self.sources) if o["src"] == "flatpak" and o["id"] == name and (
-                not self.wanted_from or catalog.same_place(urls.get(o["remote"], ""), self.wanted_from))]
+                not self.wanted_from or self.wanted_fits(o["url"], self.wanted_from))]
             if offers and self.picker.get_sensitive():
                 self.picker.set_active(offers[0])
             if self.wanted_from and not offers:

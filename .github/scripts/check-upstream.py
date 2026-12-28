@@ -3,7 +3,8 @@
 
 Reads every spec in build_files/packages/, asks each project for its newest
 version, and asks OSV (https://osv.dev) for known security problems in the
-versions we use. Run weekly by .github/workflows/check-upstream.yml.
+versions we use. Also looks at what's pinned elsewhere: the container images
+that builds use (PINNED), and who may sign Node.js releases. Run weekly by .github/workflows/check-upstream.yml.
 
 A comment in a spec can change how it's checked:
   # upstream-check: series 1    only versions 1.x (we hold it back on purpose)
@@ -24,6 +25,12 @@ import time
 import urllib.request
 
 PACKAGES = "build_files/packages/*/*.spec"
+# Where images are named by digest, as in quay.io/x/y@sha256:..., with "pinned
+# 2026-12-28" in a comment above. Some have a new version every few days, so
+# it's only said once ours is this old.
+PINNED = ["Justfile", "image-template.env", *sorted(glob.glob(".github/workflows/*.yml"))]
+RENEW_AFTER = 45 * 86400
+NODE_KEYS = "build_files/packages/indomitusos-boxes/nodejs-keys.txt"
 OURS = "https://github.com/IndomitusGroup/"
 TITLE = "New versions of apps we build ourselves"
 LABEL = "upstream-updates"
@@ -118,8 +125,65 @@ def advisories(spec):
             for v in fetch_json("https://api.osv.dev/v1/query", query).get("vulns", [])]
 
 
+@retry
+def digest(image):
+    """What an image's "latest" is now"""
+    return subprocess.run(["skopeo", "inspect", "--no-tags", "--format", "{{.Digest}}", f"docker://{image}:latest"],
+                          check=True, capture_output=True, text=True, timeout=120).stdout.strip()
+
+
+def pinned_images():
+    """[table row] for images that have a newer version than the one we use"""
+    rows, seen = [], 0
+    for path in PINNED:
+        with open(path) as f:
+            text = f.read()
+        for found in re.finditer(r"\b(quay\.io/[\w./-]+)@(sha256:[0-9a-f]{64})", text):
+            seen += 1
+            image, ours = found.groups()
+            when = re.findall(r"[Pp]inned (\d{4}-\d\d-\d\d)", text[:found.start()])
+            if not when:
+                raise ValueError(f"{path} doesn't say when {image} was pinned")
+            if time.time() - time.mktime(time.strptime(when[-1], "%Y-%m-%d")) < RENEW_AFTER:
+                continue
+            now = digest(image)
+            if now != ours:
+                rows.append(f"| {image} (in `{path}`) | {ours[:19]}…, {when[-1]} | "
+                            f"[`{now}`](https://{image.replace('quay.io', 'quay.io/repository', 1)}?tab=tags) |")
+    if not seen:
+        raise ValueError("no images named by digest were found")
+    return rows
+
+
+@retry
+def fetch_text(url):
+    with urllib.request.urlopen(url, timeout=60) as r:
+        return r.read().decode()
+
+
+def node_keys():
+    """[table row] if someone we don't know of may sign Node.js releases now"""
+    readme = fetch_text("https://raw.githubusercontent.com/nodejs/release-keys/HEAD/README.md")
+    active = readme.partition("<!-- Active releasers keys -->")[2].partition("<!-- /Active releasers keys -->")[0]
+    theirs = set(re.findall(r"`([0-9A-F]{40})`", active))
+    with open(NODE_KEYS) as f:
+        ours = set(re.findall(r"^[0-9A-F]{40}$", f.read(), re.M))
+    if not theirs or not ours:
+        raise ValueError("the list of keys couldn't be read")
+    new = sorted(theirs - ours)
+    return [f"| Keys for Node.js releases (`{NODE_KEYS}`) | {len(ours)} | [new: {', '.join(new)}]"
+            "(https://github.com/nodejs/release-keys) |"] if new else []
+
+
 def build_report():
     updates, security, errors, unreachable, checked = [], [], [], [], 0
+    for name, look in (("images for building", pinned_images), ("keys for Node.js", node_keys)):
+        try:
+            updates += look()
+        except (OSError, subprocess.SubprocessError) as e:
+            unreachable.append(f"{name}: {e}")
+        except Exception as e:
+            errors.append(f"- {name}: {type(e).__name__}: {e}")
     for path in sorted(glob.glob(PACKAGES)):
         spec = read_spec(path)
         if (spec["url"] or "").startswith(OURS):

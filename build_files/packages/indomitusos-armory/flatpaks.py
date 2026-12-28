@@ -10,6 +10,7 @@ gi.require_version("Flatpak", "1.0")
 from gi.repository import Flatpak, Gio, GLib  # noqa: E402
 
 import boxes  # noqa: E402
+import catalog  # noqa: E402
 
 
 def installation(where="system"):
@@ -109,9 +110,14 @@ def _run(where, log, prepare, wrong):
         job.progress(1, can_cancel=False)
 
 
-def install(remote, app_id, log, wrong, replace=False):
-    """replace: also if it's installed already, from another source"""
-    def prepare(transaction, _place):
+def install(where, remote, url, app_id, log, wrong, replace=False):
+    """From this source and no other: if its address isn't the one that the
+    app's page showed, nothing is installed. replace: also if it's installed
+    already, from another source"""
+    def prepare(transaction, place):
+        if not catalog.same_place(place.get_remote_by_name(remote, None).get_url() or "", url):
+            raise boxes.BoxError(f"{remote} isn't the source it was when the list of apps was read. Get the newest list, "
+                                 "and try again.")
         transaction.set_reinstall(replace)
         try:
             transaction.add_install(remote, _app_ref(app_id), None)
@@ -120,7 +126,7 @@ def install(remote, app_id, log, wrong, replace=False):
                 return False
             raise
         return True
-    _run("system", log, prepare, wrong)
+    _run(where, log, prepare, wrong)
 
 
 def update(refs, log, wrong):

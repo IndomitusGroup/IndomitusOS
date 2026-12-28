@@ -3,7 +3,7 @@
 # Containerfile makes it with build-catalog.py in every image build.
 
 Name:           indomitusos-armory
-Version:        0.5.1
+Version:        0.6.0
 Release:        1.indomitusos%{?dist}
 Summary:        Find and install apps from Flathub, Fedora, Debian and Ubuntu
 License:        GPL-3.0-or-later
@@ -14,6 +14,7 @@ Source2:        rules.json
 Source3:        com.indomitusgroup.Armory.desktop
 Source4:        com.indomitusgroup.Armory.svg
 Source5:        flatpaks.py
+Source6:        test_catalog.py
 BuildArch:      noarch
 Obsoletes:      indomitusos-store < 0.2.0
 
@@ -23,7 +24,7 @@ BuildRequires:  python3
 Requires:       flatpak
 Requires:       flatpak-libs >= 1.14
 Requires:       gtk3
-Requires:       indomitusos-boxes >= 1.4.0
+Requires:       indomitusos-boxes >= 1.8.0
 Requires:       python3
 Requires:       python3-gobject
 Requires:       hicolor-icon-theme
@@ -49,6 +50,7 @@ install -Dpm0644 %{SOURCE4} %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.Armory.desktop
+INDOMITUSOS_ARMORY_SOURCE=%{buildroot}%{_datadir}/indomitusos-armory python3 -B %{SOURCE6}
 
 %files
 %{_bindir}/indomitusos-armory
@@ -60,6 +62,14 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.Ar
 %{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Armory.svg
 
 %changelog
+* Mon Dec 28 2026 IndomitusOS <hello@indomitusgroup.com> - 0.6.0-1.indomitusos
+- An app is tied to one exact source: where it's set up, its name and its
+  address. A person's own source called flathub isn't taken for Flathub, and
+  its apps are installed only for them
+- A link on a website only opens the source it's about
+- Says when app boxes couldn't be looked at, instead of showing no updates
+- Typing in the search field is never held up
+
 * Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 0.5.1-1.indomitusos
 - Opens the size it was left at, ready to type in the search field
 

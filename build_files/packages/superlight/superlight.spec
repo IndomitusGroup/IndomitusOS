@@ -6,7 +6,7 @@
 
 Name:           superlight
 Version:        1.0.11
-Release:        1.indomitusos%{?dist}
+Release:        2.indomitusos%{?dist}
 Summary:        System monitor (XApp)
 License:        GPL-3.0-or-later
 URL:            https://github.com/xapp-project/superlight
@@ -42,6 +42,14 @@ disks, network, battery and running apps. An XApp from the Linux Mint team.
 
 %install
 %meson_install
+# Easier to find: "battery" and "power" in the menu, and the battery's page when
+# its icon is clicked with the right button. (A computer without one shows the
+# usual page.) After the build, so that the translations still fit.
+DESKTOP=%{buildroot}%{_datadir}/applications/org.x.superlight.desktop
+sed -i -e '/^Keywords=/s/;*$/;battery;power;energy;charge;/' -e '/^Actions=/s/;*$/;battery;/' "${DESKTOP}"
+printf '\n[Desktop Action battery]\nName=Battery\nExec=superlight --page=battery\n' >> "${DESKTOP}"
+grep -q '^Keywords=.*;battery;' "${DESKTOP}"
+grep -q '^Actions=.*;battery;$' "${DESKTOP}"
 %find_lang %{name}
 # Everything the build installed, apart from translations (listed by
 # find_lang) and folders other packages own.
@@ -61,5 +69,8 @@ for f in %{buildroot}%{_datadir}/applications/*.desktop; do desktop-file-validat
 %license LICENSES/GPL-3.0-or-later.txt
 
 %changelog
+* Mon Dec 28 2026 IndomitusOS <hello@indomitusgroup.com> - 1.0.11-2.indomitusos
+- Searching the menu for "battery" finds it, and its icon has a Battery entry
+
 * Mon Dec 21 2026 IndomitusOS <hello@indomitusgroup.com> - 1.0.11-1.indomitusos
 - First IndomitusOS build of 1.0.11

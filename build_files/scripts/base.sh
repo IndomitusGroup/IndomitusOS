@@ -293,16 +293,20 @@ if [[ -x /usr/libexec/samba/cups_backend_smb && ! -e /usr/lib/cups/backend/smb ]
     ln -s /usr/libexec/samba/cups_backend_smb /usr/lib/cups/backend/smb
 fi
 
-# Add printers on the network by themselves, as on Linux Mint. Unless told so,
-# cups-browsed only adds the ones other computers share. It doesn't listen for
-# anything itself: it asks Avahi, which hears about printers only on networks
-# where "Finding printers and other devices" is open on the Firewall page.
-if grep -q '^CreateIPPPrinterQueues' /etc/cups/cups-browsed.conf; then
-    echo "::warning::cups-browsed.conf now says which printers to add; see build_files/scripts/base.sh"
-else
-    printf '\n# IndomitusOS: add printers on the network by themselves\nCreateIPPPrinterQueues All\n' \
-        >> /etc/cups/cups-browsed.conf
-fi
+# Add printers on the network by themselves, as on Linux Mint. Fedora's settings
+# have cups-browsed look for nothing (BrowseRemoteProtocols none), and then it
+# stops right after it starts. And unless told so, it only adds printers that
+# other computers share. It doesn't listen for anything itself: it asks Avahi,
+# which hears about printers only on networks where "Finding printers and other
+# devices" is open on the Firewall page.
+BROWSED=/etc/cups/cups-browsed.conf
+sed -Ei 's/^[[:space:]]*(BrowseRemoteProtocols|BrowseProtocols|CreateIPPPrinterQueues)[[:space:]]/# (IndomitusOS: see the end) &/I' "${BROWSED}"
+cat >> "${BROWSED}" <<'EOF'
+
+# IndomitusOS: add printers on the network by themselves
+BrowseRemoteProtocols dnssd
+CreateIPPPrinterQueues All
+EOF
 
 for unit in NetworkManager.service systemd-resolved.service systemd-oomd.service \
         chronyd.service bluetooth.service cups.socket cups-browsed.service avahi-daemon.service \

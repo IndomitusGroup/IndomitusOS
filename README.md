@@ -98,6 +98,18 @@ Go to **Actions → Build disk images → Run workflow**. The ISO is attached to
 
 It starts a live system: IndomitusOS as it is, to look around in or to install from. **Install IndomitusOS** opens Fedora's web installer, where **Use entire disk** erases the disk, other choices keep what's there, and encryption is a checkbox. It needs 4 GB of memory. The run also tests the ISO (see below); if something doesn't work, the artifact's name ends in `FAILED-ITS-TEST`.
 
+If an EFI partition is kept and another Fedora system (or an IndomitusOS) would stay on the computer, installing stops before anything of it is changed: both need the same folder there for their boot files, so only one of them could start. Boot files of a system that's gone are kept as `EFI/fedora.before-indomitusos`, with a number if there's one already (`live/files/usr/libexec/indomitusos-installer-efi`).
+
+#### Checking a download
+
+Next to the ISO, and to the virtual machine's disk, is a `.txt` file with its name, its SHA-256 checksum, the system image that's on it and the commit it was made from. The `.sig` file is the signature of that text, made after the ISO passed its test with the key that also signs updates, `cosign.pub`. Get that key from this repository, and not from where the ISO came from. Then, in the folder with the files:
+
+```bash
+FILE=IndomitusOS-45-20261228-x86_64.iso
+openssl dgst -sha256 -verify cosign.pub -signature <(base64 -d "$FILE.txt.sig") "$FILE.txt"   # Verified OK
+grep "^sha256: $(sha256sum "$FILE" | cut -d' ' -f1)\$" "$FILE.txt"                              # shows the checksum
+```
+
 ### Virus scanning
 
 Nothing is scanned in the background. `clamscan FILE` scans a file in a terminal, and apps can ask for a scan: `indomitusos-scan.socket` listens at `/run/clamd.scan/clamd.sock`, where apps look for ClamAV's background service, and starts `clamscan` only when a file arrives. This also works for Flatpaks that are allowed to see `/run/clamd.scan`. The scan runs as a temporary user with no network and no access to anyone's files. Files can be up to 100 MB. Each scan loads all the virus definitions first, so expect it to take a while.
@@ -180,14 +192,14 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | python3-caldav | 1.6.0 | CalDAV library Calendar needs; not in Fedora 45. Held at 1.x, the series Mint ships, because Calendar uses an API that 2.x deprecates |
 | python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
 | python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
-| indomitusos-welcome | 1.6.5 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
+| indomitusos-welcome | 1.6.6 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | hardened_malloc | git d84693b | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
-| indomitusos-hardening | 1.1.0 | IndomitusOS security settings and the `indomitusos-security` command |
-| indomitusos-updates | 1.3.0 | Update checks, the update icon, notifications and optional automatic downloads |
-| indomitusos-boxes | 1.7.1 | App boxes and the App Boxes app |
+| indomitusos-hardening | 1.2.0 | IndomitusOS security settings and the `indomitusos-security` command |
+| indomitusos-updates | 1.4.0 | Update checks, the update icon, notifications and optional automatic downloads |
+| indomitusos-boxes | 1.8.0 | App boxes and the App Boxes app |
 | indomitusos-file-dialogs | 1.1.0 | Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked or a name is typed, and files from being listed twice under Recent |
-| indomitusos-armory | 0.5.1 | Armory, the app store |
-| indomitusos-guardroom | 1.3.1 | Guardroom, the security overview |
+| indomitusos-armory | 0.6.0 | Armory, the app store |
+| indomitusos-guardroom | 1.4.0 | Guardroom, the security overview |
 | indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
 | indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |
@@ -197,10 +209,10 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | sticky | 1.36 | Mint's sticky notes; not in Fedora 45 |
 | fingwit | 1.1.4 | Mint's Fingerprints, changed to use Fedora's authselect (`fedora-authselect.patch`) and without its PAM module; not in Fedora 45 |
 | xepub | 1.0.9 | XApp e-book reader; not in Fedora 45 |
-| superlight | 1.0.11 | XApp system monitor; not in Fedora 45 |
+| superlight | 1.0.11 | XApp system monitor, with "battery" added to its menu entry; not in Fedora 45 |
 | unfold | 1.0.8 | XApp archive manager (uses Fedora's 7zip, and bsdtar for rar through `unfold-rar.patch`, since Fedora's 7zip leaves rar out); not in Fedora 45 |
 
-Every Monday, **Check for new app versions** (`.github/workflows/check-upstream.yml`) compares these with the original projects and looks up known security problems in the versions used here. When it finds something, it opens a GitHub issue, and closes it once everything is current. Packages held back on purpose have an `# upstream-check:` comment in their spec.
+Every Monday, **Check for new app versions** (`.github/workflows/check-upstream.yml`) compares these with the original projects and looks up known security problems in the versions used here. It also says when to renew the container images that builds use, which are pinned by digest in `Justfile`, `image-template.env` and `build-disk.yml`, and when somebody new may sign Node.js releases. When it finds something, it opens a GitHub issue, and closes it once everything is current. Packages held back on purpose have an `# upstream-check:` comment in their spec.
 
 To update one, change `Version` and `commit` in its spec and add a changelog entry, and put the new download's checksum in `sources.sha256` next to it (the build stops and shows the new line if it doesn't match). That way a changed download can't get in unnoticed. To add another, create `build_files/packages/<name>/<name>.spec`; it's built automatically. If this list grows, moving these specs to a COPR repository saves build time.
 
@@ -228,7 +240,7 @@ Software that isn't on Flathub runs in app boxes: Distrobox containers, run by P
 - **Commands work outside their box.** Typing a command that only a box has runs it there, in the current folder. The first time also puts it in `~/.local/bin`, so scripts and editors find it from then on. If several boxes have it, the terminal asks which one once. What the Development tools box is for (`commands` in `boxes.json`) is there from the start. Tools that manage the box itself, such as `apt-cache`, stay in it. `indomitusos-box commands` lists them; `command NAME [BOX]` and `remove-command NAME` change it.
 - **App Boxes**, in the menu, shows the boxes and their apps, updates them, opens a terminal in them and has the settings.
 - **New box** (in App Boxes, or `indomitusos-box new arch`) makes a box of someone's own from another distribution (`distros` in `boxes.json`) or any container image. Apps installed in its terminal can be added to the menu from App Boxes. Those from Fedora, Debian, Ubuntu and relatives can be rebuilt; for others, delete the box and make it again.
-- **Rebuild** (in App Boxes, or `indomitusos-box rebuild BOX`) makes a broken box again and puts its apps back, including downloaded ones, which are kept in `~/.local/share/indomitusos-boxes/packages`. The old box is only deleted once the new one has everything: if something can't be put back, nothing changes, and you're asked whether to go on without it. A rebuild that's interrupted is undone at the next login.
+- **Rebuild** (in App Boxes, or `indomitusos-box rebuild BOX`) makes a broken box again and puts its apps back, including downloaded ones, which are kept in `~/.local/share/indomitusos-boxes/packages`. The old box is only deleted once the new one has everything: if something can't be put back, nothing changes, and you're asked whether to go on without it. If what's installed can't be read, as when the box doesn't start any more, you're asked first, and the old box stays next to the new one as `BOX-old`. How far a rebuild is gets noted, so one that's interrupted is undone, or finished if the new box was complete, at the next login.
 - **Ready-made boxes** are in App Boxes and in `boxes.json`: Ubuntu apps, Fedora apps, Debian apps, and Development tools (Rust, Node.js 24, Python, C/C++, GTK and Tauri libraries on Debian 13).
 - **Updates:** boxes are checked daily, with a notification, or updated automatically if the user turns that on. Not on metered connections. A box that can't be checked is reported as such, with a notification after three failed days or the first failed automatic update.
 - **Terminals:** each box has a menu entry, and right-clicking in a folder offers Open in Box.
@@ -236,9 +248,11 @@ Software that isn't on Flathub runs in app boxes: Distrobox containers, run by P
 
 Boxes are ordinary Distrobox containers, so App Boxes, `distrobox` and `podman` manage the same ones. `indomitusos-box` without arguments lists every command.
 
-Node.js in the Development box comes from nodejs.org, because Debian 13's version is out of support; `install-node.sh` installs it and updates it along with the box. When Node 24 goes out of support, change `MAJOR` there.
+Node.js in the Development box comes from nodejs.org, because Debian 13's version is out of support; `install-node.sh` installs it and updates it along with the box, if it's signed by one of Node.js's release keys (`nodejs-keys.txt`). When Node 24 goes out of support, change `MAJOR` there.
 
 A box is not a sandbox. Apps in it can open and change everything in the user's home folder, even if the box is given a separate home. Flatpak is the safer choice whenever there is one.
+
+What an app from a box prints isn't kept, because it can hold the names of files and private addresses. If an app doesn't start, the end of its output is in `~/.local/share/indomitusos-boxes/last-problem.txt` for a week, without those. To see all of it, start the app with `indomitusos-box-launch BOX -- COMMAND` in a terminal (it's in `/usr/libexec`).
 
 When IndomitusOS moves to a new Fedora release, change the Fedora images in `boxes.json` too (`boxes` and `distros`). Boxes people already have keep their old release until they delete and set them up again.
 
@@ -347,7 +361,9 @@ row in Welcome to IndomitusOS. Adds kernel options `lockdown=confidentiality`,
 `module.sig_enforce=1`, `debugfs=off`, strict IOMMU and no early-boot device memory access; admin-only
 ptrace, no kexec, io_uring off, strict reverse-path filtering, no SysRq, FireWire blocked; and USBGuard
 (devices connected when strict is turned on are allowed, new ones blocked until allowed). Restart to finish.
-`indomitusos-security strict off` reverses it.
+`indomitusos-security strict off` reverses it. What was there before is noted first, so kernel options and
+USBGuard rules that an administrator set stay, however often it's run. (If strict was turned on by a version
+before 1.1.0, nothing was noted. Then those two stay as they are, and `strict off --everything` takes them away.)
 
 **Adding packages to the system itself is locked** (`LockLayering=true` in `/etc/rpm-ostreed.conf`), because
 bootc refuses to update a system changed with `rpm-ostree install`, and it would miss every security fix.

@@ -547,7 +547,9 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         reasons = " ".join(n.get("why", "") for n in updates.get("urgent") or [])
         if reasons and state in ("staged", "available"):
             status = _("Important security update. {}").format(reasons) + " " + (
-                _("It's downloaded; restart to use it.") if state == "staged"
+                _("Another update is downloaded, but whether it has this fix couldn't be found out. Restart, then "
+                  "check again.") if state == "staged" and updates.get("urgent_fix") == "unsure"
+                else _("It's downloaded; restart to use it.") if state == "staged"
                 else _("Click Check now to download it."))
         elif state == "staged":
             status = _("An update is downloaded; restart to use it.")
@@ -661,13 +663,22 @@ class WelcomeWindow(Gtk.ApplicationWindow):
 
     def on_classic_set(self, switch, state):
         """Switch the Classic look; it's instant and only for this user."""
-        _code, _out, err = run(["indomitus-classic", "on" if state else "off"])
-        ok = classic_on() == state
-        if ok:
-            self.classic_row.status.set_text(self.classic_text(state))
-        else:
-            self.classic_row.status.set_text(_("That didn't work: {error}").format(error=last_line(err)))
-        switch.set_state(state if ok else not state)
+        switch.set_sensitive(False)
+
+        def done(code, out):
+            switch.set_sensitive(True)
+            if code == 0:
+                self.classic_row.status.set_text(self.classic_text(state))
+            else:
+                self.classic_row.status.set_text(_("That didn't work: {error}").format(error=last_line(out)))
+            # Both, without starting over: what it shows and what it stands for
+            switch.handler_block_by_func(self.on_classic_set)
+            switch.set_active(state if code == 0 else not state)
+            switch.set_state(state if code == 0 else not state)
+            switch.handler_unblock_by_func(self.on_classic_set)
+
+        run_in_background(["sh", "-c", 'indomitus-classic "$1" && [ "$(indomitus-classic status)" = "$1" ]', "sh",
+                           "on" if state else "off"], done)
         return True
 
     @staticmethod
@@ -741,7 +752,11 @@ class WelcomeWindow(Gtk.ApplicationWindow):
 
         def done(code, out):
             row.busy(False)
-            if code == 0:
+            if code == 0 and "--everything" in out:
+                row.status.set_text(_("Off, except for the kernel options and USBGuard, because nothing says if those were yours. "
+                                      "To see how to take them away, run this in the terminal: {}").format(
+                                          "sudo indomitusos-security strict off --everything"))
+            elif code == 0:
                 row.status.set_text(_("Done. Restart to finish."))
                 row.button.set_label(_("Restart"))
                 self.rebind(row, lambda _r: self.launch(["cinnamon-session-quit", "--reboot"]))

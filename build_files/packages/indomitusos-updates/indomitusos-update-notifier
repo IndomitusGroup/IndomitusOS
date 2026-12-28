@@ -84,13 +84,20 @@ def decide(status, state, now, icon=False, boxes=0):
 
     urgent = status.get("urgent") or []
     if urgent and system in ("available", "staged"):
-        key = system + ":" + ",".join(sorted(n["id"] for n in urgent))
+        unsure = system == "staged" and status.get("urgent_fix") == "unsure"
+        key = ("unsure" if unsure else system) + ":" + ",".join(sorted(n["id"] for n in urgent))
         if state.get("urgent_key") == key and not due("urgent", URGENT_EVERY):
             return None
         state.update(urgent_key=key, urgent=now, routine=now)
         reasons = [n["why"] for n in urgent[:3]]
         if len(urgent) > 3:
             reasons.append(f"And {len(urgent) - 3} more.")
+        if unsure:
+            return {"title": "Important security update", "critical": True,
+                    "body": "\n".join(reasons) + "\nAnother update is downloaded, but whether it has this fix couldn't be "
+                                                 "found out. Restart into it when you can. If the fix is still needed "
+                                                 "after that, you'll be told.",
+                    "button": "Restart…", "command": RESTART}
         if system == "staged":
             return {"title": "Security update: restart soon", "critical": True,
                     "body": "\n".join(reasons) + "\nIt's downloaded and starts working when you restart.",

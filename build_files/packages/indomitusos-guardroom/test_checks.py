@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import tracemalloc
 import unittest
 
 import checks
@@ -175,7 +176,10 @@ class System(unittest.TestCase):
         self.status(system="staged")
         self.expect(checks.system_updates, NOTE, "restart")
         self.status(system="staged", urgent=[{"id": "a", "why": "Fixes a hole."}])
-        self.expect(checks.system_updates, LOOK, "Restart", "Fixes a hole.")
+        self.expect(checks.system_updates, LOOK, "Restart to use it", "Fixes a hole.")
+        self.status(system="staged", urgent=[{"id": "a", "why": "Fixes a hole."}], urgent_fix="unsure")
+        found = self.expect(checks.system_updates, LOOK, "look here again", "Fixes a hole.")
+        self.assertNotIn("to use it", found.text)
         self.status(system="available")
         self.expect(checks.system_updates, NOTE)
         self.status(system="error", checked=0)
@@ -225,6 +229,10 @@ class System(unittest.TestCase):
         self.expect(checks.update_signature, LOOK, "isn't the one that came with")
         self.drop("/etc/pki/containers/indomitusos.pub")
         self.expect(checks.update_signature, UNKNOWN)
+        self.put("/etc/pki/containers/indomitusos.pub", "KEY")
+        self.drop("/usr/etc/pki/containers/indomitusos.pub")    # nothing to compare it with
+        self.expect(checks.update_signature, UNKNOWN, "couldn't be confirmed")
+        self.put("/usr/etc/pki/containers/indomitusos.pub", "KEY")
         # Where updates come from now counts, not what this system was made from
         self.put("/etc/pki/containers/indomitusos.pub", "KEY")
         self.status(image="ghcr.io/someone/else:latest")
@@ -237,6 +245,9 @@ class System(unittest.TestCase):
         self.expect(checks.app_updates, NOTE, "2 updates for Flatpak")
         self.put("/home/pat/.local/share/indomitusos-boxes/updates.json", json.dumps({"counts": {"a": 1}, "failed": {"a": 3}}))
         self.expect(checks.app_updates, LOOK, "a")
+        self.status()
+        self.put("/home/pat/.local/share/indomitusos-boxes/updates.json", json.dumps({"counts": {}, "failed": {}, "unsure": True}))
+        self.expect(checks.app_updates, UNKNOWN, "App boxes couldn't")
         self.drop("/home/pat/.local/share/indomitusos-boxes")
         self.status(flatpak_updates=None, flatpak_checked=0)
         self.expect(checks.app_updates, UNKNOWN, "Couldn't look")
@@ -327,7 +338,10 @@ class System(unittest.TestCase):
         self.put("/etc/sysctl.d/70-indomitusos-strict.conf", "kernel.yama.ptrace_scope = 2\nkernel.sysrq = 0\n")
         self.put("/proc/sys/kernel/yama/ptrace_scope", "2\n")
         self.put("/proc/sys/kernel/sysrq", "0\n")
-        self.put("/etc/modprobe.d/70-indomitusos-strict.conf", "")
+        self.put("/etc/modprobe.d/70-indomitusos-strict.conf", "# x\n" + "".join(
+            f"install firewire-{part} /usr/bin/false\n" for part in ("core", "ohci", "sbp2")))
+        self.put("/proc/modules", "xe 1 0 - Live 0x0\n")
+        self.said["usbguard get-parameter"] = {"InsertedDevicePolicy": "apply-policy\n", "ImplicitPolicyTarget": "block\n"}
         self.put("/usr/share/indomitusos/strict-kernel-options", "# a=1  not this\ndebugfs=off iommu.strict=1\n")
         self.put("/proc/cmdline", "ro debugfs=off iommu.strict=1\n")
         self.said["systemctl show"]["usbguard.service"] = "active"
@@ -345,6 +359,44 @@ class System(unittest.TestCase):
         self.strict()
         self.said["systemctl show"]["usbguard.service"] = "failed"
         self.expect(checks.hardening, LOOK, "USBGuard isn't running")
+        self.strict()
+        self.put("/etc/modprobe.d/70-indomitusos-strict.conf", "# install firewire-core /usr/bin/false\n")
+        self.expect(checks.hardening, LOOK, "FireWire isn't blocked")
+        self.strict()
+        self.put("/proc/modules", "firewire_ohci 1 0 - Live 0x0\n")
+        self.expect(checks.hardening, NOTE, "next restart", "FireWire")
+
+    def test_usb_rules(self):
+        """An administrator's own USBGuard rules can allow everything."""
+        self.strict()
+        asked = self.said["usbguard get-parameter"]
+        asked["ImplicitPolicyTarget"] = "allow\n"
+        self.expect(checks.hardening, LOOK, "its rules allow them")
+        asked["InsertedDevicePolicy"] = "block\n"
+        self.expect(checks.hardening, GOOD)
+        self.said["usbguard get-parameter"] = None
+        self.expect(checks.hardening, NOTE, "couldn't be checked")
+
+    def states(self, **units):
+        """(ActiveState, UnitFileState) of services, in place of the simple ones"""
+        run = checks.run
+
+        def answer(*cmd, **more):
+            name = cmd[-1].removesuffix(".service").replace("-", "_")
+            if cmd[0] == "systemctl" and name in units:
+                return 0, "ActiveState={}\nUnitFileState={}\n".format(*units[name])
+            return run(*cmd, **more)
+        self.addCleanup(setattr, checks, "run", run)
+        checks.run = answer
+
+    def test_running_or_only_set_to(self):
+        self.strict()
+        self.states(usbguard=("failed", "enabled"), clamav_freshclam=("failed", "enabled"))
+        self.expect(checks.hardening, LOOK, "USBGuard isn't running")
+        self.expect(checks.virus_signatures, LOOK, "isn't running")
+        self.states(usbguard=("active", "disabled"), clamav_freshclam=("active", "disabled"))
+        self.expect(checks.hardening, LOOK, "only blocked until the next restart")
+        self.expect(checks.virus_signatures, NOTE, "only until the next restart")
 
     def test_ports(self):
         found = self.expect(checks.open_ports, NOTE, "1 port", "Port 5353 (UDP)")
@@ -359,6 +411,16 @@ class System(unittest.TestCase):
         self.said["ss"] += "tcp LISTEN 0 9 *:22 *:*\n"
         self.expect(checks.remote_login, NOTE, "doesn't let anyone")
         self.zones(home="ssh")
+        self.expect(checks.remote_login, LOOK)
+        # Another port that's open, and nobody can say whose it is
+        self.zones(ports="2222/tcp")
+        self.said["ss"] += "tcp LISTEN 0 9 *:2222 *:*\n"
+        self.expect(checks.remote_login, UNKNOWN, "2222")
+        self.said["ss"] = self.said["ss"].replace("*:2222 *:*", '*:2222 *:* users:(("python3",pid=1,fd=3))')
+        self.expect(checks.remote_login, NOTE, "doesn't let anyone")
+        self.said["ss"] = "tcp LISTEN 0 9 *:2222 *:*\n"        # only there
+        self.expect(checks.remote_login, LOOK)
+        self.zones(rules="\n\trule family=\"ipv4\" port port=\"22\" protocol=\"tcp\" accept")
         self.expect(checks.remote_login, LOOK)
         self.said["ps"] += "rustdesk\nXvnc\n"
         self.expect(checks.screen_sharing, LOOK, "RustDesk and VNC")
@@ -408,6 +470,20 @@ class System(unittest.TestCase):
         self.expect(checks.hardening, GOOD, "3 settings")
         self.put("/proc/sys/kernel/yama/ptrace_scope", "0\n")
         self.expect(checks.hardening, LOOK, "kernel.yama.ptrace_scope: 0 instead of 1")
+
+    def test_virus_list_is_not_read_whole(self):
+        with open(self.root + "/var/lib/clamav/daily.cvd", "r+b") as f:
+            f.truncate(16 << 20)
+        self.put("/var/lib/clamav/main.cvd", b"x")
+        with open(self.root + "/var/lib/clamav/main.cvd", "r+b") as f:
+            f.truncate(16 << 20)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.expect(checks.virus_signatures, GOOD)
+        self.assertLess(tracemalloc.get_traced_memory()[1], 1 << 20)
+        for rubbish in (b"", b"ClamAV-VDB:99 Foo 2026 04-25 -0500:1"):
+            self.put("/var/lib/clamav/daily.cvd", rubbish)
+            self.expect(checks.virus_signatures, UNKNOWN, "how old")
 
     def test_virus_list(self):
         self.signatures(12)

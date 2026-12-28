@@ -222,8 +222,16 @@ else
 fi
 cat /root/fstab > /etc/fstab
 
+# Why a service isn't running, in a line. The whole story goes to the log.
+why_not() {
+    { systemctl status --no-pager --full --lines=40 "$1"; systemctl show "$1" -p Result,ExecMainStatus,ConditionResult,InactiveEnterTimestamp
+      systemctl list-dependencies --no-pager --plain "$1" | head -n 20; } 2>&1 | sed "s/^/J $1: /" >&3
+    echo "$(systemctl show "$1" -p ActiveState,SubState,Result,ExecMainStatus,UnitFileState --value 2>&1 | tr '\n' ' ')" \
+        "$(journalctl -b -u "$1" --no-pager -o cat 2>/dev/null | tail -n 3 | tr '\n' ' ' | cut -c1-400)"
+}
 for unit in systemd-resolved chronyd tuned cups.socket cups-browsed avahi-daemon ModemManager systemd-oomd; do
-    systemctl is-active --quiet "${unit}" || warn "${unit} isn't running"
+    for _ in {1..10}; do systemctl is-active --quiet "${unit}" && break; sleep 2; done
+    systemctl is-active --quiet "${unit}" || warn "${unit} isn't running: $(why_not "${unit}")"
 done
 if [[ "$(readlink -m /etc/resolv.conf)" != /run/systemd/resolve/* ]]; then
     warn "/etc/resolv.conf isn't managed by systemd-resolved: $(stat -c '%F, %s bytes' /etc/resolv.conf 2>&1)"
@@ -625,14 +633,17 @@ def sign_in(answer):
     pam.pam_end(handle, result)
     return result == 0
 if os.path.exists(LIST) and "entrytest" in open(LIST).read().split():
-    sys.exit("the list isn't empty after a start")
+    sys.exit("LOGIN: the list isn't empty after a start")
 if not sign_in(password) or sign_in("wrong"):
-    sys.exit("the first sign-in doesn't go by the password")
+    sys.exit("LOGIN: the first sign-in doesn't go by the password")
 subprocess.run(["/usr/libexec/indomitusos-password-login"], check=True)
 if "entrytest" not in open(LIST).read().split():
-    sys.exit("someone who signed in isn't on the list")
+    sys.exit("LOGIN: someone who signed in isn't on the list")
+about = os.stat(LIST)
+if about.st_uid or about.st_mode & 0o077:
+    sys.exit("LOGIN: others can read or change the list")
 if not sign_in(password) or sign_in("wrong"):
-    sys.exit("the password doesn't work any more once someone is on the list")
+    sys.exit("LOGIN: once someone is on the list, signing in doesn't go by the password when there's no finger")
 selinux = C.CDLL("libselinux.so.1")
 login = b"system_u:system_r:xdm_t:s0-s0:c0.c1023"
 label = C.c_char_p()
@@ -648,6 +659,8 @@ print("fine")
 PY
 )"; then
     pass "the login screen wants the password after a start, and takes a finger after that"
+elif grep -q '^LOGIN: ' <<< "${ENTRY}"; then
+    fail "signing in at the login screen isn't safe or doesn't work: $(grep '^LOGIN: ' <<< "${ENTRY}")"
 else
     warn "the login screen's fingerprint rule doesn't work: $(tail -n 2 <<< "${ENTRY}" | tr '\n' ' ')"
 fi

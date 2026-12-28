@@ -34,6 +34,7 @@ ROOT = os.environ.get("INDOMITUSOS_ROOT", "/")
 INSTALLED = [os.path.join(ROOT, "ostree/deploy"), os.path.join(ROOT, "var/lib/flatpak/.changed")]
 
 CLOCK = "%H:%M"
+STALE = 2 * 86400       # what was found out longer ago than this isn't news any more
 NONE, AVAILABLE, RESTART, URGENT = "none", "available", "restart", "urgent"
 
 
@@ -67,8 +68,31 @@ def last_check(checked, now):
     return _("Last checked {}").format(time.strftime("%A, " + CLOCK if 0 <= now - checked < 6 * 86400 else "%x", then))
 
 
-def understand(status, boxes, now):
-    """What to show: (icon, [lines], system update to download, restart needed, apps)"""
+def has_own_apps():
+    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    try:
+        return bool(os.listdir(os.path.join(data, "flatpak", "app")))
+    except OSError:
+        return False
+
+
+def apps_unclear(status, boxes, now):
+    """What isn't known about app updates, in a line, or "". Guardroom says
+    the same, from the same files."""
+    checked = status.get("flatpak_checked", status.get("checked")) or 0
+    if status.get("flatpak_updates", 0) is None or not checked:
+        return _("Couldn't look for app updates.")
+    if not 0 <= now - checked < STALE:
+        return _("App updates were last looked for {}.").format(time.strftime("%x", time.localtime(checked)))
+    if boxes.get("unsure") or any(n >= 3 for n in (boxes.get("failed") or {}).values() if isinstance(n, int)):
+        return _("App boxes couldn't be looked at.")
+    return ""
+
+
+def understand(status, boxes, now, own_apps=False):
+    """What to show: (icon, [lines], system update to download, restart needed, apps).
+    own_apps: whether this person has Flatpak apps that only they have. Those
+    aren't looked at in the background, only by Armory."""
     system = status.get("system")
     waiting = system in ("available", "staged")
     reasons = [n.get("why", "") for n in status.get("urgent") or []] if waiting else []
@@ -76,7 +100,9 @@ def understand(status, boxes, now):
         n for n in (boxes.get("counts") or {}).values() if isinstance(n, int))
     lines = []
     if reasons:
-        lines.append(_("Important security update. Restart to use it.") if system == "staged"
+        lines.append(_("Important security update. Restart, then look here again: the downloaded one may not have it yet.")
+                     if system == "staged" and status.get("urgent_fix") == "unsure"
+                     else _("Important security update. Restart to use it.") if system == "staged"
                      else _("Important security update. Download it, then restart."))
         lines += reasons[:3]
     elif system == "staged":
@@ -89,11 +115,17 @@ def understand(status, boxes, now):
         lines.append(_("Restart to get system updates again."))
     if apps:
         lines.append(ngettext("{} app update.", "{} app updates.", apps).format(apps))
+    unclear = apps_unclear(status, boxes, now) if status.get("checked") else ""
     if not lines:
         lines.append(_("Couldn't look for updates.") if system == "error" else
                      _("No updates known.") if not status.get("checked") else
-                     _("IndomitusOS is up to date. Couldn't look for app updates.") if status.get("flatpak_updates", 0) is None
-                     else _("Everything is up to date."))
+                     _("IndomitusOS hasn't been able to look for updates for a while.")
+                     if now - status["checked"] > 7 * 86400 else
+                     _("IndomitusOS is up to date.") if unclear or own_apps else _("Everything is up to date."))
+        if own_apps:
+            lines.append(_("Armory shows updates for the apps that are installed only for you."))
+    if unclear:
+        lines.append(unclear)
     restart = system in ("staged", "unblocking")
     icon = URGENT if reasons else RESTART if restart else AVAILABLE if waiting or apps or system == "blocked" else NONE
     return icon, lines + [last_check(status.get("checked"), now)], system == "available", restart, apps
@@ -144,7 +176,7 @@ def main():
             if show == "never":
                 self.quit()
                 return
-            look, lines, download, restart, apps = understand(load(STATUS), load(BOXES), time.time())
+            look, lines, download, restart, apps = understand(load(STATUS), load(BOXES), time.time(), has_own_apps())
             if self.busy:
                 lines = [self.busy, *lines]
             self.icon.set_icon_name(f"indomitusos-updates-{look}-symbolic")
@@ -219,7 +251,7 @@ def main():
 
         def check(self):
             def done(code):
-                look, lines, *_more = understand(load(STATUS), load(BOXES), time.time())
+                look, lines, *_more = understand(load(STATUS), load(BOXES), time.time(), has_own_apps())
                 if code != 0:
                     self.tell(_("Couldn't look for updates"), _("Check your internet connection and try again."))
                 else:

@@ -3,7 +3,7 @@
 # to this spec.
 
 Name:           indomitusos-boxes
-Version:        1.7.1
+Version:        1.8.0
 Release:        1.indomitusos%{?dist}
 Summary:        Install .deb and .rpm packages and development tools in app boxes
 License:        GPL-3.0-or-later
@@ -29,6 +29,8 @@ Source17:       indomitusos-app-boxes
 Source18:       com.indomitusgroup.AppBoxes.desktop
 Source19:       com.indomitusgroup.AppBoxes.svg
 Source20:       test_boxes.py
+Source21:       test_launch.py
+Source22:       nodejs-keys.gpg
 BuildArch:      noarch
 
 BuildRequires:  desktop-file-utils
@@ -80,12 +82,14 @@ install -Dpm0644 %{SOURCE11} %{buildroot}%{_userunitdir}/indomitusos-boxes-check
 install -Dpm0644 %{SOURCE12} %{buildroot}%{_userunitdir}/indomitusos-boxes-check.timer
 install -Dpm0644 %{SOURCE13} %{buildroot}%{_userunitdir}/indomitusos-boxes-tidy.service
 install -Dpm0644 %{SOURCE14} %{buildroot}%{_datadir}/indomitusos-boxes/install-node.sh
+install -Dpm0644 %{SOURCE22} %{buildroot}%{_datadir}/indomitusos-boxes/nodejs-keys.gpg
 install -Dpm0644 %{SOURCE15} %{buildroot}%{_datadir}/user-tmpfiles.d/indomitusos-boxes.conf
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.InstallPackage.desktop
 desktop-file-validate %{buildroot}%{_datadir}/applications/com.indomitusgroup.AppBoxes.desktop
 python3 -B %{SOURCE20}
+INDOMITUSOS_BOXES_SOURCE=%{_sourcedir} python3 -B %{SOURCE21}
 
 %files
 %dir %{_datadir}/indomitusos-boxes
@@ -108,6 +112,15 @@ python3 -B %{SOURCE20}
 %{_userunitdir}/indomitusos-boxes-tidy.service
 
 %changelog
+* Mon Dec 28 2026 IndomitusOS <hello@indomitusgroup.com> - 1.8.0-1.indomitusos
+- Rebuilding a box notes how far it is, so that what was interrupted is finished
+  the right way. If what's installed in a box can't be found out, it asks first
+  and keeps the old box
+- Boxes that couldn't be looked at are no longer shown as up to date
+- What apps print doesn't go to the system's log any more, and last-problem.txt
+  leaves out file names and addresses and is deleted after a week
+- Node.js is only installed if its release is signed by someone who may
+
 * Sun Dec 27 2026 IndomitusOS <hello@indomitusgroup.com> - 1.7.1-1.indomitusos
 - npm in the Development box no longer asks to be updated; the box does that
 

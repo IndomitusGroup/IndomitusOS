@@ -15,6 +15,7 @@ import json
 import os
 import re
 import subprocess
+import urllib.parse
 import xml.etree.ElementTree as ET
 
 DATA_DIR = os.environ.get("INDOMITUSOS_ARMORY_DATA", "/usr/share/indomitusos-armory")
@@ -197,49 +198,78 @@ def load_repos():
         return []
 
 
-def flatpak_catalogs():
-    """[(remote, folder)] for every Flatpak source whose app list is here."""
+def _remotes(base):
+    """{remote: address} of one Flatpak installation"""
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        parser.read(os.path.join(base, "repo", "config"), encoding="utf-8")
+    except (configparser.Error, UnicodeDecodeError):
+        return {}
     found = {}
-    for base in FLATPAK_DIRS.split(os.pathsep):
-        for path in sorted(glob.glob(os.path.join(base, "appstream", "*", os.uname().machine, "active"))):
-            if os.path.exists(os.path.join(path, "appstream.xml.gz")):
-                found.setdefault(path.split(os.sep)[-3], path)
-    return sorted(found.items())
-
-
-def remote_urls():
-    """{remote: address} of the Flatpak sources"""
-    found = {}
-    for base in FLATPAK_DIRS.split(os.pathsep):
-        parser = configparser.ConfigParser(interpolation=None, strict=False)
-        try:
-            parser.read(os.path.join(base, "repo", "config"), encoding="utf-8")
-        except (configparser.Error, UnicodeDecodeError):
-            continue
-        for section in parser.sections():
-            name = re.fullmatch(r'remote "(.+)"', section)
-            if name and parser.has_option(section, "url"):
-                found.setdefault(name[1], parser.get(section, "url").strip().strip('"'))
+    for section in parser.sections():
+        name = re.fullmatch(r'remote "(.+)"', section)
+        if name and parser.has_option(section, "url"):
+            found[name[1]] = parser.get(section, "url").strip().strip('"')
     return found
 
 
+def flatpak_sources():
+    """Every Flatpak source whose app list is here, as {"where": "system" or
+    "user", "remote", "url", "folder"}. A person can have sources that only
+    they have, and those can be called the same as one of the system's. So
+    what's read, shown and installed always goes by all of this together, and
+    never by the name alone."""
+    found, places = [], FLATPAK_DIRS.split(os.pathsep)
+    system = _remotes(places[0])
+    for number, base in enumerate(places):
+        for remote, url in sorted(_remotes(base).items()):
+            folder = os.path.join(base, "appstream", remote, os.uname().machine, "active")
+            if not os.path.exists(os.path.join(folder, "appstream.xml.gz")):
+                continue
+            # The same source as the system's: once is enough, and it's
+            # installed for everybody.
+            same = number and remote in system and same_place(url, system[remote])
+            if same and any(s["where"] == "system" and s["remote"] == remote for s in found):
+                continue
+            found.append({"where": "user" if number and not same else "system", "remote": remote, "url": url, "folder": folder})
+    return found
+
+
+def _address(url):
+    """What makes two addresses the same: upper and lower case don't matter in
+    a server's name, but do in what comes after it."""
+    parts = urllib.parse.urlsplit(url.strip().removeprefix("oci+"))
+    return parts.scheme.casefold(), parts.netloc.casefold(), parts.path.rstrip("/"), parts.query
+
+
 def same_place(one, other):
-    return one.removeprefix("oci+").rstrip("/").casefold() == other.removeprefix("oci+").rstrip("/").casefold()
+    return bool(one and other) and _address(one) == _address(other)
 
 
 FLATHUB = re.compile(r"https://(dl\.)?flathub\.org/", re.I)
 
 
+def is_flathub(url):
+    return bool(FLATHUB.match(url or ""))
+
+
+def link_fits(url, link):
+    """Whether a link on a website to an app can be about this source. It only
+    says which server has the app, not which source it belongs to."""
+    return is_flathub(url) if is_flathub(link) else _address(url)[:2] == _address(link)[:2]
+
+
 def load_flatpaks():
-    apps, urls = [], remote_urls()
-    for remote, folder in flatpak_catalogs():
+    apps = []
+    for source in flatpak_sources():
         # "Verified" is what Flathub says about its own apps. In another
         # source's list it's only something that source wrote there.
-        flathub = bool(FLATHUB.match(urls.get(remote, "")))
+        flathub, folder = is_flathub(source["url"]), source["folder"]
         path = os.path.join(folder, "appstream.xml.gz")
         # The folder is a link to a checkout named after its contents.
         stamp = hashlib.sha256(f"{CACHE_VERSION} {os.path.realpath(path)} {os.path.getsize(path)}".encode()).hexdigest()[:20]
-        cached = os.path.join(CACHE, f"flatpak-{remote}-{stamp}.json")
+        name = f"flatpak-{source['where']}-{source['remote']}"
+        cached = os.path.join(CACHE, f"{name}-{stamp}.json")
         try:
             with open(cached, encoding="utf-8") as f:
                 here = json.load(f)
@@ -248,9 +278,9 @@ def load_flatpaks():
                 here = read_xml(path)
             except (OSError, ET.ParseError, EOFError):
                 continue
-            _save_cache(cached, f"flatpak-{remote}-*.json", here)
+            _save_cache(cached, f"{glob.escape(name)}-{'[0-9a-f]' * 20}.json", here)
         for app in here:
-            app.update(src="flatpak", remote=remote)
+            app.update(src="flatpak", flathub=flathub, **{k: source[k] for k in ("remote", "where", "url")})
             if not flathub:
                 app.pop("verified", None)
             app["icon"] = os.path.join(folder, "icons", app["icon"]) if app["icon"] else ""
@@ -271,12 +301,12 @@ def _save_cache(path, old, data):
 
 
 def flatpaks_checked():
-    """{source: when Flatpak last looked for a newer app list there}"""
+    """{a source's file: when Flatpak last looked for a newer app list there}"""
     found = {}
     for base in FLATPAK_DIRS.split(os.pathsep):
         for path in glob.glob(os.path.join(base, "appstream", "*", os.uname().machine, ".timestamp")):
             try:
-                found.setdefault(path.split(os.sep)[-3], os.path.getmtime(path))
+                found[path] = os.path.getmtime(path)
             except OSError:
                 pass
     return found
@@ -286,7 +316,7 @@ def refresh_flatpaks():
     """Get the newest app lists from Flatpak's sources. Returns whether any
     source could be reached, and whether anything is new."""
     def lists():
-        return {remote: os.path.realpath(folder) for remote, folder in flatpak_catalogs()}
+        return [(s["where"], s["remote"], s["url"], os.path.realpath(s["folder"])) for s in flatpak_sources()]
     checked, before = flatpaks_checked(), lists()
     try:
         subprocess.run(["flatpak", "update", "--appstream"], stdin=subprocess.DEVNULL, capture_output=True, timeout=600)
@@ -356,8 +386,8 @@ class Entry:
         best = {}
         # One offer per source; the one with system parts loses to one without.
         for o in sorted(offers, key=lambda o: (rank(o), bool(o.get("needs")),
-                                               not o.get("verified"), o.get("remote", "") != "flathub", o["id"])):
-            best.setdefault((o["src"], o.get("remote", "")), o)
+                                               not o.get("verified"), not o.get("flathub"), o.get("where") == "user", o["id"])):
+            best.setdefault((o["src"], o.get("where"), o.get("remote", "")), o)
         # An offer that won't fully work goes behind one that will.
         self.offers = sorted(best.values(), key=lambda o: (bool(o.get("needs")), rank(o)))
         main = self.offers[0]

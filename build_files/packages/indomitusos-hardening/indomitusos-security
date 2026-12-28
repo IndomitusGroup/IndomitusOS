@@ -3,6 +3,9 @@
 #
 #   indomitusos-security status          what's on right now
 #   indomitusos-security strict on|off   the opt-in strict level
+#   indomitusos-security strict off --everything
+#                                        also what strict may have added, but
+#                                        isn't known to have (see below)
 #   indomitusos-security malloc on|off   hardened memory allocator (for testing only)
 #
 # Standard hardening is always on. Strict adds protections that can get in
@@ -21,8 +24,27 @@ STRICT_MODPROBE=/etc/modprobe.d/70-indomitusos-strict.conf
 USBGUARD_CONF=/etc/usbguard/usbguard-daemon.conf
 USBGUARD_RULES=/etc/usbguard/rules.conf
 # What strict changed, so that turning it off puts back what was there, and
-# doesn't take away what an administrator had set already.
+# doesn't take away what an administrator had set already. It's there from
+# before the first change until after the last one is undone, so if either is
+# interrupted, "strict off" finishes the job. Without it nobody knows whose the
+# kernel options and USBGuard are, and they're left alone.
 SAVED="${STATE_DIR}/before-strict"
+PROC_SYS=/proc/sys
+STRICT_SETTINGS="$(cat <<'EOF'
+# IndomitusOS strict level (indomitusos-security strict on).
+# Only administrators can debug (ptrace) running programs.
+kernel.yama.ptrace_scope = 2
+# No loading a replacement kernel while running.
+kernel.kexec_load_disabled = 1
+# io_uring off: a frequent source of kernel security bugs.
+kernel.io_uring_disabled = 2
+# Strict reverse-path filtering (can disturb some multi-network VPN setups).
+net.ipv4.conf.all.rp_filter = 1
+net.ipv4.conf.default.rp_filter = 1
+# No magic SysRq key combinations.
+kernel.sysrq = 0
+EOF
+)"
 mapfile -t STRICT_KARGS < <(grep -v '^ *#' /usr/share/indomitusos/strict-kernel-options | tr -s ' ' '\n' | grep .)
 
 die() { echo "indomitusos-security: $*" >&2; exit 1; }
@@ -85,22 +107,24 @@ status() {
     fi
 }
 
+# "name value" for each setting in strict's own file, as it is now
+strict_settings_now() {
+    local name file
+    while read -r name; do
+        file="${PROC_SYS}/${name//.//}"
+        [[ ! -r "${file}" ]] || printf '%s %s\n' "${name}" "$(tr -s '\t ' ' ' < "${file}")"
+    done < <(sed -nE 's/^([a-z][^ =]*) *=.*/\1/p' <<< "${STRICT_SETTINGS}")
+}
+
+# The settings that aren't as they should be: compares "name value" lines
+settings_wrong() { comm -13 <(strict_settings_now | sort) <(sort) | cut -d' ' -f1 | tr '\n' ' '; }
+
 sysctl_strict() {
-    cat > "${STRICT_SYSCTL}" <<'EOF'
-# IndomitusOS strict level (indomitusos-security strict on).
-# Only administrators can debug (ptrace) running programs.
-kernel.yama.ptrace_scope = 2
-# No loading a replacement kernel while running.
-kernel.kexec_load_disabled = 1
-# io_uring off: a frequent source of kernel security bugs.
-kernel.io_uring_disabled = 2
-# Strict reverse-path filtering (can disturb some multi-network VPN setups).
-net.ipv4.conf.all.rp_filter = 1
-net.ipv4.conf.default.rp_filter = 1
-# No magic SysRq key combinations.
-kernel.sysrq = 0
-EOF
+    local wrong
+    cat > "${STRICT_SYSCTL}" <<< "${STRICT_SETTINGS}"
     sysctl --quiet --load="${STRICT_SYSCTL}" || true
+    wrong="$(sed -nE 's/^([a-z][^ =]*) *= */\1 /p' <<< "${STRICT_SETTINGS}" | settings_wrong)"
+    [[ -z "${wrong}" ]] || echo "Used after the next restart: ${wrong}"
 
     cat > "${STRICT_MODPROBE}" <<'EOF'
 # IndomitusOS strict level: FireWire can read memory directly (DMA attacks).
@@ -114,7 +138,7 @@ EOF
 # administrator uses USBGuard already, its rules and settings stay as they are.
 usb_strict() {
     command -v usbguard >/dev/null || return 0
-    if systemctl is-enabled --quiet usbguard.service 2>/dev/null; then
+    if systemctl is-enabled --quiet usbguard.service 2>/dev/null || systemctl is-active --quiet usbguard.service; then
         echo "USBGuard was on already, so its own rules stay in use."
         systemctl start usbguard.service
         return
@@ -134,13 +158,6 @@ usb_strict() {
 }
 
 usb_back() {
-    # Turned on by a version that didn't note what was there: only stop it.
-    if [[ ! -d "${SAVED}" ]]; then
-        if systemctl is-enabled --quiet usbguard.service 2>/dev/null; then
-            systemctl disable --now usbguard.service
-        fi
-        return
-    fi
     [[ -e "${SAVED}/usbguard/ours" ]] || return 0
     systemctl disable --now usbguard.service || return
     cp -a "${SAVED}/usbguard/$(basename "${USBGUARD_CONF}")" "${USBGUARD_CONF}" || return
@@ -152,20 +169,32 @@ usb_back() {
     restorecon -F "${USBGUARD_RULES}" "${USBGUARD_CONF}" 2>/dev/null || true
 }
 
-# The kernel options strict added: those that weren't there before.
+# The kernel options strict added: those that weren't there before. Only asks
+# for a change if one of them is there, because each makes a new version of the
+# system to start.
 kargs_back() {
-    local args=() k
-    if [[ -f "${SAVED}/kernel-options" ]]; then
-        while read -r k; do [[ -z "${k}" ]] || args+=("--delete-if-present=${k}"); done < "${SAVED}/kernel-options"
-    else
-        for k in "${STRICT_KARGS[@]}"; do args+=("--delete-if-present=${k}"); done
-    fi
+    local args=() k present
+    [[ -s "${SAVED}/kernel-options" ]] || return 0
+    present=" $(rpm-ostree kargs) " || return
+    while read -r k; do
+        [[ -z "${k}" || "${present}" != *" ${k} "* ]] || args+=("--delete-if-present=${k}")
+    done < "${SAVED}/kernel-options"
     (( ${#args[@]} == 0 )) || rpm-ostree kargs "${args[@]}"
 }
 
 put_back() {
-    rm -f "${STRICT_SYSCTL}" "${STRICT_MODPROBE}"
+    local wrong
+    rm -f "${STRICT_SYSCTL}" "${STRICT_MODPROBE}" || return
+    # First what was there, then what the system's own files say, which counts.
+    if [[ -s "${SAVED}/settings" ]]; then
+        sed 's/ / = /' "${SAVED}/settings" | sysctl --quiet --load=- 2>/dev/null
+    fi
     sysctl --quiet --system || true
+    if [[ -s "${SAVED}/settings" ]]; then
+        # kernel.kexec_load_disabled, for one, can't be undone while running.
+        wrong="$(settings_wrong < "${SAVED}/settings")"
+        [[ -z "${wrong}" ]] || echo "Back to normal after the next restart: ${wrong}"
+    fi
     usb_back
 }
 
@@ -173,7 +202,7 @@ undo_strict() {
     trap - ERR
     set +e
     echo "Something didn't work, so everything is put back as it was." >&2
-    if put_back && { [[ ! -e "${SAVED}/kernel-options-added" ]] || kargs_back; }; then
+    if put_back && kargs_back; then
         rm -rf "${SAVED}"
         die "strict security isn't on"
     fi
@@ -184,6 +213,15 @@ strict_on() {
     need_root strict on
     command -v rpm-ostree >/dev/null || die "rpm-ostree not found"
     local k present args=()
+    if [[ "$(level)" != strict && -d "${SAVED}" ]]; then
+        # Turning it on or off was interrupted. What was noted then is what was
+        # there before; what's there now isn't.
+        echo "Putting back what an earlier try left behind."
+        if ! put_back || ! kargs_back; then
+            die "not everything could be put back; try: sudo indomitusos-security strict off"
+        fi
+        rm -rf "${SAVED}"
+    fi
     present=" $(rpm-ostree kargs) " || die "couldn't read the kernel options"
 
     if [[ "$(level)" == strict ]]; then
@@ -192,17 +230,20 @@ strict_on() {
         sysctl_strict
         if [[ -e "${SAVED}/usbguard/ours" ]]; then systemctl enable --now usbguard.service; fi
     else
-        rm -rf "${SAVED}"
-        mkdir -p "${SAVED}"
-        trap undo_strict ERR
+        # Complete, or not there at all
+        rm -rf "${SAVED}.new"
+        mkdir -p "${SAVED}.new"
         for k in "${STRICT_KARGS[@]}"; do
             if [[ "${present}" != *" ${k} "* ]]; then echo "${k}"; fi
-        done > "${SAVED}/kernel-options"
+        done > "${SAVED}.new/kernel-options"
+        strict_settings_now > "${SAVED}.new/settings"
+        sync -f "${SAVED}.new/settings"
+        mv "${SAVED}.new" "${SAVED}"
+        trap undo_strict ERR
     fi
     for k in "${STRICT_KARGS[@]}"; do args+=("--append-if-missing=${k}"); done
     rpm-ostree kargs "${args[@]}"
     if [[ "$(level)" != strict ]]; then
-        touch "${SAVED}/kernel-options-added"
         sysctl_strict
         usb_strict
         echo strict > "${LEVEL_FILE}"
@@ -216,9 +257,31 @@ strict_on() {
 }
 
 strict_off() {
+    local everything="${1:-}" k args=()
     need_root strict off
-    kargs_back || die "couldn't change the kernel options, so nothing was changed"
+    if [[ -z "${everything}" && "$(level)" != strict && ! -d "${SAVED}" ]]; then
+        echo "The security level is standard already, so nothing was changed."
+        return
+    fi
+    if [[ -d "${SAVED}" ]]; then
+        kargs_back || die "couldn't change the kernel options, so nothing was changed"
+    elif [[ -z "${everything}" ]]; then
+        # Turned on by a version that didn't note what was there
+        cat <<'EOF'
+Nothing says what was set before strict was turned on, so these stay as they
+are, in case they're yours: the kernel options, and USBGuard, which blocks new
+USB devices if it's on. To take those away too, run:
+    sudo indomitusos-security strict off --everything
+EOF
+    fi
     put_back || die "not everything could be put back; try again"
+    if [[ -n "${everything}" ]]; then
+        for k in "${STRICT_KARGS[@]}"; do args+=("--delete-if-present=${k}"); done
+        rpm-ostree kargs "${args[@]}" || die "couldn't change the kernel options; try again"
+        if systemctl is-enabled --quiet usbguard.service 2>/dev/null || systemctl is-active --quiet usbguard.service; then
+            systemctl disable --now usbguard.service || die "couldn't turn off USBGuard; try again"
+        fi
+    fi
     if [[ "$(malloc_state)" == full ]]; then set_malloc light; fi
     mkdir -p "${STATE_DIR}"
     echo standard > "${LEVEL_FILE}"
@@ -232,7 +295,10 @@ case "${1:-status}" in
     strict)
         case "${2:-}" in
             on) strict_on ;;
-            off) strict_off ;;
+            off) case "${3:-}" in
+                     ""|--everything) strict_off "${3:-}" ;;
+                     *) die "use: indomitusos-security strict off [--everything]" ;;
+                 esac ;;
             *) die "use: indomitusos-security strict on|off" ;;
         esac ;;
     malloc)
@@ -247,6 +313,6 @@ case "${1:-status}" in
                  echo "Hardened memory allocator off. Programs started from now on use the standard one." ;;
             *) die "use: indomitusos-security malloc on|off" ;;
         esac ;;
-    -h|--help|help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+    -h|--help|help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown command '$1' (try: indomitusos-security help)" ;;
 esac

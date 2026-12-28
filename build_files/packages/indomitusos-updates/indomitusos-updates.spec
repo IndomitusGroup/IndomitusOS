@@ -3,7 +3,7 @@
 # IndomitusOS. Every file lives next to this spec.
 
 Name:           indomitusos-updates
-Version:        1.3.0
+Version:        1.4.0
 Release:        1.indomitusos%{?dist}
 Summary:        IndomitusOS update icon, notifications and optional automatic downloads
 License:        GPL-3.0-or-later
@@ -106,6 +106,13 @@ python3 -B %{SOURCE21}
 %{_tmpfilesdir}/indomitusos-updates.conf
 
 %changelog
+* Mon Dec 28 2026 IndomitusOS <hello@indomitusgroup.com> - 1.4.0-1.indomitusos
+- An urgent fix is only promised for a restart if what's downloaded is known to
+  have it
+- If the newest version's fixes can't be read, that's tried again within the hour
+- If bootc doesn't answer, the running version isn't offered as an update
+- The icon says when app updates or app boxes couldn't be looked at
+
 * Sat Dec 26 2026 IndomitusOS <hello@indomitusgroup.com> - 1.3.0-1.indomitusos
 - An urgent update stays announced until it's really downloaded, also offline
   and after a restart; a download that fails says so
