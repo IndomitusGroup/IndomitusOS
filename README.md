@@ -72,7 +72,7 @@ Hardening packages, Mint-style defaults and the `:stable` channel come in later 
    git commit -m "IndomitusOS: initial image"
    git push -u origin main
    ```
-6. **Make the image public.** After the first successful run under the repo's **Actions** tab, open the organization's **Packages** page and, for `indomitusos`, choose **Package settings → Change visibility → Public**. Organization packages start private, and machines can't pull a private image.
+6. **Make the image public.** After the first successful run under the repo's **Actions** tab, open the organization's **Packages** page and, for `indomitusos` (and later `indomitusos-nvidia`), choose **Package settings → Change visibility → Public**. Organization packages start private, and machines can't pull a private image.
 
 The image rebuilds every day at 10:05 UTC and on every push to `main`.
 
@@ -170,7 +170,43 @@ swapon --show                               # /dev/zram0 (priority 100) and /var
 
 ### Secure Boot
 
-IndomitusOS boots with Secure Boot on using Fedora's signed shim, bootloader and kernel. Secure Boot itself is switched on in the computer's firmware settings, not by the OS. On Dell laptops: press F2 at power-on, open **Secure Boot**, turn on **Secure Boot Enable**, and make sure **Enable Microsoft UEFI CA** is on, since Linux's shim is signed by that authority. The Dell fingerprint driver runs in user space, so it needs no extra signing. A future Nvidia variant will need its kernel modules signed and the signing key enrolled.
+IndomitusOS boots with Secure Boot on using Fedora's signed shim, bootloader and kernel. Secure Boot itself is switched on in the computer's firmware settings, not by the OS. On Dell laptops: press F2 at power-on, open **Secure Boot**, turn on **Secure Boot Enable**, and make sure **Enable Microsoft UEFI CA** is on, since Linux's shim is signed by that authority. The Dell fingerprint driver runs in user space, so it needs no extra signing. Nvidia's own driver does need it: see the next section.
+
+### Nvidia graphics cards
+
+Every computer starts on the open-source driver (Nouveau), which is in the image for everyone. Nvidia's own driver is in an edition of its own, `indomitusos-nvidia`: the same system plus the driver. **It's experimental**: the build tests that the system starts and that the kernel accepts the driver, but not a real card.
+
+For users, it's in **Welcome > First steps > Graphics drivers**, which only offers it on a computer with a card that it supports, or in a terminal:
+
+```bash
+indomitusos-graphics                  # the card, the driver in use, and what's possible
+sudo indomitusos-graphics nvidia      # go to the Nvidia edition at the next restart
+sudo indomitusos-graphics standard    # and back
+sudo indomitusos-graphics approve     # a new code for approving the key (Secure Boot)
+```
+
+| Cards | Driver |
+|---|---|
+| GeForce GTX 16 series, RTX and newer | Nvidia's current driver, with its open kernel modules |
+| GeForce GTX 750, 900 and 10 series | Not yet. They need Nvidia's 580 driver, which gets security fixes until October 2028 |
+| Older | Nvidia doesn't make drivers for them any more; Nouveau supports them |
+
+- **Secure Boot** only accepts drivers signed with a key the computer knows. So the user approves ours once: Welcome shows a code, and at the next restart a blue screen asks for it (Enroll MOK, Continue, Yes, the code, Reboot). The strict security level needs this too.
+- **If the driver doesn't start,** `indomitusos-nvidia-fallback.service` loads Nouveau before the login screen, so there's still a picture. If there isn't, the previous version is in the boot menu; from there, Welcome or `sudo indomitusos-graphics standard` goes back for good.
+- **Flatpak apps** need the same version of the driver from Flathub. `indomitusos-nvidia-flatpak.timer` gets it after the driver changed, even though other app updates only get announced.
+- **App boxes** made with this driver running use it. Older ones need **Rebuild** in App Boxes.
+
+How it's made: after the main image is published, the second job of **Build container image** builds `Containerfile.nvidia` from it. `build_files/variants/nvidia/build-module.sh` compiles the kernel modules from [negativo17](https://negativo17.org/nvidia-driver/)'s packages and signs them, and `install.sh` puts them and the rest of the driver in. It has its own boot test, with Secure Boot on. If that job fails, the main image is out already, and Nvidia users keep the last version that worked.
+
+**When a new kernel breaks the driver,** which happens now and then, the edition stays on the kernel it had and still gets every other update. The build shows a warning then, and goes to the new kernel by itself once a driver supports it.
+
+**The driver signing key** is one more key to keep safe. Make it once:
+
+```bash
+tools/make-driver-key.sh
+```
+
+It writes the private key to `~/IndomitusKeys/driver-signing.key`, outside this folder, and the certificate to `build_files/variants/nvidia/driver-signing.der`, which gets committed. Put the private key in GitHub as the secret `DRIVER_SIGNING_KEY`, and keep an offline backup. The key can only approve drivers, never a boot loader. Losing it isn't as bad as losing the one for updates, but every user would have to approve a new one. Until the secret and the certificate are there, the Nvidia job skips itself and Welcome doesn't offer the edition.
 
 ## Boot test
 
@@ -183,7 +219,7 @@ Every build is installed to a virtual disk and started in a VM before it's publi
 
 It also signs in as a throwaway user to see whether the Cinnamon desktop starts and app boxes work, and lists failed services and SELinux denials. Those are only reported. Once the desktop check has passed reliably for a while, make it required by changing its `warn` to `fail` in `guest-check.sh`.
 
-Results are on the run's summary page; screenshots and logs are under **Artifacts** as `boot-test-main`. The VM can't test real hardware: Wi-Fi, suspend, graphics drivers and the fingerprint reader still need a real computer. If the test itself ever breaks, **Run workflow** has a box to publish without it.
+Results are on the run's summary page; screenshots and logs are under **Artifacts** as `boot-test-main` and `boot-test-nvidia`. The VM can't test real hardware: Wi-Fi, suspend, graphics drivers and the fingerprint reader still need a real computer. If the test itself ever breaks, **Run workflow** has a box to publish without it.
 
 ## Folders under /var
 
@@ -201,15 +237,16 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | python3-caldav | 1.6.0 | CalDAV library Calendar needs; not in Fedora 45. Held at 1.x, the series Mint ships, because Calendar uses an API that 2.x deprecates |
 | python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
 | python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
-| indomitusos-welcome | 1.7.0 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
+| indomitusos-welcome | 1.8.0 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | hardened_malloc | git caa826e | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
 | indomitusos-hardening | 1.2.0 | IndomitusOS security settings and the `indomitusos-security` command |
 | indomitusos-updates | 1.5.0 | Update checks, the update icon, notifications and optional automatic downloads |
-| indomitusos-boxes | 1.9.1 | App boxes and the App Boxes app |
+| indomitusos-boxes | 1.9.2 | App boxes and the App Boxes app |
 | indomitusos-file-dialogs | 1.2.0 | Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked or a name is typed, files from being listed twice under Recent, and the home folder from being shown as `/var/home/NAME` |
 | indomitusos-armory | 0.7.0 | Armory, the app store |
 | indomitusos-guardroom | 1.4.0 | Guardroom, the security overview |
 | indomitusos-layouts | 1.0.0 | Desktop Layout, to arrange the panels another way |
+| indomitusos-graphics | 0.1.0 | Goes to the edition with Nvidia's own driver and back |
 | indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
 | indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |
@@ -357,7 +394,7 @@ Change `FEDORA_VERSION` in the `Containerfile`, push, test the build, then let i
 1. ✅ **Phase 1:** booting, signed Cinnamon image
 2. **Phase 2:** ✅ Mint-like defaults (theme, panel, applets), ✅ an app store (Armory), ✅ welcome app, ✅ indiSuite apps as optional Flatpaks
 3. ✅ **Phase 3:** hardening (see **Security** below), update notifications with optional automatic downloads
-4. **Phase 4:** ✅ automatic boot test before publishing, daily `:testing` and weekly `:stable` tags, Nvidia image (its driver can't be in the image everyone uses)
+4. **Phase 4:** ✅ automatic boot test before publishing, ✅ Nvidia edition (experimental), daily `:testing` and weekly `:stable` tags
 5. **Phase 5:** dogfooding, benchmarks against LMDE 7, public preview. For the preview: the ISO's label is its own now (`IndomitusOS-45`), so GNOME Boxes and virt-manager don't know it and may suggest too little memory; that needs an IndomitusOS entry in [osinfo-db](https://gitlab.com/libosinfo/osinfo-db), which is where they get names and recommended memory from. Until then, give a VM at least 4 GB by hand.
 
 ## Security

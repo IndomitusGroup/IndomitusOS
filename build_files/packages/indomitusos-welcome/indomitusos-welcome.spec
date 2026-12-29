@@ -2,7 +2,7 @@
 # this folder (no download), so it builds from the files next to this spec.
 
 Name:           indomitusos-welcome
-Version:        1.7.0
+Version:        1.8.0
 Release:        1.indomitusos%{?dist}
 Summary:        First steps, apps and help for IndomitusOS
 License:        GPL-3.0-or-later
@@ -32,6 +32,7 @@ Requires:       indomitusos-boxes >= 1.8.0
 Requires:       indomitusos-guardroom >= 1.1.0
 Requires:       indomitus-classic-theme
 Requires:       indomitusos-layouts
+Requires:       indomitusos-graphics
 
 %description
 The IndomitusOS welcome window: checks updates, the firewall, Secure Boot,
@@ -67,6 +68,10 @@ desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-welco
 %{_datadir}/icons/hicolor/128x128/apps/indomitusos-welcome.png
 
 %changelog
+* Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.8.0-1.indomitusos
+- First steps offers the edition with Nvidia's own driver on computers with a
+  card that it supports, with the approval that Secure Boot needs, and the way back
+
 * Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.7.0-1.indomitusos
 - First steps opens Desktop Layout, to arrange the panels another way
 

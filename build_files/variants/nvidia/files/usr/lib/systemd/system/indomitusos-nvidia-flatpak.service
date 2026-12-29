@@ -1,0 +1,12 @@
+[Unit]
+Description=Nvidia's driver for Flatpak apps
+Documentation=https://github.com/IndomitusGroup/IndomitusOS#nvidia-graphics-cards
+Wants=network-online.target
+After=network-online.target indomitusos-flathub.service
+ConditionPathExists=/sys/module/nvidia/version
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/indomitusos-nvidia-flatpak
+Nice=10
+IOSchedulingClass=idle

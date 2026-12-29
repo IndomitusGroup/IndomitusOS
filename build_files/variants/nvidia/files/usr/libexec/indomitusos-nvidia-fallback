@@ -1,0 +1,22 @@
+#!/bin/bash
+# Before the login screen: if Nvidia's driver isn't running, find out why, and use
+# the open-source one (Nouveau) so that there's a picture. That happens when our
+# key wasn't approved yet with Secure Boot on, on a card that Nvidia's current
+# driver doesn't support, and on a computer that has no Nvidia card (any more).
+card() {
+    local device
+    for device in /sys/bus/pci/devices/*; do
+        [[ "$(< "${device}/vendor")" == 0x10de && "$(< "${device}/class")" == 0x03* ]] && return 0
+    done
+    return 1
+}
+if ! card; then
+    echo "There's no Nvidia card in this computer."
+    exit 0
+fi
+if said="$(modprobe nvidia-drm 2>&1)" && [[ -e /proc/driver/nvidia/version ]]; then
+    echo "Nvidia's driver started now."
+    exit 0
+fi
+echo "Nvidia's driver didn't start: ${said:-no reason given}. Using the open-source driver."
+exec modprobe nouveau

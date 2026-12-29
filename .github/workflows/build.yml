@@ -37,17 +37,12 @@ jobs:
   build_push:
     name: Build and push image
     runs-on: ubuntu-26.04
-    strategy:
-      fail-fast: false
-      matrix:
-        # main = ghcr.io/<org>/indomitusos
-        # Others are published as indomitusos-<variant>; an Nvidia one is planned.
-        variant: [main]
-
     permissions:
       contents: read
       packages: write
       id-token: write
+    outputs:
+      digest: ${{ steps.push-image.outputs.digest }}      # empty if it wasn't published
 
     steps:
       # These stage versions are pinned by https://github.com/renovatebot/renovate
@@ -69,9 +64,6 @@ jobs:
         id: image-name
         run: |
           IMAGE_NAME=$(just image_name)
-          if [[ "${{ matrix.variant }}" != "main" ]]; then
-            IMAGE_NAME="${IMAGE_NAME}-${{ matrix.variant }}"
-          fi
 
           echo "IMAGE_NAME=${IMAGE_NAME}" >> $GITHUB_ENV
 
@@ -91,8 +83,6 @@ jobs:
       # This actually builds the container image
       - name: Build Image
         id: build-image
-        env:
-          IMAGE_VARIANT: ${{ matrix.variant }}
         run: |
           just build \
             ${IMAGE_NAME} \
@@ -147,7 +137,7 @@ jobs:
         if: ${{ !cancelled() && !inputs.skip_boot_test }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: boot-test-${{ matrix.variant }}
+          name: boot-test-main
           path: ${{ runner.temp }}/boot-test
           if-no-files-found: ignore
           retention-days: 14
@@ -197,3 +187,161 @@ jobs:
         run: |
           skopeo inspect --raw "docker://${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}" > "${RUNNER_TEMP}/published.json"
           .github/scripts/update-size.py "${RUNNER_TEMP}/previous.json" "${RUNNER_TEMP}/published.json" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+  # The edition with Nvidia's own driver, made from the image above right after
+  # it's out. Whatever goes wrong here, that one has already been published, and
+  # people with the Nvidia edition keep the last one that worked.
+  nvidia:
+    name: Build and push the Nvidia edition
+    needs: build_push
+    if: needs.build_push.outputs.digest != ''
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Needs the key that signs drivers, and its certificate (see the README).
+      - name: Is there a key to sign the driver with?
+        id: key
+        env:
+          DRIVER_SIGNING_KEY: ${{ secrets.DRIVER_SIGNING_KEY }}
+        run: |
+          if [[ -n "${DRIVER_SIGNING_KEY}" && -s build_files/variants/nvidia/driver-signing.der ]]; then
+            echo "ready=yes" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::notice title=Nvidia edition::Skipped: the DRIVER_SIGNING_KEY secret or driver-signing.der isn't there yet."
+          fi
+
+      - name: Maximize build space
+        if: steps.key.outputs.ready
+        uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+
+      - name: Install just
+        if: steps.key.outputs.ready
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 #v4.0.0
+
+      - name: Login to GitHub Container Registry
+        if: steps.key.outputs.ready
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Names and tags
+        if: steps.key.outputs.ready
+        run: |
+          set -euo pipefail
+          BASE="$(just image_name)"; BASE="${BASE,,}"
+          TAG="$(just generate-default-tag)"
+          {
+            echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}"
+            echo "BASE_NAME=${BASE}"
+            echo "IMAGE_NAME=${BASE}-nvidia"
+            echo "DEFAULT_TAG=${TAG}"
+            echo "ALIAS_TAGS=$(just generate-build-tags "${BASE}-nvidia" "${TAG}")"
+          } >> "${GITHUB_ENV}"
+
+      - name: Build Image
+        if: steps.key.outputs.ready
+        env:
+          DIGEST: ${{ needs.build_push.outputs.digest }}
+          DRIVER_SIGNING_KEY: ${{ secrets.DRIVER_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          # What people have now: its kernel is the one to stay on if the driver
+          # doesn't work with the new one. There's nothing yet the first time.
+          skopeo inspect --raw "docker://${IMAGE_REGISTRY}/${IMAGE_NAME}:${DEFAULT_TAG}" > "${RUNNER_TEMP}/previous.json" || true
+          LAST_KERNEL="$(skopeo inspect --no-tags "docker://${IMAGE_REGISTRY}/${IMAGE_NAME}:${DEFAULT_TAG}" \
+            | jq -r '.Labels["com.indomitusgroup.nvidia-kernel"] // ""' || true)"
+          KEY="${RUNNER_TEMP}/driver-signing.key"
+          trap 'shred -u "${KEY}"' EXIT
+          (umask 077; printf '%s\n' "${DRIVER_SIGNING_KEY}" > "${KEY}")
+          just build-nvidia "${IMAGE_REGISTRY}/${BASE_NAME}@${DIGEST}" "${KEY}" \
+            "${IMAGE_NAME}" "${DEFAULT_TAG}" "${LAST_KERNEL}"
+          podman run --rm --network=none --entrypoint cat "${IMAGE_NAME}:${DEFAULT_TAG}" \
+            /usr/share/indomitusos/nvidia-edition.json \
+            | jq -r '"### Nvidia edition\n\nDriver \(.driver), kernel \(.kernel)" + (if .kernel == .newest_kernel then "" else " (held back from \(.newest_kernel))" end) + "\n"' \
+            | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Rechunk with Chunkah
+        if: steps.key.outputs.ready
+        run: just rechunk "${IMAGE_NAME}" "${DEFAULT_TAG}"
+
+      - name: Tag Image
+        if: steps.key.outputs.ready
+        run: just tag-images "${IMAGE_NAME}" "${DEFAULT_TAG}" "${ALIAS_TAGS}"
+
+      # With Secure Boot on and our key approved, as on a real computer. There's no
+      # Nvidia card in it, so what this shows is that the system starts, that the
+      # kernel accepts the driver, and that it goes on without one.
+      - name: Boot test
+        if: steps.key.outputs.ready && !inputs.skip_boot_test
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          BOOT_TEST_SECURE_BOOT: build_files/variants/nvidia/driver-signing.der
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf python3-virt-firmware
+          sudo chmod 0666 /dev/kvm
+          tests/boot/make-disk.sh "${IMAGE_NAME}:${DEFAULT_TAG}" "${RUNNER_TEMP}/disk/disk.raw"
+          python3 tests/boot/boot-test.py "${RUNNER_TEMP}/disk/disk.raw" "${RUNNER_TEMP}/boot-test"
+
+      - name: Save boot test screenshots and logs
+        if: ${{ !cancelled() && steps.key.outputs.ready && !inputs.skip_boot_test }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boot-test-nvidia
+          path: ${{ runner.temp }}/boot-test
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Remove the test disk
+        if: ${{ !cancelled() }}
+        run: rm -rf "${RUNNER_TEMP}/disk"
+
+      - name: Install Cosign
+        if: steps.key.outputs.ready
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.5'
+
+      - name: Sign and publish
+        if: steps.key.outputs.ready
+        id: push-image
+        env:
+          COSIGN_EXPERIMENTAL: false
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086
+          .github/scripts/publish.sh "${IMAGE_NAME}:${DEFAULT_TAG}" "${IMAGE_REGISTRY}/${IMAGE_NAME}" ${ALIAS_TAGS}
+
+      # A new package on GitHub is private until it's made public by hand, once.
+      - name: Can everyone get it?
+        if: ${{ steps.push-image.outputs.digest != '' }}
+        continue-on-error: true
+        run: |
+          if ! skopeo inspect --no-creds --no-tags "docker://${IMAGE_REGISTRY}/${IMAGE_NAME}:${DEFAULT_TAG}" >/dev/null; then
+            echo "::warning title=Nvidia edition::Nobody else can download ${IMAGE_NAME} yet. On GitHub, open the organization's Packages, ${IMAGE_NAME}, Package settings, and change the visibility to Public."
+          fi
+
+      - name: Update size
+        if: ${{ steps.push-image.outputs.digest != '' }}
+        continue-on-error: true
+        env:
+          DIGEST: ${{ steps.push-image.outputs.digest }}
+          BASE_DIGEST: ${{ needs.build_push.outputs.digest }}
+        run: |
+          skopeo inspect --raw "docker://${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}" > "${RUNNER_TEMP}/published.json"
+          .github/scripts/update-size.py "${RUNNER_TEMP}/previous.json" "${RUNNER_TEMP}/published.json" | tee -a "${GITHUB_STEP_SUMMARY}"
+          echo "And for someone who comes from the standard edition:" | tee -a "${GITHUB_STEP_SUMMARY}"
+          skopeo inspect --raw "docker://${IMAGE_REGISTRY}/${BASE_NAME}@${BASE_DIGEST}" > "${RUNNER_TEMP}/standard.json"
+          .github/scripts/update-size.py "${RUNNER_TEMP}/standard.json" "${RUNNER_TEMP}/published.json" | tee -a "${GITHUB_STEP_SUMMARY}"

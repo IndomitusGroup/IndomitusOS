@@ -124,13 +124,13 @@ def secure_boot_state():
     return False
 
 
-def gpu_vendors():
-    vendors = set()
-    for dev in glob.glob("/sys/bus/pci/devices/*"):
-        cls = (read_file(os.path.join(dev, "class")) or "").strip()
-        if cls.startswith("0x03"):  # display controller
-            vendors.add((read_file(os.path.join(dev, "vendor")) or "").strip())
-    return vendors
+def graphics_status():
+    """What indomitusos-graphics says about an Nvidia card and its driver."""
+    code, out, _err = run(["indomitusos-graphics", "status", "--json"])
+    try:
+        return json.loads(out) if code == 0 else {}
+    except ValueError:
+        return {}
 
 
 def has_usb_device(vendor, product):
@@ -373,6 +373,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         # Other programs are asked for these, which can take seconds just after
         # signing in. The window doesn't wait for them.
         look_in_background(lambda: (booted_image()[1], firewall_on(), syncthing_enabled()), self.show_system)
+        self.graphics = {}
+        look_in_background(graphics_status, self.show_graphics)
         self.look_at_apps()
         # On the first boot this window opens while the apps are still being
         # installed. They can also come and go in Armory. Flatpak changes this
@@ -605,14 +607,9 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             sbtext = _("Off. You can turn it on in your computer's firmware (UEFI) settings.")
         lb.add(Row("channel-secure-symbolic", _("Secure Boot"), sbtext))
 
-        vendors = gpu_vendors()
-        if "0x10de" in vendors:
-            gpu = _("Nvidia graphics detected. It runs on the open-source Nouveau driver; "
-                    "an IndomitusOS edition with Nvidia's own driver is planned.")
-        else:
-            gpu = _("Your graphics use drivers already built into the system. "
-                    "Nothing to install.")
-        lb.add(Row("video-display-symbolic", _("Graphics drivers"), gpu))
+        self.graphics_row = Row("video-display-symbolic", _("Graphics drivers"), "…", _("Change"))
+        self.graphics_row.button.set_no_show_all(True)
+        lb.add(self.graphics_row)
 
         if has_usb_device(*DELL_FPRINT_USB):
             lb.add(Row("fingerprint-symbolic", _("Fingerprint reader"),
@@ -664,6 +661,154 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             row.installed = row.app["id"] in (installed or ())
             row.button.set_label(_("Open") if row.installed else _("Install"))
             row.button.set_sensitive(True)
+
+    # -- Nvidia graphics ------------------------------------------------------
+    def show_graphics(self, now):
+        """The row's text, and its button if there's something to do."""
+        self.graphics = now
+        row = self.graphics_row
+        text, label, action = self.about_graphics(now)
+        row.status.set_text(text)
+        row.button.set_visible(bool(label))
+        if label:
+            row.button.set_label(label)
+            self.rebind(row, action)
+
+    def about_graphics(self, now):
+        """(text, button, what the button does) for each situation."""
+        nouveau = _("Your Nvidia card runs on the open-source driver.")
+        restart = (_("Restart…"), self.on_graphics_restart)
+        back = (_("Go back…"), self.on_nvidia_back)
+        if now.get("edition") == "nvidia":
+            if now.get("next") == "standard":
+                return _("Restart to go back to the open-source driver."), *restart
+            if now.get("running"):
+                return _("Nvidia's own driver, version {}. This is experimental: please tell us how it goes, "
+                         "with \"Report a problem\" under Help & links.").format(now["running"]), *back
+            if now.get("support") == "none":
+                return _("This is the edition with Nvidia's own driver, but this computer has no Nvidia card."), *back
+            if now.get("key") == "missing":
+                return (_("Nvidia's own driver isn't running yet, because its key hasn't been approved. Until then "
+                          "you're on the open-source driver."), _("Approve…"), self.on_nvidia_approve)
+            if now.get("key") == "asked":
+                return _("Restart to approve the key for Nvidia's own driver."), *restart
+            return _("Nvidia's own driver didn't start on this computer, so you're on the open-source driver. Please "
+                     "tell us, with \"Report a problem\" under Help & links."), *back
+        if now.get("next") == "nvidia":
+            return _("Nvidia's own driver is downloaded. Restart to use it."), *restart
+        if now.get("support") == "yes":
+            if not now.get("available"):
+                return nouveau + " " + _("An IndomitusOS edition with Nvidia's own driver is planned."), "", None
+            return (nouveau + " " + _("Nvidia's own is faster in games and 3D work. In IndomitusOS it's experimental."),
+                    _("Use Nvidia's…"), self.on_nvidia_offer)
+        if now.get("support") == "older":
+            return nouveau + " " + _("It needs an older version of Nvidia's own driver, which isn't in IndomitusOS yet."), "", None
+        if now.get("support") == "no":
+            return nouveau + " " + _("Nvidia doesn't make drivers for it any more."), "", None
+        return _("Your graphics use drivers already built into the system. Nothing to install."), "", None
+
+    def ask(self, title, text, yes, others=()):
+        """A question with buttons; returns yes, one of the others, or ""."""
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION, text=title)
+        dialog.format_secondary_text(text)
+        answers = ["", *others, yes]
+        for n, label in enumerate([_("Cancel"), *others, yes]):
+            dialog.add_button(label, n)
+        dialog.set_default_response(len(answers) - 1)
+        answer = dialog.run()
+        dialog.destroy()
+        return answers[answer] if answer >= 0 else ""
+
+    def on_nvidia_offer(self, row):
+        text = _("Your system changes to the IndomitusOS edition that has Nvidia's own driver in it. Everything else "
+                 "stays the same, and so do your files, apps and settings.\n\n"
+                 "It's experimental: we haven't been able to try it on a real card yet, so the picture, sleep or games "
+                 "may have problems. If the desktop doesn't appear, restart and pick the previous version in the boot menu. "
+                 "You can go back here at any time.\n\n"
+                 "Most of the system is downloaded once more, which can take a while. You can keep working.")
+        if self.graphics.get("key") in ("missing", "asked"):
+            text += "\n\n" + _("This computer only accepts drivers signed with a key it knows, because Secure Boot or the strict "
+                              "security level is on. So you approve our key once, at the next restart. You'll get a "
+                              "code for that here: have a pen or your phone ready.")
+        if self.ask(_("Use Nvidia's own driver?"), text, _("Download")):
+            self.change_graphics("nvidia", _("Downloading the edition with Nvidia's own driver…"))
+
+    def on_nvidia_back(self, _row):
+        if self.ask(_("Go back to the open-source driver?"),
+                    _("Your system changes back to the standard edition of IndomitusOS at the next restart. Your files, "
+                      "apps and settings stay."), _("Go back")):
+            self.change_graphics("standard", _("Getting the standard edition…"))
+
+    def on_nvidia_approve(self, _row):
+        self.change_graphics("approve", _("Preparing…"))
+
+    def on_graphics_restart(self, _row):
+        if self.graphics.get("next") == "standard" or self.graphics.get("key") != "asked":
+            others = [_("Stay as it was")] if self.graphics.get("next") == "nvidia" else []
+            text = _("Save your work first.")
+        else:
+            others = ([_("Stay as it was")] if self.graphics.get("next") == "nvidia" else []) + [_("New code")]
+            text = _("Save your work first, and have the code ready that you wrote down. If you don't have it, "
+                     "get a new one.")
+        answer = self.ask(_("Restart now?"), text, _("Restart"), others)
+        if answer == _("Restart"):
+            self.launch(["cinnamon-session-quit", "--reboot"])
+        elif answer == _("New code"):
+            self.on_nvidia_approve(None)
+        elif answer:
+            self.change_graphics("standard", _("Changing back…"))
+
+    def change_graphics(self, what, doing):
+        row = self.graphics_row
+        row.busy(True)
+        row.status.set_text(doing)
+
+        def done(code, out):
+            row.busy(False)
+            said = {}
+            for line in out.splitlines():
+                if line.startswith("{"):
+                    try:
+                        said = json.loads(line)
+                    except ValueError:
+                        pass
+            if code == 0 and said.get("code"):
+                self.show_code(said["code"])
+
+            def show(now):
+                self.show_graphics(now)
+                if code in (126, 127) and not said:         # the password wasn't given
+                    return
+                if code != 0:
+                    row.status.set_text(said.get("error") or _("Didn't change: {}").format(last_line(out)))
+
+            look_in_background(graphics_status, show)
+
+        run_in_background(["pkexec", "/usr/bin/indomitusos-graphics", what, "--json"], done)
+
+    def show_code(self, code):
+        """The code for the blue screen, and what to do there."""
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.INFO,
+                                   text=_("Write this down before you restart"))
+        dialog.format_secondary_text(_("When the computer restarts, a blue screen asks you to approve the driver's "
+                                       "key. It waits for you. Use the arrow keys and Enter:"))
+        area = dialog.get_message_area()
+        steps = Gtk.Label(xalign=0, selectable=True)
+        names = [f"<b>{name}</b>" for name in ("Enroll MOK", "Continue", "Yes")]      # it's always in English
+        names.append(GLib.markup_escape_text(_("Type this code and press Enter (nothing shows while you type):")))
+        lines = [f"{n}.  {text}" for n, text in enumerate(names, 1)]
+        lines.append(f"\n<span font_family='monospace' size='xx-large' weight='bold'>      {code}</span>\n")
+        lines.append("5.  <b>Reboot</b>")
+        steps.set_markup("\n".join(lines))
+        area.add(steps)
+        area.add(wrapped(_("A photo of this window with your phone works well."), dim=True))
+        area.show_all()
+        dialog.add_button(_("Later"), 0)
+        dialog.add_button(_("Restart now"), 1)
+        answer = dialog.run()
+        dialog.destroy()
+        if answer == 1:
+            self.launch(["cinnamon-session-quit", "--reboot"])
 
     def on_classic_set(self, switch, state):
         """Switch the Classic look; it's instant and only for this user."""

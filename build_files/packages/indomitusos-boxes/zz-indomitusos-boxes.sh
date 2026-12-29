@@ -57,7 +57,7 @@ if [ -n "${BASH_VERSION-}${ZSH_VERSION-}" ] && [ -z "${CONTAINER_ID-}" ]; then
                     indomitusos-box dnf "$@"
                     return
                 fi ;;
-            apt-get)
+            apt|apt-get)
                 if [ "$(id -u)" -ne 0 ]; then shift; indomitusos-box apt "$@"; return; fi ;;
         esac
         command sudo "$@"

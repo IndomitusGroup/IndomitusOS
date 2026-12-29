@@ -5,6 +5,10 @@ Usage: boot-test.py DISK.raw OUTPUT-FOLDER
 
 Exits 0 if everything that must work does. OUTPUT-FOLDER gets screenshots,
 the VM's console output, its system log and a summary. The disk isn't changed.
+With BOOT_TEST_SECURE_BOOT=CERTIFICATE.der, Secure Boot is on in the VM and that
+certificate has been approved, as somebody would have on the blue screen (needs
+virt-fw-vars, from the package python3-virt-firmware).
+
 The checks (guest-check.sh) are handed to the VM as a systemd credential, so
 the image under test is exactly the one that gets published.
 """
@@ -24,6 +28,10 @@ TIMEOUT = int(os.environ.get("BOOT_TEST_TIMEOUT", "2700"))
 UNIT = "indomitus-boot-test.service"
 FIRMWARE = [("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
             ("/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd")]
+# With Microsoft's certificates in it, which the first part of Fedora's bootloader is signed with
+SECURE_FIRMWARE = [("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd", "/usr/share/OVMF/OVMF_VARS_4M.ms.fd"),
+                   ("/usr/share/edk2/ovmf/OVMF_CODE.secboot.fd", "/usr/share/edk2/ovmf/OVMF_VARS.secboot.fd")]
+SHIM = "605dab50-e046-4300-abb6-3dd810dd8b23"
 
 
 def credential(name, text):
@@ -73,8 +81,11 @@ class Monitor:
         self.command("qmp_capabilities")
 
     def command(self, name, **arguments):
-        self.file.write(json.dumps({"execute": name, "arguments": arguments}) + "\n")
-        self.file.flush()
+        try:
+            self.file.write(json.dumps({"execute": name, "arguments": arguments}) + "\n")
+            self.file.flush()
+        except OSError:
+            return {"error": {"desc": "QEMU has stopped"}}
         while True:
             line = self.file.readline()
             if not line:
@@ -94,15 +105,25 @@ def main():
     os.makedirs(out, exist_ok=True)
     port, qmp = os.path.join(out, "report.txt"), os.path.join(out, ".qmp")
     open(port, "w").close()
-    code, variables = next(pair for pair in FIRMWARE if os.path.exists(pair[0]))
+    certificate = os.environ.get("BOOT_TEST_SECURE_BOOT")
+    code, variables = next(pair for pair in (SECURE_FIRMWARE if certificate else FIRMWARE) if os.path.exists(pair[0]))
     nvram = os.path.join(out, ".nvram")
-    with open(variables, "rb") as src, open(nvram, "wb") as dst:
-        dst.write(src.read())
+    machine = ["-machine", "q35"]
+    if certificate:
+        pem = os.path.join(out, ".certificate.pem")
+        subprocess.run(["openssl", "x509", "-inform", "DER", "-in", certificate, "-out", pem], check=True)
+        subprocess.run(["virt-fw-vars", "--input", variables, "--output", nvram, "--secure-boot",
+                        "--add-mok", SHIM, pem], check=True)
+        machine = ["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on"]
+    else:
+        with open(variables, "rb") as src, open(nvram, "wb") as dst:
+            dst.write(src.read())
+    print("Secure Boot:", "on" if certificate else "off", flush=True)
     kvm = os.access("/dev/kvm", os.R_OK | os.W_OK)
     print("Hardware virtualization:", "yes" if kvm else "NO (this will be very slow)", flush=True)
 
     vm = subprocess.Popen([
-        "qemu-system-x86_64", "-machine", "q35", "-accel", "kvm" if kvm else "tcg",
+        "qemu-system-x86_64", *machine, "-accel", "kvm" if kvm else "tcg",
         "-cpu", "host" if kvm else "max", "-smp", str(min(4, os.cpu_count() or 2)), "-m", "4096",
         "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
         "-drive", f"if=pflash,format=raw,file={nvram}",

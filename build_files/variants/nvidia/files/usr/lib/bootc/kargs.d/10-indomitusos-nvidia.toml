@@ -1,0 +1,3 @@
+# Keeps the open-source driver from taking the card before Nvidia's own does.
+# bootc adds these on the way to this edition, and takes them away on the way back.
+kargs = ["rd.driver.blacklist=nouveau,nova_core", "modprobe.blacklist=nouveau,nova_core"]

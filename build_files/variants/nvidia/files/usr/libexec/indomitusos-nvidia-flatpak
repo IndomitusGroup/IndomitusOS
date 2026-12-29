@@ -1,0 +1,44 @@
+#!/bin/bash
+# Flatpak apps don't use the system's graphics driver: they need one from Flathub
+# in exactly the same version, or they draw everything with the processor. An
+# update of the system can bring a new version, so this gets the one that fits,
+# and nothing else. If Flathub doesn't have it yet, the timer tries again.
+set -euo pipefail
+
+version="$(< "${NVIDIA_VERSION_FILE:-/sys/module/nvidia/version}")"
+[[ "${version}" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "Unknown driver version: ${version}" >&2; exit 1; }
+name="nvidia-${version//./-}"
+kinds=(GL)
+
+runtimes="$(flatpak list --system --runtime --columns=application)"
+# Steam and Wine have 32-bit parts, with a driver of their own.
+if grep -qE '^org\.freedesktop\.Platform\.(GL32|Compat\.i386|Compat32)' <<< "${runtimes}"; then kinds+=(GL32); fi
+
+wanted=()
+for kind in "${kinds[@]}"; do
+    if ! grep -qx "org.freedesktop.Platform.${kind}.${name}" <<< "${runtimes}"; then
+        wanted+=("runtime/org.freedesktop.Platform.${kind}.${name}/x86_64/1.4")
+    fi
+done
+if (( ${#wanted[@]} > 0 )); then
+    # NetworkManager: 1 is a metered connection, 3 probably one
+    metered="$(busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
+        org.freedesktop.NetworkManager Metered 2>/dev/null || true)"
+    case "${metered}" in
+        "u 1"|"u 3") echo "Waiting for a connection that isn't metered."; exit 0 ;;
+    esac
+    if ! flatpak install --system --noninteractive -y flathub "${wanted[@]}"; then
+        echo "Couldn't get the driver for Flatpak apps now; trying again later."
+        exit 0
+    fi
+fi
+
+# Older ones are no use any more, except the last one before this, for going
+# back to the previous version of the system.
+for kind in "${kinds[@]}"; do
+    mapfile -t others < <(grep -E "^org\.freedesktop\.Platform\.${kind}\.nvidia-[0-9-]+\$" <<< "${runtimes}" \
+        | grep -vx "org.freedesktop.Platform.${kind}.${name}" | sort -V)
+    for (( i = 0; i < ${#others[@]} - 1; i++ )); do
+        flatpak uninstall --system --noninteractive -y "runtime/${others[i]}/x86_64/1.4" || true
+    done
+done

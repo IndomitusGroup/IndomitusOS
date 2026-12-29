@@ -1,0 +1,380 @@
+#!/usr/bin/python3
+# indomitusos-graphics: which driver an Nvidia graphics card runs on.
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Shows or changes the driver for Nvidia graphics cards.
+
+  indomitusos-graphics                the card, its driver, and what's possible
+  sudo indomitusos-graphics nvidia    go to the edition with Nvidia's own driver
+  sudo indomitusos-graphics standard  go back to the open-source driver
+  sudo indomitusos-graphics approve   ask again to approve the driver's key
+
+Nvidia's own driver isn't in the IndomitusOS that everyone uses, but in an
+edition of its own: the same system, plus the driver. Going there or back is an
+ordinary system update, used at the next restart, and the version from before
+stays in the start-up menu. It's experimental.
+
+With Secure Boot on, a computer only accepts drivers signed by someone it
+knows. The key that IndomitusOS signs this driver with has to be approved once,
+on a blue screen at the next restart. It's limited to drivers.
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+
+STANDARD = "ghcr.io/indomitusgroup/indomitusos"
+NVIDIA = STANDARD + "-nvidia"
+ISSUES = "https://github.com/IndomitusGroup/IndomitusOS/issues"
+ROOT = os.environ.get("INDOMITUSOS_GRAPHICS_ROOT", "")      # for the tests
+CERTIFICATE = "/usr/share/indomitusos/driver-signing.der"
+EDITION = "/usr/share/indomitusos/nvidia-edition.json"
+EFI = "/sys/firmware/efi"
+SHIM = "605dab50-e046-4300-abb6-3dd810dd8b23"
+# The first card number of each kind. From Nvidia's list of cards its current
+# driver supports (https://github.com/NVIDIA/open-gpu-kernel-modules).
+TURING = 0x1e00     # GeForce GTX 16 series, RTX, and newer
+MAXWELL = 0x1340    # GeForce GTX 750, 900 and 10 series: need an older driver
+
+
+class Problem(Exception):
+    """Something the user has to know, in words for them."""
+
+
+def path(name):
+    return ROOT + name
+
+
+def read(name, mode="r"):
+    try:
+        with open(path(name), mode) as f:
+            return f.read()
+    except OSError:
+        return b"" if "b" in mode else ""
+
+
+def run(cmd):
+    """(exit code, everything it said). Not finding the program is code 127."""
+    env = dict(os.environ, LC_ALL="C")
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=env)
+        return p.returncode, p.stdout
+    except OSError as e:
+        return 127, str(e)
+
+
+# --- What's there -----------------------------------------------------------
+def cards():
+    """The numbers of the Nvidia graphics cards in this computer."""
+    found = []
+    for device in sorted(glob.glob(path("/sys/bus/pci/devices/*"))):
+        about = {}
+        for name in ("vendor", "class", "device"):
+            try:
+                with open(os.path.join(device, name), encoding="ascii") as f:
+                    about[name] = f.read().strip()
+            except OSError:
+                about[name] = ""
+        if about["vendor"] == "0x10de" and about["class"].startswith("0x03") and about["device"]:
+            found.append(int(about["device"], 16))
+    return found
+
+
+def support(numbers):
+    """What Nvidia's current driver makes of the cards: yes, older, no or none."""
+    if not numbers:
+        return "none"
+    best = max(numbers)
+    return "yes" if best >= TURING else "older" if best >= MAXWELL else "no"
+
+
+def edition():
+    """What's in the running system: {} or {"driver": ..., "kernel": ...}."""
+    try:
+        return json.loads(read(EDITION) or "{}")
+    except ValueError:
+        return {}
+
+
+def running_version():
+    return read("/sys/module/nvidia/version").strip()
+
+
+def deployments():
+    code, out = run(["rpm-ostree", "status", "--json"])
+    try:
+        return json.loads(out).get("deployments", []) if code == 0 else []
+    except ValueError:
+        return []
+
+
+def image_of(deployment):
+    """ghcr.io/indomitusgroup/indomitusos, whatever is around it."""
+    ref = deployment.get("container-image-reference") or ""
+    ref = re.sub(r"^.*docker://|^ostree-[a-z-]*registry:", "", ref).split("@")[0]
+    return re.sub(r":[^/:]*$", "", ref)
+
+
+def waiting_edition(found):
+    """The edition that the next restart brings, if that's another one."""
+    first = found[0] if found else {}
+    if not first or first.get("booted"):
+        return ""
+    now = next((image_of(d) for d in found if d.get("booted")), "")
+    then = image_of(first)
+    if then == now:
+        return ""
+    return {NVIDIA: "nvidia", STANDARD: "standard"}.get(then, "")
+
+
+# --- Secure Boot --------------------------------------------------------------
+def secure_boot():
+    data = read(f"{EFI}/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c", "rb")
+    return len(data) > 0 and data[-1] == 1
+
+
+def signature_wanted():
+    """Whether the kernel refuses drivers that nobody it knows has signed."""
+    lockdown = re.search(r"\[(\w+)\]", read("/sys/kernel/security/lockdown"))
+    return (secure_boot() or (lockdown is not None and lockdown.group(1) != "none")
+            or read("/sys/module/module/parameters/sig_enforce").strip() == "Y"
+            # Strict turned on, and not restarted since
+            or read("/etc/indomitusos/security-level").strip() == "strict")
+
+
+def key_state():
+    """approved, asked (at the next restart), missing, impossible or not-needed."""
+    if not signature_wanted():
+        return "not-needed"
+    if not os.path.isdir(path(EFI)):
+        return "impossible"
+    _code, out = run(["mokutil", "--test-key", CERTIFICATE])
+    if "already enrolled" in out or "built-in trusted keyring" in out:
+        return "approved"
+    # Only root may read the request, but everyone can see that there is one.
+    if "enrollment request" in out or os.path.exists(path(f"{EFI}/efivars/MokNew-{SHIM}")):
+        return "asked"
+    return "missing"
+
+
+def status():
+    found = cards()
+    return {
+        "cards": [f"{n:04x}" for n in found],
+        "support": support(found),
+        "edition": "nvidia" if edition() else "standard",
+        "driver": edition().get("driver", ""),
+        "running": running_version(),
+        "key": key_state(),
+        "next": waiting_edition(deployments()),
+        # Without our certificate there's no edition to go to (yet).
+        "available": os.path.exists(path(CERTIFICATE)),
+    }
+
+
+# --- Approving the key ----------------------------------------------------------
+def boot_partition():
+    """A folder with the computer's EFI partition, and how to let go of it."""
+    for folder in ("/boot/efi", "/efi", "/boot"):
+        try:
+            if os.path.isdir(path(folder + "/EFI")):
+                return path(folder), lambda: None
+        except OSError:
+            pass
+    code, out = run(["lsblk", "--json", "--output", "PATH,PARTTYPE"])
+    try:
+        devices = json.loads(out)["blockdevices"] if code == 0 else []
+    except (ValueError, KeyError):
+        devices = []
+    while devices:
+        device = devices.pop(0)
+        devices += device.get("children") or []
+        if (device.get("parttype") or "").lower() != "c12a7328-f81f-11d2-ba4b-00a0c93ec93b":
+            continue
+        folder = tempfile.mkdtemp(prefix="indomitusos-efi-")
+        if run(["mount", "-o", "ro", device["path"], folder])[0] == 0:
+            if os.path.isdir(folder + "/EFI"):
+                return folder, lambda: (run(["umount", folder]), os.rmdir(folder))
+            run(["umount", folder])
+        os.rmdir(folder)
+    raise Problem("Couldn't find the partition this computer starts from.")
+
+
+def approval_screen_there():
+    """Whether the program that shows the blue screen is where the computer looks
+    for it. If it isn't, asking for approval could keep the computer from
+    starting, so nothing is asked then."""
+    code, out = run(["efibootmgr"])
+    current = re.search(r"^BootCurrent: *([0-9A-Fa-f]{4})", out, re.M) if code == 0 else None
+    entry = re.search(rf"^Boot{current.group(1)}\*? .*$", out, re.M | re.I) if current else None
+    loader = re.search(r"\\(EFI\\[^\s)]+)\\[^\\\s)]+\.efi", entry.group(0), re.I) if entry else None
+    folder, let_go = boot_partition()
+    try:
+        there = {}
+        for name in glob.glob(folder + "/EFI/*/*"):
+            there.setdefault(os.path.dirname(os.path.relpath(name, folder)).lower(), set()).add(os.path.basename(name).lower())
+        if loader:
+            places = [loader.group(1).replace("\\", "/").lower()]
+        else:
+            places = [p for p, names in there.items() if "shimx64.efi" in names]
+        return bool(places) and all("mmx64.efi" in there.get(p, ()) for p in places)
+    finally:
+        let_go()
+
+
+def ask_for_approval():
+    """Has the key's approval asked at the next restart. Returns the code that
+    the user types there: whoever does that has to have seen this screen."""
+    if key_state() == "impossible":
+        raise Problem("This computer started in legacy BIOS mode with the strict security level on, and there's no way "
+                      "to approve a driver then. Turn the strict level off first.")
+    if not approval_screen_there():
+        raise Problem("This computer's start-up files have no MokManager, which shows the screen to approve a key.")
+    # A new code: the last one may be lost.
+    if "enrollment request" in run(["mokutil", "--test-key", CERTIFICATE])[1]:
+        run(["mokutil", "--revoke-import"])
+    # Digits are on the same keys on nearly every keyboard, and that screen
+    # doesn't know which one it is.
+    code = f"{secrets.randbelow(10**8):08d}"
+    result, hashed = run(["mokutil", f"--generate-hash={code}"])
+    if result != 0 or not hashed.startswith("$"):
+        raise Problem("Couldn't make a code: " + last_line(hashed))
+    with tempfile.NamedTemporaryFile("w", prefix="indomitusos-code-") as f:
+        f.write(hashed)
+        f.flush()
+        result, said = run(["mokutil", "--import", CERTIFICATE, "--hash-file", f.name])
+    if result != 0 or key_state() != "asked":
+        raise Problem("Couldn't ask for the key's approval: " + last_line(said))
+    # The screen would go on by itself after 10 seconds, and forget about it.
+    run(["mokutil", "--timeout", "-1"])
+    return code
+
+
+# --- Changing it --------------------------------------------------------------
+def last_line(text):
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1] if lines else "no reason given"
+
+
+def switch(image):
+    """Downloads that edition for the next restart."""
+    name = {NVIDIA: "nvidia", STANDARD: "standard"}[image]
+    found = deployments()
+    if waiting_edition(found) != name:
+        now = next((d for d in found if d.get("booted")), {})
+        if found and not found[0].get("booted") and not found[0].get("staged") and image_of(now) == image:
+            # This edition was picked in the start-up menu, just for once, and the
+            # other one is still what comes next. This turns that around.
+            code, out = run(["bootc", "rollback"])
+        else:
+            code, out = run(["bootc", "switch", "--enforce-container-sigpolicy", f"{image}:latest"])
+        found = deployments()
+        if code != 0 or not found or image_of(found[0]) != image:
+            if re.search(r"denied|unauthorized|manifest unknown|not found", out, re.I):
+                raise Problem("The edition with Nvidia's driver can't be downloaded at the moment. Try again later.")
+            raise Problem("Nothing was changed. The update system said: " + last_line(out))
+    run(["systemctl", "start", "--no-block", "indomitusos-update-refresh.service"])      # the icon in the panel
+
+
+def use_nvidia(anyway=False):
+    now = status()
+    if not now["available"]:
+        raise Problem("There's no edition with Nvidia's driver yet.")
+    if now["support"] != "yes" and not anyway:
+        raise Problem({
+            "none": "There's no Nvidia graphics card in this computer.",
+            "older": "This card needs an older Nvidia driver, which IndomitusOS doesn't have yet.",
+            "no": "Nvidia doesn't make drivers for this card any more. The open-source driver supports it.",
+        }[now["support"]])
+    if now["key"] == "impossible":
+        ask_for_approval()      # says why it's impossible
+    if now["key"] in ("missing", "asked") and not approval_screen_there():
+        ask_for_approval()      # the same, before a big download
+    if now["edition"] != "nvidia" or now["next"] == "standard":
+        switch(NVIDIA)
+    return {"code": ask_for_approval() if now["key"] in ("missing", "asked") else ""}
+
+
+def use_standard():
+    now = status()
+    if now["edition"] == "nvidia" or now["next"] == "nvidia":
+        switch(STANDARD)
+    if now["available"] and now["key"] == "asked":
+        run(["mokutil", "--revoke-import"])
+    return {"code": ""}
+
+
+STEPS = """At the next restart, a blue screen asks you to approve IndomitusOS's key. Choose:
+
+  1. Enroll MOK
+  2. Continue
+  3. Yes
+  4. Type this code, and press Enter: {}  (nothing shows while you type)
+  5. Reboot
+
+Write the code down now: it's gone after you restart."""
+
+
+def describe(now):
+    lines = []
+    if now["support"] == "none":
+        lines.append("There's no Nvidia graphics card in this computer.")
+    else:
+        lines.append("Nvidia graphics card: " + ", ".join(now["cards"]))
+    if now["edition"] == "nvidia":
+        lines.append(f"Edition: with Nvidia's own driver, {now['driver']} (experimental)")
+        lines.append(f"Driver in use: Nvidia's own, {now['running']}" if now["running"] else "Driver in use: not Nvidia's own")
+    else:
+        lines.append("Driver: open source, built into the system")
+        lines.append({"yes": "Nvidia's own driver works with this card: sudo indomitusos-graphics nvidia",
+                      "older": "Nvidia's own driver for this card isn't in IndomitusOS yet.",
+                      "no": "Nvidia doesn't make drivers for this card any more.",
+                      "none": ""}[now["support"]] if now["available"] else "There's no edition with Nvidia's driver yet.")
+    if now["edition"] == "nvidia" or now["next"] == "nvidia":
+        lines.append({"approved": "The driver's key is approved.", "asked": "The driver's key gets approved at the next restart.",
+                      "missing": "The driver's key isn't approved: sudo indomitusos-graphics approve"}.get(now["key"], ""))
+    if now["next"]:
+        lines.append("Restart to use " + ("Nvidia's own driver." if now["next"] == "nvidia" else "the open-source driver."))
+    return "\n".join(line for line in lines if line)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="indomitusos-graphics", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("what", nargs="?", default="status", choices=["status", "nvidia", "standard", "approve"])
+    parser.add_argument("--json", action="store_true", help="answer in JSON, for other programs")
+    parser.add_argument("--anyway", action="store_true", help="also if the driver isn't known to support the card")
+    args = parser.parse_args()
+    if args.what == "status":
+        now = status()
+        print(json.dumps(now) if args.json else describe(now))
+        return 0
+    try:
+        if os.geteuid() != 0 and not ROOT:
+            raise Problem(f"Run this as administrator: sudo indomitusos-graphics {args.what}")
+        if args.what != "approve" and not args.json:
+            print("Downloading, if it isn't here yet. This can take a while…", flush=True)
+        done = (use_nvidia(args.anyway) if args.what == "nvidia" else use_standard() if args.what == "standard"
+                else {"code": ask_for_approval()})
+    except Problem as e:
+        print(json.dumps({"error": str(e)}) if args.json else f"indomitusos-graphics: {e}",
+              file=sys.stdout if args.json else sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(done))
+    else:
+        if args.what != "approve":
+            print("Ready. Restart to use it.")
+        if done["code"]:
+            print("\n" + STEPS.format(done["code"]))
+        if args.what == "nvidia":
+            print(f"\nThis is experimental. Tell us how it goes, good or bad: {ISSUES}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

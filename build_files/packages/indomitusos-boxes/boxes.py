@@ -80,6 +80,8 @@ def save_json(path, data):
 # Set for every app in a box. On Wayland an app reads the theme, icons and font
 # from settings that a box doesn't have. With this it asks the desktop itself, and
 # follows when they're changed. File dialogs are the desktop's own too.
+# There while Nvidia's own driver is running (the IndomitusOS edition that has it)
+NVIDIA = "/proc/driver/nvidia/version"
 APP_ENV = {"GTK_USE_PORTAL": "1"}
 # Libraries for apps that draw with the graphics card. Such apps load them while
 # starting, without their packages asking for them, because every desktop has
@@ -429,6 +431,9 @@ def make_box(name, log):
            "--additional-flags", " ".join(f"--env {k}={v}" for k, v in APP_ENV.items())]
     if recipe.get("home"):
         cmd += ["--home", recipe["home"]]
+    if os.path.exists(NVIDIA):
+        # Apps in the box draw with the same driver as the rest of the system.
+        cmd.append("--nvidia")
     if recipe.get("packages"):
         cmd += ["--additional-packages", " ".join(recipe["packages"])]
     done = stream(cmd, log) == 0

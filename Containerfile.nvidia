@@ -1,0 +1,30 @@
+# IndomitusOS with Nvidia's own graphics driver (experimental).
+#
+# Made from the finished IndomitusOS image, so it's the same system in every
+# other way. "just build-nvidia" and the second job in build.yml build it.
+ARG FEDORA_VERSION=45
+ARG BASE_IMAGE
+
+FROM ${BASE_IMAGE} AS indomitusos
+
+FROM scratch AS ctx
+COPY build_files /
+
+# Compiles the driver's kernel modules and signs them. The key is a build
+# secret: it's only there while this one command runs, and in no layer.
+FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS driver
+ARG LAST_KERNEL=""
+COPY build_files/scripts/fetch-indomitus-key.sh /src/scripts/
+COPY build_files/variants/nvidia /src/variants/nvidia
+RUN --mount=type=bind,from=indomitusos,source=/usr/lib/modules,target=/base-modules \
+    --mount=type=secret,id=driver-signing.key,target=/run/secrets/driver-signing.key,required=true \
+    LAST_KERNEL="${LAST_KERNEL}" /src/variants/nvidia/build-module.sh /out
+
+FROM indomitusos
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=bind,from=driver,source=/out,target=/driver \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/variants/nvidia/install.sh
+RUN bootc container lint

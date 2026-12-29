@@ -98,9 +98,6 @@ build $target_image=image_name $tag=default_tag:
 
     set -euox pipefail
 
-    BUILD_ARGS=()
-    # IndomitusOS: build a hardware variant when IMAGE_VARIANT is set (none exist yet; "nvidia" is planned)
-    BUILD_ARGS+=("--build-arg" "IMAGE_VARIANT=${IMAGE_VARIANT:-main}")
     LABELS=()
     if [[ -z "$(git status -s)" ]]; then
         GIT_SHA=$(git rev-parse --short HEAD)
@@ -124,9 +121,24 @@ build $target_image=image_name $tag=default_tag:
     LABELS+=("--label" "org.opencontainers.image.vendor={{ repo_organization }}")
 
     # This actually builds the image!
-    PODMAN_BUILD_ARGS=("${BUILD_ARGS[@]}" "${LABELS[@]}" --pull=newer --tag "${target_image}:${tag}" --file Containerfile)
+    PODMAN_BUILD_ARGS=("${LABELS[@]}" --pull=newer --tag "${target_image}:${tag}" --file Containerfile)
 
     podman build "${PODMAN_BUILD_ARGS[@]}" .
+
+# Build the edition with Nvidia's own driver, from a finished image and with the key that signs drivers
+build-nvidia $base_image $key_file $target_image=(image_name + "-nvidia") $tag=default_tag $last_kernel="":
+    #!/usr/bin/env bash
+
+    set -euox pipefail
+
+    # The rest of the labels, such as the version, are the ones of the base image.
+    podman build --pull=newer --tag "${target_image}:${tag}" --file Containerfile.nvidia \
+        --build-arg "BASE_IMAGE=${base_image}" --build-arg "LAST_KERNEL=${last_kernel}" \
+        --secret "id=driver-signing.key,src=${key_file}" \
+        --label "org.opencontainers.image.title={{ image_name }}-nvidia" \
+        --label "org.opencontainers.image.description={{ image_desc }}, with Nvidia's own graphics driver (experimental)" \
+        --label "org.opencontainers.image.created=$(date -u +%Y\-%m\-%d\T%H\:%M\:%S\Z)" \
+        .
 
 # Split the image for smaller updates (New)!
 rechunk $target_image=image_name $tag=default_tag:
@@ -151,6 +163,13 @@ rechunk $target_image=image_name $tag=default_tag:
     # systems can tell users why an update is urgent before downloading it.
     NOTICES="$(podman run --rm --network=none --entrypoint cat "${target_image}:${tag}" \
         /usr/share/indomitusos/security-notices.json | jq -c .)"
+    LABELS=(--label "com.indomitusgroup.security-notices=${NOTICES}")
+    # And which kernel an Nvidia edition has, for when the next one can't use a newer one.
+    if EDITION="$(podman run --rm --network=none --entrypoint cat "${target_image}:${tag}" \
+            /usr/share/indomitusos/nvidia-edition.json)"; then
+        LABELS+=(--label "com.indomitusgroup.nvidia-kernel=$(jq -r .kernel <<< "${EDITION}")")
+        LABELS+=(--label "com.indomitusgroup.nvidia-driver=$(jq -r .driver <<< "${EDITION}")")
+    fi
 
     # chunkah 0.7.1, pinned 2026-12-28. "Check for new app versions" says when to renew it.
     podman run --rm \
@@ -164,7 +183,7 @@ rechunk $target_image=image_name $tag=default_tag:
       --max-layers 128 \
       --prune /sysroot/ \
       --label ostree.commit- --label ostree.final-diffid- \
-      --label "com.indomitusgroup.security-notices=${NOTICES}" \
+      "${LABELS[@]}" \
       --config /chunkah-config.json \
       --output oci:/run/out/chunked
 

@@ -1,0 +1,14 @@
+[Unit]
+Description=Use the open-source graphics driver if Nvidia's didn't start
+Documentation=https://github.com/IndomitusGroup/IndomitusOS#nvidia-graphics-cards
+After=systemd-modules-load.service
+Before=display-manager.service
+ConditionPathExists=!/proc/driver/nvidia/version
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/indomitusos-nvidia-fallback
+
+[Install]
+WantedBy=graphical.target

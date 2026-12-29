@@ -45,9 +45,6 @@ RUN mkdir -p /out && \
 FROM quay.io/fedora/fedora-bootc:${FEDORA_VERSION}
 
 ARG FEDORA_VERSION
-# "main" is the image everyone uses. Reserved for hardware support that can't
-# be in it, such as Nvidia's own driver.
-ARG IMAGE_VARIANT=main
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=packages,source=/out,target=/local-rpms \
@@ -56,7 +53,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
-    FEDORA_VERSION="${FEDORA_VERSION}" IMAGE_VARIANT="${IMAGE_VARIANT}" /ctx/build.sh
+    FEDORA_VERSION="${FEDORA_VERSION}" /ctx/build.sh
 
 ### LINTING
 ## Verify final image and contents are correct.

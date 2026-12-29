@@ -6,11 +6,10 @@ set -ouex pipefail
 # Settings. SIGNING_SCOPE must match where CI publishes the images:
 # ghcr.io/<REPO_ORGANIZATION> from image-template.env, all lowercase
 # (the build lowercases the address, and this must match it exactly). It covers every image
-# in the organization (indomitusos and any variants, such as a future Nvidia one).
+# in the organization (indomitusos and indomitusos-nvidia).
 # ---------------------------------------------------------------------------
 SIGNING_SCOPE="ghcr.io/indomitusgroup"
 FEDORA_VERSION="${FEDORA_VERSION:-45}"
-IMAGE_VARIANT="${IMAGE_VARIANT:-main}"
 
 # ---------------------------------------------------------------------------
 # 0. Everything a desktop needs below the desktop itself, on Fedora's bare
@@ -146,7 +145,7 @@ dnf5 -y install "${LOCAL_RPMS[@]}"
 rpm -q xviewer pix clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme \
     webapp-manager bulky thingy sticky fingwit xepub superlight unfold indomitusos-backgrounds \
     hardened_malloc indomitusos-hardening indomitusos-updates indomitusos-boxes indomitusos-armory indomitus-classic-theme \
-    indomitusos-logos indomitusos-guardroom indomitusos-file-dialogs indomitusos-layouts
+    indomitusos-logos indomitusos-guardroom indomitusos-file-dialogs indomitusos-layouts indomitusos-graphics
 # indomitusos-logos took its place, so nothing shows Fedora's logo any more.
 if rpm -qa --qf '%{NAME}\n' | grep -E '^(fedora|generic)-logos'; then
     echo "Fedora's logos are still in the image (see above)" >&2
@@ -608,12 +607,15 @@ set_os_release DEFAULT_HOSTNAME "indomitusos"
 # ---------------------------------------------------------------------------
 # Dell laptops: in every image. It only acts on the hardware it's for.
 /ctx/variants/dell.sh
-# IMAGE_VARIANT is for support that can't be in the image everyone uses, such
-# as Nvidia's own driver (planned).
-case "${IMAGE_VARIANT}" in
-    main) ;;
-    *) echo "Unknown IMAGE_VARIANT: ${IMAGE_VARIANT}" >&2; exit 1 ;;
-esac
+# Nvidia's own driver isn't here, but in an edition of its own, which is made
+# from this image: Containerfile.nvidia and build_files/variants/nvidia/. What's
+# here is the certificate that its drivers are signed with, so that it can be
+# approved for Secure Boot before going there.
+if [[ -s /ctx/variants/nvidia/driver-signing.der ]]; then
+    install -Dm0644 /ctx/variants/nvidia/driver-signing.der /usr/share/indomitusos/driver-signing.der
+else
+    echo "::notice::No driver-signing.der yet, so Nvidia's own driver isn't offered"
+fi
 
 # ---------------------------------------------------------------------------
 # Clean up

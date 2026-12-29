@@ -242,7 +242,77 @@ LISTENING="$(ss -Hltunp 2>/dev/null | awk '$5 !~ /^(127\.|\[::1\])/ { print $1, 
 pass "programs listening, all behind the firewall: ${LISTENING:-none}"
 swapon --show=NAME --noheadings | grep zram >/dev/null || warn "compressed swap (zram) isn't in use"
 
+# The edition with Nvidia's own driver (build_files/variants/nvidia/). There's no
+# such card in this VM. That's enough to see whether the kernel takes the driver:
+# then it says "No such device". If it doesn't like the signature, or the driver
+# is for another kernel, it says that first.
+EDITION=/usr/share/indomitusos/nvidia-edition.json
+if [[ -e "${EDITION}" ]]; then
+    say "Nvidia edition: driver $(jq -r .driver "${EDITION}"), kernel $(jq -r .kernel "${EDITION}")"
+    if [[ "$(mokutil --sb-state 2>&1)" == *"SecureBoot enabled"* ]]; then
+        pass "Secure Boot is on"
+        if [[ "$(mokutil --test-key /usr/share/indomitusos/driver-signing.der 2>&1)" == *"already enrolled"* ]]; then
+            pass "the key for drivers is approved"
+        else
+            fail "the key for drivers isn't approved in this test, so it can't show anything"
+        fi
+    else
+        warn "Secure Boot is off, so whether the driver's signature is right wasn't tested"
+    fi
+    LOADED="$(modprobe nvidia 2>&1)"
+    if [[ "${LOADED}" == *"No such device"* ]]; then
+        pass "the kernel accepts Nvidia's driver (and there's no card for it here)"
+    else
+        fail "the kernel doesn't take Nvidia's driver: ${LOADED:-it loaded without a card}"
+        journalctl -k -b --no-pager -o cat | grep -iE 'nvidia|nvrm|module|x\.?509' | tail -n 30 | sed 's/^/J nvidia: /' >&3
+    fi
+    for option in rd.driver.blacklist=nouveau,nova_core modprobe.blacklist=nouveau,nova_core; do
+        grep -qw -- "${option}" /proc/cmdline || fail "the start-up option ${option} is missing"
+    done
+    if systemctl is-active --quiet indomitusos-nvidia-fallback.service; then
+        pass "the system goes on without Nvidia's driver"
+    else
+        fail "indomitusos-nvidia-fallback doesn't work: $(journalctl -b -u indomitusos-nvidia-fallback --no-pager -o cat | tail -n 3 | tr '\n' ' ')"
+    fi
+    STATE="$(indomitusos-graphics status --json 2>&1)"
+    if [[ "$(jq -r '[.edition, .support, .key] | join(" ")' <<< "${STATE}" 2>/dev/null)" =~ ^nvidia\ none\ (approved|not-needed)$ ]]; then
+        pass "indomitusos-graphics knows this edition"
+    else
+        warn "indomitusos-graphics gets this edition wrong: ${STATE}"
+    fi
+    systemctl is-active --quiet indomitusos-nvidia-flatpak.timer || warn "nothing gets the driver for Flatpak apps"
+    # The desktop and everything else is the same as in the image this one was
+    # made from, which has just been through the rest.
+    while read -r unit; do
+        [[ -n "${unit}" ]] && warn "failed service: ${unit}"
+    done < <(systemctl list-units --state=failed --plain --no-legend | awk '{ print $1 }')
+    while read -r count line; do
+        [[ -n "${line}" ]] && warn "SELinux denial (${count}x): ${line}"
+    done < <(journalctl -b --no-pager -o cat 2>/dev/null | grep -E 'avc: +denied' \
+        | sed -E 's/^.*(avc: +denied)/\1/; s/ (pid|ino)=[0-9]+//g' | sort | uniq -c)
+    journalctl -b --no-pager -o short-monotonic 2>/dev/null | tail -n 6000 | sed 's/^/J /' >&3
+    say DONE
+    exit 0
+fi
+
 say "EXTRAS"
+# Asking for the driver key's approval, as Welcome does for Nvidia's driver, and
+# taking it back. The firmware is real enough for that, Secure Boot or not.
+if [[ -s /usr/share/indomitusos/driver-signing.der ]]; then
+    KEYFILE=/usr/share/indomitusos/driver-signing.der
+    LEVEL="$(cat /etc/indomitusos/security-level 2>/dev/null)"
+    mkdir -p /etc/indomitusos; echo strict > /etc/indomitusos/security-level     # so that a key is needed
+    ASKED="$(indomitusos-graphics approve --json 2>&1)"
+    REQUEST="$(mokutil --test-key "${KEYFILE}" 2>&1)"
+    if [[ "$(jq -r .code <<< "${ASKED}" 2>/dev/null)" =~ ^[0-9]{8}$ && "${REQUEST}" == *"enrollment request"* ]]; then
+        pass "the approval of the key for Nvidia's driver can be asked"
+    else
+        warn "the approval of the key for Nvidia's driver can't be asked: $(tail -n 2 <<< "${ASKED}" | tr '\n' ' ') ${REQUEST}"
+    fi
+    mokutil --revoke-import >/dev/null 2>&1; mokutil --timeout 10 >/dev/null 2>&1
+    if [[ -n "${LEVEL}" ]]; then echo "${LEVEL}" > /etc/indomitusos/security-level; else rm -f /etc/indomitusos/security-level; fi
+fi
+
 # Signs in as a throwaway user to see the desktop itself. (3>&-: these programs
 # don't need the report, and SELinux would note that they may not have it.)
 if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" | chpasswd 3>&-; then

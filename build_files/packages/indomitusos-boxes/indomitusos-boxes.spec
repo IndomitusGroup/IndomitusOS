@@ -3,7 +3,7 @@
 # to this spec.
 
 Name:           indomitusos-boxes
-Version:        1.9.1
+Version:        1.9.2
 Release:        1.indomitusos%{?dist}
 Summary:        Install .deb and .rpm packages and development tools in app boxes
 License:        GPL-3.0-or-later
@@ -112,6 +112,11 @@ INDOMITUSOS_BOXES_SOURCE=%{_sourcedir} python3 -B %{SOURCE21}
 %{_userunitdir}/indomitusos-boxes-tidy.service
 
 %changelog
+* Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.9.2-1.indomitusos
+- "sudo apt install NAME" doesn't ask for a password first, like "apt install"
+- With Nvidia's own driver, apps in new boxes use it too. Rebuild a box that was
+  made before in App Boxes
+
 * Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.9.1-1.indomitusos
 - Notes the boxes' titles with their updates, for the update icon
 - The Development tools box really picks a version of Rust when it's set up. A

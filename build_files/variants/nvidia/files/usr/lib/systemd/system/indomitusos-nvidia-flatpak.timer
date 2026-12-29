@@ -1,0 +1,9 @@
+[Unit]
+Description=Get Nvidia's driver for Flatpak apps after the driver changed
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2h
+
+[Install]
+WantedBy=timers.target
