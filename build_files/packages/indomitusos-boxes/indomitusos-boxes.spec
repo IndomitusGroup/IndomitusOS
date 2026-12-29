@@ -3,7 +3,7 @@
 # to this spec.
 
 Name:           indomitusos-boxes
-Version:        1.9.0
+Version:        1.9.1
 Release:        1.indomitusos%{?dist}
 Summary:        Install .deb and .rpm packages and development tools in app boxes
 License:        GPL-3.0-or-later
@@ -112,6 +112,9 @@ INDOMITUSOS_BOXES_SOURCE=%{_sourcedir} python3 -B %{SOURCE21}
 %{_userunitdir}/indomitusos-boxes-tidy.service
 
 %changelog
+* Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.9.1-1.indomitusos
+- Notes the boxes' titles with their updates, for the update icon
+
 * Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.9.0-1.indomitusos
 - "sudo dnf install NAME", as most guides have it, works in the Fedora box too,
   and so do yum, apt-get and options in front: dnf -y install NAME

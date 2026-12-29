@@ -1474,7 +1474,8 @@ def check_updates():
                 counts[name], updates[name] = before["counts"][name], before["updates"].get(name, [])
         else:
             counts[name], updates[name] = len(found), found
-    status = {"counts": counts, "failed": failed, "updates": updates, "checked": int(time.time())}
+    status = {"counts": counts, "failed": failed, "updates": updates, "checked": int(time.time()),
+              "titles": {name: title(name) for name in counts}}     # for the update icon
     with changed_json(UPDATES_FILE) as saved:
         saved.clear()
         saved.update(status)

@@ -3,7 +3,7 @@
 # Containerfile makes it with build-catalog.py in every image build.
 
 Name:           indomitusos-armory
-Version:        0.6.0
+Version:        0.7.0
 Release:        1.indomitusos%{?dist}
 Summary:        Find and install apps from Flathub, Fedora, Debian and Ubuntu
 License:        GPL-3.0-or-later
@@ -25,6 +25,7 @@ Requires:       flatpak
 Requires:       flatpak-libs >= 1.14
 Requires:       gtk3
 Requires:       indomitusos-boxes >= 1.8.0
+Requires:       indomitusos-updates >= 1.5.0
 Requires:       python3
 Requires:       python3-gobject
 Requires:       hicolor-icon-theme
@@ -62,6 +63,10 @@ INDOMITUSOS_ARMORY_SOURCE=%{buildroot}%{_datadir}/indomitusos-armory python3 -B 
 %{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Armory.svg
 
 %changelog
+* Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 0.7.0-1.indomitusos
+- The system update is on the Updates page too, with its download and restart
+- If the update icon's list differs from what Armory finds, it's made again
+
 * Mon Dec 28 2026 IndomitusOS <hello@indomitusgroup.com> - 0.6.0-1.indomitusos
 - An app is tied to one exact source: where it's set up, its name and its
   address. A person's own source called flathub isn't taken for Flathub, and

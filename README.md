@@ -204,10 +204,10 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | indomitusos-welcome | 1.7.0 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | hardened_malloc | git caa826e | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
 | indomitusos-hardening | 1.2.0 | IndomitusOS security settings and the `indomitusos-security` command |
-| indomitusos-updates | 1.4.0 | Update checks, the update icon, notifications and optional automatic downloads |
-| indomitusos-boxes | 1.9.0 | App boxes and the App Boxes app |
+| indomitusos-updates | 1.5.0 | Update checks, the update icon, notifications and optional automatic downloads |
+| indomitusos-boxes | 1.9.1 | App boxes and the App Boxes app |
 | indomitusos-file-dialogs | 1.2.0 | Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked or a name is typed, files from being listed twice under Recent, and the home folder from being shown as `/var/home/NAME` |
-| indomitusos-armory | 0.6.0 | Armory, the app store |
+| indomitusos-armory | 0.7.0 | Armory, the app store |
 | indomitusos-guardroom | 1.4.0 | Guardroom, the security overview |
 | indomitusos-layouts | 1.0.0 | Desktop Layout, to arrange the panels another way |
 | indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
@@ -408,7 +408,9 @@ so a laptop that was asleep catches up after waking (`indomitusos-update-check.t
 skips until it's time). An **icon in the panel** (`indomitusos-update-icon`) shows the result: a plain
 shield, orange inside when there are updates, orange with an arrow when a restart finishes one, and red
 with an exclamation mark for urgent security updates. Red is only for those, so it keeps its meaning.
-It can check, download and restart, and also notices updates made by hand. Welcome sets whether it's
+It names what's waiting: the system update, with the day it was built, and the apps. Armory's Updates page
+shows the same, system update included, and both find app updates the same way, so they agree.
+The icon can check, download and restart, and also notices updates made in Armory or by hand. Welcome sets whether it's
 always there, only when there's something to do, or off. Checking needs no password; downloading a
 system update needs none for administrators, since it has to carry our signature and is only used after
 a restart (`50-indomitusos-updates.rules`).

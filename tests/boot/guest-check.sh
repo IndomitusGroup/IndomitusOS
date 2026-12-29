@@ -167,6 +167,8 @@ if grep -qE '^(Update available|No changes)' <<< "${UPDATE}"; then
     if systemctl start indomitusos-update-check.service \
             && CHECK="$(journalctl -u indomitusos-update-check.service --since "${CHECK_START}" --no-pager -o cat)" \
             && [[ "$(jq -r .system /run/indomitusos/updates.json 2>/dev/null)" =~ ^(available|none)$ ]] \
+            && jq -e '.flatpak_checked > 0 and (.flatpak_apps | length) == .flatpak_updates' \
+                /run/indomitusos/updates.json >/dev/null \
             && ! grep -qE "Couldn't (read|start)" <<< "${CHECK}"; then
         pass "the update checker works"
     else

@@ -11,6 +11,7 @@ When it's shown is in ~/.config/indomitusos/update-icon.json, set in its menu
 and in Welcome to IndomitusOS: always, needed or never.
 """
 # SPDX-License-Identifier: GPL-3.0-or-later
+import datetime
 import gettext
 import json
 import os
@@ -89,6 +90,41 @@ def apps_unclear(status, boxes, now):
     return ""
 
 
+def built_on(status):
+    """", built December 29", or "" if that isn't known"""
+    try:
+        built = datetime.datetime.fromisoformat(status["update_built"].replace("Z", "+00:00")).astimezone()
+    except (KeyError, ValueError, AttributeError):
+        return ""
+    return _(", built {}").format(f"{built:%B} {built.day}")
+
+
+def and_more(names, most=4):
+    """Bitwarden, Firefox and 3 more"""
+    if len(names) > most:
+        return _("{} and {} more").format(", ".join(names[:most - 1]), len(names) - most + 1)
+    return _("{} and {}").format(", ".join(names[:-1]), names[-1]) if len(names) > 1 else "".join(names)
+
+
+def app_lines(status, boxes):
+    """Which apps have an update, by name, as Armory's Updates page lists them."""
+    lines, known = [], status.get("flatpak_apps") or []
+    names = sorted((a.get("name") or a.get("id") or "?" for a in known if a.get("app")), key=str.casefold)
+    count = status.get("flatpak_updates") or 0
+    if names:
+        lines.append(ngettext("App update: {}.", "App updates: {}.", len(names)).format(and_more(names)))
+    if len(known) > len(names):
+        lines.append(_("Shared parts that your apps use have an update."))
+    if count and not known:
+        lines.append(ngettext("{} app update.", "{} app updates.", count).format(count))
+    titles = boxes.get("titles") or {}
+    waiting = [titles.get(box, box) for box, n in sorted((boxes.get("counts") or {}).items()) if isinstance(n, int) and n]
+    if waiting:
+        lines.append(ngettext("App box with updates: {}.", "App boxes with updates: {}.", len(waiting)).format(
+            and_more(waiting)))
+    return lines
+
+
 def understand(status, boxes, now, own_apps=False):
     """What to show: (icon, [lines], system update to download, restart needed, apps).
     own_apps: whether this person has Flatpak apps that only they have. Those
@@ -106,15 +142,14 @@ def understand(status, boxes, now, own_apps=False):
                      else _("Important security update. Download it, then restart."))
         lines += reasons[:3]
     elif system == "staged":
-        lines.append(_("IndomitusOS update ready. Restart when convenient."))
+        lines.append(_("System update for IndomitusOS downloaded{}. Restart when convenient.").format(built_on(status)))
     elif system == "available":
-        lines.append(_("IndomitusOS update available."))
+        lines.append(_("System update for IndomitusOS{}.").format(built_on(status)))
     elif system == "blocked":
         lines.append(_("System updates are blocked, because the system itself was changed. Guardroom has the details."))
     elif system == "unblocking":
         lines.append(_("Restart to get system updates again."))
-    if apps:
-        lines.append(ngettext("{} app update.", "{} app updates.", apps).format(apps))
+    lines += app_lines(status, boxes)
     unclear = apps_unclear(status, boxes, now) if status.get("checked") else ""
     if not lines:
         lines.append(_("Couldn't look for updates.") if system == "error" else
@@ -176,7 +211,7 @@ def main():
             if show == "never":
                 self.quit()
                 return
-            look, lines, download, restart, apps = understand(load(STATUS), load(BOXES), time.time(), has_own_apps())
+            look, lines, download, restart, _apps = understand(load(STATUS), load(BOXES), time.time(), has_own_apps())
             if self.busy:
                 lines = [self.busy, *lines]
             self.icon.set_icon_name(f"indomitusos-updates-{look}-symbolic")
@@ -184,12 +219,12 @@ def main():
             self.icon.set_visible(show == "always" or look != NONE or bool(self.busy))
             # The same for either mouse button. A menu that's open stays alive
             # until the next change, so that it doesn't vanish under the mouse.
-            menus = [self.menu(lines, download, restart, apps, show) for _button in range(2)]
+            menus = [self.menu(lines, download, restart, show) for _button in range(2)]
             self.icon.set_primary_menu(menus[0])
             self.icon.set_secondary_menu(menus[1])
             self.old_menus = (self.old_menus + menus)[-4:]
 
-        def menu(self, lines, download, restart, apps, show):
+        def menu(self, lines, download, restart, show):
             menu = Gtk.Menu()
 
             def item(text, *command, do=None):
@@ -206,9 +241,8 @@ def main():
             if restart:
                 item(_("Restart…"), "cinnamon-session-quit", "--reboot")     # asks first
             if download:
-                item(_("Download the update"), do=self.download).set_sensitive(not self.busy)
-            if apps:
-                item(_("Update apps…"), "indomitusos-armory", "--updates")
+                item(_("Download the system update"), do=self.download).set_sensitive(not self.busy)
+            item(_("Show updates…"), "indomitusos-armory", "--updates")
             item(_("Check now"), do=self.check).set_sensitive(not self.busy)
             menu.append(Gtk.SeparatorMenuItem())
             item(_("Guardroom"), "indomitusos-guardroom")

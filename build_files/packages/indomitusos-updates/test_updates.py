@@ -40,6 +40,7 @@ class Checker(unittest.TestCase):
         self.booted, self.staged, self.newest = A, None, A
         self.online, self.fixes, self.apps, self.ran, self.can_download = True, {}, 0, [], True
         self.mute, self.no_status = set(), False         # versions whose fixes can't be read
+        self.gone = None                                 # an app that was removed
         self.no_flatpak, self.changed = False, set()     # which were changed with rpm-ostree
         checker.run, checker.bootc = self.run_, self.bootc
         checker.print = lambda *_a, **_k: None
@@ -71,14 +72,16 @@ class Checker(unittest.TestCase):
 
     def run_(self, *cmd, timeout=None):
         self.ran.append(" ".join(cmd))
-        if cmd[0] == "flatpak" and self.no_flatpak:
-            return 1, "", "broken"
+        if cmd[-1] == "--installed":
+            return 0, json.dumps({f"app/{n}": "old" if n < self.apps else "new" for n in range(9) if n != self.gone}), ""
+        if cmd[-1] == "--flatpaks":
+            if self.no_flatpak or not self.online:
+                return 1, "", "broken"
+            return 0, json.dumps([{"ref": f"app/{n}", "id": f"org.{n}", "name": f"App {n}", "app": True, "commit": "old"}
+                                  for n in range(self.apps)]), ""
         if cmd[0] == "flatpak":
-            if cmd[1] == "update":
-                self.apps = 0
-            if not self.online and "--cached" not in cmd:
-                return 1, "", "offline"
-            return 0, "app\n" * self.apps, ""
+            self.apps = 0
+            return 0, "", ""
         if cmd[0] == "skopeo" and cmd[3].split("@")[1] in self.mute:
             return 1, "", "timeout"
         if cmd[0] == "skopeo":
@@ -131,7 +134,7 @@ class Checker(unittest.TestCase):
         self.expect(["--download"], 0, "staged", B)
 
     def asked_servers(self):
-        return [c for c in self.ran if c.startswith(("skopeo", "upgrade")) or c.startswith("flatpak") and "--cached" not in c]
+        return [c for c in self.ran if c.startswith(("skopeo", "upgrade"))]
 
     def test_urgent_fix_newer_than_the_download(self):
         """B is downloaded; only C has the urgent fix, and can't be downloaded."""
@@ -180,7 +183,6 @@ class Checker(unittest.TestCase):
         good = self.expect([], 0, "none", flatpak_updates=2)
         self.no_flatpak = True
         self.expect([], 0, "none", flatpak_updates=2, flatpak_checked=good["flatpak_checked"])
-        self.assertFalse([c for c in self.ran if "--app" in c])     # what apps run on counts too
 
     def test_changed_system(self):
         """Someone used rpm-ostree install: bootc says no until that's undone."""
@@ -243,6 +245,17 @@ class Checker(unittest.TestCase):
         self.expect(["--refresh"], 0, "staged", B, flatpak_updates=0, checked=before["checked"])
         self.staged = None
         self.expect(["--refresh"], 0, "available", B)
+        # One is updated and one removed in Armory, and the connection is gone:
+        # those aren't listed any more, and the others still are
+        self.online, self.apps = True, 3
+        self.go()
+        self.online, self.apps, self.gone = False, 2, 0
+        status = self.expect(["--refresh"], 0, "available", B, flatpak_updates=1)
+        self.assertEqual([a["name"] for a in status["flatpak_apps"]], ["App 1"])
+        # With a connection, what an app is missing is found, too
+        self.online, self.apps = True, 0
+        self.expect(["--refresh"], 0, "available", B, flatpak_updates=0, flatpak_apps=[])
+        self.online = False
         # Nothing changed: the file isn't touched
         os.utime(checker.OUT, (1, 1))
         self.go("--refresh")
@@ -348,10 +361,10 @@ class Icon(unittest.TestCase):
                 ({"system": "none", "checked": now}, {}, "none", "Everything is up to date."),
                 ({"system": "none", "checked": now, "flatpak_updates": None}, {}, "none", "IndomitusOS is up to date."),
                 ({"system": "none", "checked": now - 9 * DAY, "flatpak_checked": now}, {}, "none", "IndomitusOS hasn't been able"),
-                ({"system": "available", "checked": now}, {}, "available", "IndomitusOS update available."),
+                ({"system": "available", "checked": now}, {}, "available", "System update for IndomitusOS."),
                 ({"system": "none", "checked": now, "flatpak_updates": 1}, {}, "available", "1 app update."),
-                ({"system": "none", "checked": now, "flatpak_updates": 1}, {"counts": {"a": 2, "b": 0}}, "available", "3 app"),
-                ({"system": "staged"}, {}, "restart", "IndomitusOS update ready."),
+                ({"system": "none", "checked": now, "flatpak_updates": 0}, {"counts": {"a": 2, "b": 0}}, "available", "App box with updates: a."),
+                ({"system": "staged"}, {}, "restart", "System update for IndomitusOS downloaded."),
                 ({"system": "blocked", "checked": now}, {}, "available", "System updates are blocked"),
                 ({"system": "unblocking"}, {}, "restart", "Restart to get"),
                 ({"system": "staged", "urgent": urgent}, {}, "urgent", "Important security update. Restart"),
@@ -363,6 +376,24 @@ class Icon(unittest.TestCase):
             self.assertEqual((download, restart), (status.get("system") == "available",
                                                    status.get("system") in ("staged", "unblocking")))
             self.assertTrue(os.path.exists(f"{HERE}/indomitusos-updates-{got}-symbolic.svg"))
+
+    def test_which(self):
+        """The icon says which updates there are, the system's apart from the apps'."""
+        now = time.time()
+        app = lambda name, app=True: {"ref": name, "id": name, "name": name, "app": app}  # noqa: E731
+        lines = lambda boxes=None, **more: icon.understand(  # noqa: E731
+            {"checked": now, "flatpak_checked": now, **more}, boxes or {}, now)[1][:-1]
+        self.assertEqual(lines(system="available", update_built="2026-12-29T17:51:00Z", flatpak_updates=1,
+                               flatpak_apps=[app("Bitwarden")]),
+                         ["System update for IndomitusOS, built December 29.", "App update: Bitwarden."])
+        self.assertEqual(lines(system="none", flatpak_updates=7, flatpak_apps=[app(n) for n in "FEDCBA"] + [app("Mesa", False)]),
+                         ["App updates: A, B, C and 3 more.", "Shared parts that your apps use have an update."])
+        self.assertEqual(lines({"counts": {"ubuntu-apps": 5, "x": 0}, "titles": {"ubuntu-apps": "Ubuntu apps"}}, system="none"),
+                         ["App box with updates: Ubuntu apps."])
+        self.assertEqual(lines(system="available", update_built="soon"), ["System update for IndomitusOS."])
+        notice = notifier.decide({"system": "none", "flatpak_updates": 2, "flatpak_apps": [app("Bitwarden"), app("Mesa", False)]},
+                                 {}, now)
+        self.assertTrue(notice["body"].startswith("Bitwarden.\n2 app updates are ready"), notice)
 
     def test_old_news(self):
         """A count from days ago, or one nobody could get, isn't shown as today's."""
@@ -376,7 +407,7 @@ class Icon(unittest.TestCase):
                             (text(flatpak_checked=now - 3 * DAY, flatpak_updates=2), "2 app updates. App updates were last looked for"),
                             (text(flatpak_updates=None, flatpak_checked=0), "Couldn't look for app updates"),
                             (text({"unsure": True}), "App boxes couldn't be looked at"),
-                            (text({"unsure": True, "counts": {"a": 2}}), "2 app updates. App boxes couldn't"),
+                            (text({"unsure": True, "counts": {"a": 2}}), "App box with updates: a. App boxes couldn't"),
                             (text({"failed": {"a": 3}}), "App boxes couldn't be looked at"),
                             (text(own=True), "IndomitusOS is up to date. Armory shows")):
             self.assertIn(words, said)

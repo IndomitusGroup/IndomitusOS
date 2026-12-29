@@ -64,6 +64,12 @@ def icon_running():
     return p.stdout.split() == ["b", "true"]
 
 
+def which_apps(status):
+    names = sorted((a["name"] for a in status.get("flatpak_apps") or [] if a.get("app")), key=str.casefold)
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    return ", ".join(names[:3]) + more + ".\n" if names else ""
+
+
 def decide(status, state, now, icon=False, boxes=0):
     """What to show now, if anything; updates state to match. boxes: updates in
     app boxes, which announce their own when the icon isn't there."""
@@ -132,8 +138,8 @@ def decide(status, state, now, icon=False, boxes=0):
     if apps > 0 and due("apps", ROUTINE_EVERY if icon else APPS_EVERY) and (not icon or apps_waiting >= ROUTINE_EVERY):
         state["apps"] = now
         return {"title": "App updates available",
-                "body": f"{apps} app update{'s are' if apps != 1 else ' is'} ready to install in Armory. "
-                        "No restart needed.",
+                "body": which_apps(status) + f"{apps} app update{'s are' if apps != 1 else ' is'} ready to install "
+                        "in Armory. No restart needed.",
                 "button": "Open Armory", "command": ARMORY}
     return None
 

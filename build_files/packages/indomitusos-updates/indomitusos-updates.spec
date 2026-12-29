@@ -3,7 +3,7 @@
 # IndomitusOS. Every file lives next to this spec.
 
 Name:           indomitusos-updates
-Version:        1.4.0
+Version:        1.5.0
 Release:        1.indomitusos%{?dist}
 Summary:        IndomitusOS update icon, notifications and optional automatic downloads
 License:        GPL-3.0-or-later
@@ -38,6 +38,7 @@ BuildRequires:  systemd-rpm-macros
 
 Requires:       bootc
 Requires:       flatpak
+Requires:       flatpak-libs >= 1.14
 Requires:       gtk3
 Requires:       hicolor-icon-theme
 Requires:       libnotify
@@ -106,6 +107,13 @@ python3 -B %{SOURCE21}
 %{_tmpfilesdir}/indomitusos-updates.conf
 
 %changelog
+* Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.5.0-1.indomitusos
+- The icon says which updates there are: the system's, with the day it was
+  built, and the apps by name
+- App updates are counted the way Armory counts them, so the two can't disagree,
+  and are looked for again right after something was updated
+- "Show updates" in the icon's menu opens Armory's Updates page
+
 * Mon Dec 28 2026 IndomitusOS <hello@indomitusgroup.com> - 1.4.0-1.indomitusos
 - An urgent fix is only promised for a restart if what's downloaded is known to
   have it

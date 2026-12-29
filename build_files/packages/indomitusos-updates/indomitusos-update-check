@@ -14,8 +14,11 @@ restart soon. See build_files/security-notices.json in the repository.
   --if-due      check if the last one that worked is about six hours old. Run
                 every hour, so a laptop that was asleep, or offline, catches up
   --download    also download the system update, even if that isn't automatic
-  --refresh     don't look for anything new, only see what's been installed or
-                downloaded meanwhile (after an update by hand, for example)
+  --refresh     don't look for a new system update, only see what's been
+                installed or downloaded meanwhile (after an update in Armory
+                or by hand, for example)
+  --flatpaks    (used by the others) print the Flatpaks that have an update
+  --installed   (used by the others) print which versions of them are installed
 
 What it finds goes to /run/indomitusos/updates.json:
   system    available, staged (downloaded, used at the next restart), none,
@@ -33,8 +36,13 @@ What it finds goes to /run/indomitusos/updates.json:
             the versions that run, are downloaded, and are known to exist
   checked   when it last looked successfully, 0 if it hasn't since the start
   image     where system updates come from
+  update_built
+            when that version was built, if known
   flatpak_updates, flatpak_checked
             how many (null: never found out), and when that last worked
+  flatpak_apps
+            which: [{ref, id, name, app, commit}]. app is false for the parts
+            that apps share, and commit is the one installed now
 
 The newest known version and what each version fixes are also kept in
 /var/lib/indomitusos, so an urgent update isn't forgotten after a restart
@@ -149,6 +157,15 @@ class System:
         entry = self.status.get(slot) or {}
         return (entry.get("image") or {}).get("imageDigest") or ""
 
+    def built(self, digest):
+        """When an image was built, as far as bootc says."""
+        for slot in ("booted", "staged"):
+            entry = self.status.get(slot) or {}
+            for image in (entry.get("cachedUpdate"), entry.get("image")):
+                if image and digest and image.get("imageDigest") == digest:
+                    return str(image.get("timestamp") or "")[:40]
+        return ""
+
     def blocked(self):
         """Whether bootc refuses to update this system, because it was changed
         with rpm-ostree: "blocked", "unblocking" (not after a restart) or ""."""
@@ -228,7 +245,7 @@ def keep(before, newest, notices, *digests):
         log(f"Couldn't keep what was found: {e}")
 
 
-SYSTEM = ("system", "update", "booted", "staged", "newest", "image", "urgent", "urgent_fix")      # what assess finds
+SYSTEM = ("system", "update", "update_built", "booted", "staged", "newest", "image", "urgent", "urgent_fix")      # what assess finds
 
 
 def assess(system, newest, seen, last, ask):
@@ -268,7 +285,7 @@ def assess(system, newest, seen, last, ask):
         state, digest, urgent, how = "none", "", {}, ""
     recheck = any(notices.get(d) is None for d in {staged, newest} - {""})
     keep(seen, newest, notices, booted, staged, newest)
-    return {"system": state, "update": digest, "booted": booted, "staged": staged, "newest": newest or staged or booted,
+    return {"system": state, "update": digest, "update_built": system.built(digest), "booted": booted, "staged": staged, "newest": newest or staged or booted,
             "image": system.image or last.get("image") or "", "recheck": recheck,
             "urgent": [{"id": k, "why": v} for k, v in urgent.items()], "urgent_fix": how if urgent else ""}
 
@@ -317,31 +334,66 @@ def check_system(download, last):
     return True, failed, found
 
 
-def app_updates(last, *options):
-    """{"flatpak_updates": how many Flatpak updates there are, "flatpak_checked":
-    when that was found out}. What apps run on counts too: it gets most of the
-    security fixes. If it can't be found out: what was known before."""
-    code, out, err = run("flatpak", "remote-ls", "--updates", "--system", *options, "--columns=ref", timeout=600)
-    if code != 0:
-        log(f"Couldn't look for Flatpak updates: {err.strip()}")
-        return {"flatpak_updates": last.get("flatpak_updates"), "flatpak_checked": last.get("flatpak_checked") or 0}
-    return {"flatpak_updates": sum(1 for line in out.splitlines() if line.strip()),
-            "flatpak_checked": (last.get("flatpak_checked") or 0) if options else int(time.time())}
+def flatpaks(installed_only):
+    """What has an update, found the way Armory finds it (its own list and this
+    one once disagreed), or with installed_only {ref: installed version}.
+    Runs in a process of its own: a server that doesn't answer, or a fault in
+    Flatpak's library, then ends that one and not the check."""
+    import gi
+    gi.require_version("Flatpak", "1.0")
+    from gi.repository import Flatpak, Gio
+    folder = os.environ.get("INDOMITUSOS_FLATPAK_INSTALL")       # for tests
+    place = Flatpak.Installation.new_for_path(Gio.File.new_for_path(folder), False, None) if folder \
+        else Flatpak.Installation.new_system(None)
+    if installed_only:
+        return {r.format_ref(): r.get_commit() for r in place.list_installed_refs(None)}
+    return [{"ref": r.format_ref(), "id": r.get_name(), "name": r.get_appdata_name() or r.get_name(),
+             "app": r.get_kind() == Flatpak.RefKind.APP, "commit": r.get_commit()}
+            for r in place.list_installed_refs_for_update(None)]
+
+
+def ask_flatpak(how):
+    """What this script finds with --flatpaks or --installed, or None."""
+    code, out, err = run(sys.executable, "-B", os.path.abspath(__file__), how, timeout=600)
+    try:
+        if code == 0:
+            return json.loads(out)
+    except ValueError:
+        err = "no usable answer"
+    log(f"Couldn't look for Flatpak updates: {err.strip()[-500:]}")
+    return None
+
+
+def app_updates(last):
+    """{"flatpak_updates": how many Flatpak updates there are, "flatpak_apps":
+    which, "flatpak_checked": when that was found out}. What apps run on counts
+    too: it gets most of the security fixes. If it can't be found out: what was
+    known before, without what's been updated or removed since."""
+    found = ask_flatpak("--flatpaks")
+    if found is not None:
+        return {"flatpak_updates": len(found), "flatpak_apps": found, "flatpak_checked": int(time.time())}
+    apps, count = last.get("flatpak_apps") or [], last.get("flatpak_updates")
+    now = ask_flatpak("--installed") if apps else None
+    if now is not None:
+        apps = [a for a in apps if now.get(a["ref"]) == a["commit"]]
+        count = len(apps)
+    return {"flatpak_updates": count, "flatpak_apps": apps, "flatpak_checked": last.get("flatpak_checked") or 0}
 
 
 def refresh():
-    """See what was installed or downloaded meanwhile, without asking a server."""
+    """See what was installed or downloaded meanwhile. Doesn't look for a new
+    system update."""
     last = previous()
     system, seen = System(), kept()
     result = {"checked": 0, "auto_download": conf_auto(), "metered": False, "flatpak_updates": None,
-              "flatpak_checked": 0, **last, **assess(system, last.get("newest") or seen["newest"], seen, last, ask=False)}
+              "flatpak_apps": [], "flatpak_checked": 0, **last, **assess(system, last.get("newest") or seen["newest"], seen, last, ask=False)}
     if result["system"] == "none" and last.get("system") in (None, "unknown", "error"):
         result["system"] = last.get("system") or "unknown"
     if system.known and last.get("system") in BLOCKED and result["system"] not in BLOCKED:
         # Now it can look again, and it's been a while.
         result.update(recheck=True, **({"system": "unknown"} if result["system"] == "none" else {}))
     if last.get("flatpak_checked"):
-        result.update(app_updates(last, "--cached"))
+        result.update(app_updates(last))
     if result != last:
         save(result)
 
@@ -397,6 +449,9 @@ def check(want_download):
 
 def main():
     how = sys.argv[1] if len(sys.argv) > 1 else ""
+    if how in ("--flatpaks", "--installed"):
+        print(json.dumps(flatpaks(how == "--installed")))
+        return 0
     if how not in ("", "--if-due", "--download", "--refresh"):
         log(__doc__)
         return 2
