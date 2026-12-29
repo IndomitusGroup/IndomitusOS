@@ -201,14 +201,15 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | python3-caldav | 1.6.0 | CalDAV library Calendar needs; not in Fedora 45. Held at 1.x, the series Mint ships, because Calendar uses an API that 2.x deprecates |
 | python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
 | python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
-| indomitusos-welcome | 1.6.6 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
+| indomitusos-welcome | 1.7.0 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | hardened_malloc | git caa826e | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
 | indomitusos-hardening | 1.2.0 | IndomitusOS security settings and the `indomitusos-security` command |
 | indomitusos-updates | 1.4.0 | Update checks, the update icon, notifications and optional automatic downloads |
-| indomitusos-boxes | 1.8.0 | App boxes and the App Boxes app |
-| indomitusos-file-dialogs | 1.1.0 | Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked or a name is typed, and files from being listed twice under Recent |
+| indomitusos-boxes | 1.9.0 | App boxes and the App Boxes app |
+| indomitusos-file-dialogs | 1.2.0 | Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked or a name is typed, files from being listed twice under Recent, and the home folder from being shown as `/var/home/NAME` |
 | indomitusos-armory | 0.6.0 | Armory, the app store |
 | indomitusos-guardroom | 1.4.0 | Guardroom, the security overview |
+| indomitusos-layouts | 1.0.0 | Desktop Layout, to arrange the panels another way |
 | indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
 | indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |
@@ -245,7 +246,7 @@ When a box moves to a new release in `boxes.json`, change it in `build-catalog.p
 Software that isn't on Flathub runs in app boxes: Distrobox containers, run by Podman without administrator rights. The `indomitusos-boxes` package (`build_files/packages/indomitusos-boxes/`) hides the container part:
 
 - **Double-click a `.deb` or `.rpm`** to install it in a box for downloaded packages and add it to the menu. Those are kept apart from Armory's apps, because a downloaded package can bring anything along. The window suggests the Flatpak when there is one (`flatpaks.json`), and warns about packages with drivers or background services, which can't work from a box.
-- **`dnf install NAME`** (Fedora) and **`apt install NAME`** (Ubuntu) work in the terminal, with or without `sudo` for apt. The hint for an unknown command suggests dnf, which also finds a package by the name of its program, or the Development tools box for what's in it. Programs they add can be run from the system directly. A command the system, another box or the user already has is never replaced; `indomitusos-box run BOX COMMAND` runs the box's own copy. If an image update later adds a command a box provides, the box's is put aside at the next login, and comes back if the system loses it again (after a rollback, say).
+- **`dnf install NAME`** (Fedora) and **`apt install NAME`** (Ubuntu) work in the terminal, with or without `sudo`. So do `yum` and `apt-get`. In a script, `sudo dnf` is still the system's own dnf, which can't install anything. The hint for an unknown command suggests dnf, which also finds a package by the name of its program, or the Development tools box for what's in it. Programs they add can be run from the system directly. A command the system, another box or the user already has is never replaced; `indomitusos-box run BOX COMMAND` runs the box's own copy. If an image update later adds a command a box provides, the box's is put aside at the next login, and comes back if the system loses it again (after a rollback, say).
 - **Commands work outside their box.** Typing a command that only a box has runs it there, in the current folder. The first time also puts it in `~/.local/bin`, so scripts and editors find it from then on. If several boxes have it, the terminal asks which one once. What the Development tools box is for (`commands` in `boxes.json`) is there from the start. Tools that manage the box itself, such as `apt-cache`, stay in it. `indomitusos-box commands` lists them; `command NAME [BOX]` and `remove-command NAME` change it.
 - **App Boxes**, in the menu, shows the boxes and their apps, updates them, opens a terminal in them and has the settings.
 - **New box** (in App Boxes, or `indomitusos-box new arch`) makes a box of someone's own from another distribution (`distros` in `boxes.json`) or any container image. Apps installed in its terminal can be added to the menu from App Boxes. Those from Fedora, Debian, Ubuntu and relatives can be rebuilt; for others, delete the box and make it again.
@@ -274,6 +275,22 @@ When IndomitusOS moves to a new Fedora release, change the Fedora images in `box
 - **"This is how I want it"** stops it from pointing something out. That's kept per finding (`~/.config/indomitusos/guardroom.json`), so it comes back if something about it changes, such as another app that can open all files.
 - **`indomitusos-guardroom --text`** prints the same report. The boot test uses it too.
 - **To add a check**, write a function in `checks.py` that returns a `Finding`, add it to `GROUPS`, and test it in `test_checks.py`, which every build runs.
+
+## Desktop layouts
+
+**Desktop Layout** (`build_files/packages/indomitusos-layouts/`, also in Welcome under First steps) changes how the panels are arranged:
+
+| Layout | Panels |
+| --- | --- |
+| `indomitusos` | A bar at the top, a dock at the bottom (the default) |
+| `taskbar` | One panel at the bottom, like Windows and Linux Mint |
+| `side-dock` | A bar at the top, a dock down the left side, like Ubuntu |
+| `two-panels` | A bar at the top, windows by their titles at the bottom, like GNOME 2 and MATE |
+
+- Applets keep their settings, so pinned apps come along, and so does anything that was added to the panels. Panels on other screens than the main one don't change.
+- Panels somebody arranged themselves are saved before the first change, and get a card of their own to go back to.
+- In the terminal: `indomitusos-layouts set taskbar`, `indomitusos-layouts undo`.
+- The `indomitusos` layout is also in `zz-indomitusos.gschema.override`. If the panels change there, change them in `layouts.py` too: the boot test says so if they differ.
 
 ## Firewall
 

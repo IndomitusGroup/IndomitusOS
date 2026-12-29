@@ -17,8 +17,10 @@
  * 2. One name for the home folder. Home folders really live in /var/home, and
  * /home is a link to it. A program that asks for its folder gets the real
  * path, and then the dialog doesn't notice that it's showing the home folder,
- * and files show up twice under Recent, once under each name. This puts /home
- * in its place, for the folder a dialog starts in and for the files there.
+ * and files show up twice under Recent, once under each name. It also spells out
+ * the path from the very top: var, home, name. This puts /home in its place: for
+ * the folder a dialog starts in, whoever chose it, for the ones it's sent to
+ * later, and for the files under Recent.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -35,6 +37,7 @@
 #define SEEN "indomitusos-file-dialogs"
 #define QUIET "indomitusos-file-dialogs-quiet"
 #define EMPTY "indomitusos-file-dialogs-empty"
+#define WAITING "indomitusos-file-dialogs-waiting"
 
 static void
 weak_ref_free (gpointer data)
@@ -93,6 +96,14 @@ after_loaded (GObject *files, GError *error, GtkEntryCompletion *completion)
         gtk_entry_completion_set_model (completion, GTK_TREE_MODEL (files));
     g_object_set_data (files, QUIET, NULL);
     g_object_set_data (files, EMPTY, NULL);
+}
+
+static gboolean
+is_for_saving (GtkFileChooser *chooser)
+{
+    GtkFileChooserAction action = gtk_file_chooser_get_action (chooser);
+
+    return action == GTK_FILE_CHOOSER_ACTION_SAVE || action == GTK_FILE_CHOOSER_ACTION_CREATE_FOLDER;
 }
 
 /* The dialog went to another folder, and GTK has started to read it. */
@@ -166,6 +177,75 @@ use_home_name (void)
         g_setenv ("PWD", path, TRUE);
 }
 
+/* The same place under its usual name, or NULL if it has that already. */
+static gchar *
+usual_name (const gchar *path)
+{
+    g_autofree gchar *better = NULL;
+
+    if (path == NULL || !g_str_has_prefix (path, REAL_HOMES))
+        return NULL;
+    better = g_strconcat (HOMES, path + strlen (REAL_HOMES), NULL);
+    return same_folder (path, better) ? g_steal_pointer (&better) : NULL;
+}
+
+/* An app, or the last place it remembers, can send the dialog to the real path. */
+static void
+go_by_usual_name (GtkFileChooser *chooser)
+{
+    g_autofree gchar *folder = gtk_file_chooser_get_current_folder (chooser);
+    g_autofree gchar *better = usual_name (folder);
+    GSList *files;
+
+    if (better == NULL)
+        return;
+    files = gtk_file_chooser_get_filenames (chooser);
+    gtk_file_chooser_set_current_folder (chooser, better);
+    /* In a Save dialog, this leaves the name as it is. Elsewhere, choose the
+     * same files again. */
+    if (!is_for_saving (chooser)) {
+        for (GSList *l = files; l != NULL; l = l->next) {
+            g_autofree gchar *file = usual_name (l->data);
+
+            if (file != NULL && !g_str_equal (file, better))
+                gtk_file_chooser_select_filename (chooser, file);
+        }
+    }
+    g_slist_free_full (files, g_free);
+}
+
+static gboolean
+go_soon (gpointer data)
+{
+    GWeakRef *ref = data;
+    GtkFileChooser *chooser = g_weak_ref_get (ref);
+
+    if (chooser != NULL) {
+        g_object_set_data (G_OBJECT (chooser), WAITING, NULL);
+        go_by_usual_name (chooser);
+        g_object_unref (chooser);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+/* The dialog was sent somewhere. A file that the app chose in advance isn't
+ * selected until the folder has been read, so an Open dialog gets a moment. */
+static void
+check_name (GtkFileChooser *chooser)
+{
+    g_autofree gchar *folder = gtk_file_chooser_get_current_folder (chooser);
+    g_autofree gchar *better = usual_name (folder);
+    GWeakRef *ref;
+
+    if (better == NULL || g_object_get_data (G_OBJECT (chooser), WAITING) != NULL)
+        return;
+    g_object_set_data (G_OBJECT (chooser), WAITING, GINT_TO_POINTER (1));
+    ref = g_new0 (GWeakRef, 1);
+    g_weak_ref_init (ref, chooser);
+    /* Never from within the signal: GTK is still busy with the old folder. */
+    g_timeout_add_full (G_PRIORITY_HIGH_IDLE, is_for_saving (chooser) ? 0 : 100, go_soon, ref, weak_ref_free);
+}
+
 static void
 tidy_recent_files (void)
 {
@@ -196,7 +276,6 @@ widget_shown (GSignalInvocationHint *hint, guint n_values, const GValue *values,
 {
     GObject *widget = g_value_get_object (&values[0]);
     GtkEntryCompletion *completion;
-    GtkFileChooserAction action;
     GtkWidget *chooser;
 
     (void) hint;
@@ -204,6 +283,11 @@ widget_shown (GSignalInvocationHint *hint, guint n_values, const GValue *values,
     (void) data;
     if (GTK_IS_FILE_CHOOSER_WIDGET (widget)) {
         tidy_recent_files ();
+        if (g_object_get_data (widget, SEEN) == NULL) {
+            g_object_set_data (widget, SEEN, GINT_TO_POINTER (1));
+            g_signal_connect (widget, "current-folder-changed", G_CALLBACK (check_name), NULL);
+        }
+        check_name (GTK_FILE_CHOOSER (widget));
         return TRUE;
     }
     /* The type is private to GTK, so it's only known by name. */
@@ -217,8 +301,7 @@ widget_shown (GSignalInvocationHint *hint, guint n_values, const GValue *values,
     g_object_set_data (widget, SEEN, GINT_TO_POINTER (1));
     g_signal_connect_object (widget, "key-press-event", G_CALLBACK (key_pressed), completion, 0);
     g_signal_connect_object (chooser, "current-folder-changed", G_CALLBACK (folder_changed), completion, 0);
-    action = gtk_file_chooser_get_action (GTK_FILE_CHOOSER (chooser));
-    if (action == GTK_FILE_CHOOSER_ACTION_SAVE || action == GTK_FILE_CHOOSER_ACTION_CREATE_FOLDER) {
+    if (is_for_saving (GTK_FILE_CHOOSER (chooser))) {
         g_signal_connect_object (widget, "changed", G_CALLBACK (name_changed), completion, 0);
         name_changed (GTK_ENTRY (widget), completion);
     }

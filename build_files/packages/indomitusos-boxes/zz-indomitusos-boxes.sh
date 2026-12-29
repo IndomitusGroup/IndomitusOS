@@ -6,13 +6,27 @@ case "$-" in *i*) ;; *) return 0 2>/dev/null ;; esac
 
 if [ -n "${BASH_VERSION-}${ZSH_VERSION-}" ] && [ -z "${CONTAINER_ID-}" ]; then
     # dnf exists on the system but can't install anything there.
-    dnf() {
-        case "${1-}" in
-            install|in|remove|rm|erase|upgrade|update|up)
-                if [ "$(id -u)" -ne 0 ]; then indomitusos-box dnf "$@"; return; fi ;;
-        esac
-        command dnf "$@"
+    _indomitusos_dnf_in_box() {
+        local arg
+        for arg in "$@"; do     # options can come first: dnf -y install NAME
+            case "$arg" in
+                -*) ;;
+                install|in|remove|rm|erase|upgrade|update|up) return 0 ;;
+                *) return 1 ;;
+            esac
+        done
+        return 1
     }
+    dnf() {
+        if [ "$(id -u)" -ne 0 ] && _indomitusos_dnf_in_box "$@"; then
+            indomitusos-box dnf "$@"
+        else
+            command dnf "$@"
+        fi
+    }
+    # Its other names
+    dnf5() { dnf "$@"; }
+    yum() { dnf "$@"; }
 
     # Adding packages to the system itself stops its updates, so it's locked
     # (/etc/rpm-ostreed.conf). rpm-ostree only says that it can't.
@@ -30,11 +44,22 @@ if [ -n "${BASH_VERSION-}${ZSH_VERSION-}" ] && [ -z "${CONTAINER_ID-}" ]; then
         echo "Note: with this, system updates no longer come by themselves. Get them often: sudo rpm-ostree upgrade" >&2
     }
     _indomitusos_sudo() {
-        if [ "${1-}" = rpm-ostree ]; then
-            shift
-            _indomitusos_layering "$@" || return 1
-            set -- rpm-ostree "$@"
-        fi
+        case "${1-}" in
+            rpm-ostree)
+                shift
+                _indomitusos_layering "$@" || return 1
+                set -- rpm-ostree "$@" ;;
+            # As most guides have it. The box has its own sudo, so this one
+            # doesn't need to ask for a password.
+            dnf|dnf5|yum)
+                if [ "$(id -u)" -ne 0 ] && _indomitusos_dnf_in_box "${@:2}"; then
+                    shift
+                    indomitusos-box dnf "$@"
+                    return
+                fi ;;
+            apt-get)
+                if [ "$(id -u)" -ne 0 ]; then shift; indomitusos-box apt "$@"; return; fi ;;
+        esac
         command sudo "$@"
     }
     _indomitusos_rpm_ostree() { _indomitusos_layering "$@" || return 1; command rpm-ostree "$@"; }
@@ -54,11 +79,12 @@ if [ -n "${BASH_VERSION-}${ZSH_VERSION-}" ] && [ -z "${CONTAINER_ID-}" ]; then
                 *) return 127 ;;    # it said why
             esac
         fi
+        # The older name of apt, which many guides still use
+        if [ "$1" = apt-get ]; then shift; indomitusos-box apt "$@"; return; fi
         printf '%s: command not found\n' "$1" >&2
         case "$1" in
-            apt-get|aptitude) echo "Use apt here instead: apt install NAME" >&2 ;;
+            aptitude) echo "Use apt here instead: apt install NAME" >&2 ;;
             dpkg)     echo "To install a .deb file: indomitusos-box install FILE.deb" >&2 ;;
-            yum)      echo "Use dnf here instead: dnf install NAME" >&2 ;;
             pacman|zypper|apk) echo "Use dnf or apt here instead: dnf install NAME" >&2 ;;
             snap)     echo "IndomitusOS doesn't use snaps. Look for the app in Armory, in the menu." >&2 ;;
             *[!A-Za-z0-9._+-]*) ;;

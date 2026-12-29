@@ -146,7 +146,7 @@ dnf5 -y install "${LOCAL_RPMS[@]}"
 rpm -q xviewer pix clockenstein python3-caldav indomitusos-welcome bibata-cursor-theme \
     webapp-manager bulky thingy sticky fingwit xepub superlight unfold indomitusos-backgrounds \
     hardened_malloc indomitusos-hardening indomitusos-updates indomitusos-boxes indomitusos-armory indomitus-classic-theme \
-    indomitusos-logos indomitusos-guardroom indomitusos-file-dialogs
+    indomitusos-logos indomitusos-guardroom indomitusos-file-dialogs indomitusos-layouts
 # indomitusos-logos took its place, so nothing shows Fedora's logo any more.
 if rpm -qa --qf '%{NAME}\n' | grep -E '^(fedora|generic)-logos'; then
     echo "Fedora's logos are still in the image (see above)" >&2

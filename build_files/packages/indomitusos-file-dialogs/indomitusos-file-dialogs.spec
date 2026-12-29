@@ -3,7 +3,7 @@
 %global module indomitusos-file-dialogs
 
 Name:           indomitusos-file-dialogs
-Version:        1.1.0
+Version:        1.2.0
 Release:        1.indomitusos%{?dist}
 Summary:        Tidier Save and Open dialogs
 License:        GPL-3.0-or-later
@@ -43,6 +43,10 @@ nm -D lib%{module}.so | grep -q ' T gtk_module_init$'
 %{_prefix}/lib/environment.d/60-%{name}.conf
 
 %changelog
+* Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.2.0-1.indomitusos
+- Show the home folder as such when an app opens the dialog at its real path,
+  /var/home, instead of spelling out the path
+
 * Sun Dec 27 2026 IndomitusOS <hello@indomitusgroup.com> - 1.1.0-1.indomitusos
 - Always call the home folder /home: no files listed twice under Recent
 - No list for the folder that a dialog opens in, or while typing a plain name in

@@ -294,7 +294,7 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
     TRIED=0
     for app in pix xed xreader xviewer nemo velocitty superlight clockenstein-calendar bulky \
             sticky thingy fingwit unfold xepub webapp-manager clockenstein-clocks cinnamon-settings \
-            indomitusos-welcome indomitusos-armory indomitusos-app-boxes indomitusos-guardroom; do
+            indomitusos-welcome indomitusos-armory indomitusos-app-boxes indomitusos-guardroom indomitusos-layouts; do
         if ! command -v "${app}" >/dev/null; then BROKEN+=("${app} (not installed)"); continue; fi
         TRIED=$((TRIED + 1))
         timeout --kill-after=3 8 runuser -u tester -- env -i "${SESSION[@]}" "${app}" \
@@ -317,6 +317,38 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
             sleep 5
             warn "crash: $(coredumpctl info --no-pager 2>/dev/null | grep -E '^ *(Command Line:|#[0-9]+ )' | tail -n 12 \
                 | tr -s ' ' | tr '\n' ';' | cut -c1-900)"
+        fi
+    fi
+
+    # Desktop layouts: Cinnamon puts the panels where each one says, without
+    # losing an applet, and the way back ends at the defaults.
+    in_desktop() { timeout 30 runuser -u tester -- env -i "${SESSION[@]}" "$@" 2>&1 </dev/null; }
+    panels_now() {
+        in_desktop gdbus call --session -d org.Cinnamon -o /org/Cinnamon -m org.Cinnamon.Eval \
+            "imports.ui.main.panelManager.panels.filter(p => p).map(p => p.panelPosition).sort().join('') + ' ' \
+             + imports.ui.appletManager.definitions.filter(d => !d.applet).map(d => d.uuid).join(',')" \
+            | sed -nE "s/^\(true, '\"(.*)\"'\)$/\1/p"
+    }
+    if (( ${#SESSION[@]} > 0 )); then
+        LAYOUTS=()
+        BEFORE="$(panels_now)"          # "01 ": a panel at the top and one at the bottom, every applet loaded
+        DESKTOP="$(pgrep -u tester -x cinnamon | head -n 1)"
+        for want in taskbar:1 side-dock:02 two-panels:01 indomitusos:01; do
+            if ! SAID="$(in_desktop indomitusos-layouts set "${want%:*}")"; then
+                LAYOUTS+=("${want%:*} ($(tail -n 1 <<< "${SAID}"))")
+                continue
+            fi
+            sleep 5
+            NOW="$(panels_now)"
+            [[ "${NOW}" == "${want#*:} ${BEFORE#* }" ]] || LAYOUTS+=("${want%:*} (${NOW:-no answer})")
+        done
+        [[ "$(in_desktop indomitusos-layouts status)" == indomitusos ]] || LAYOUTS+=("the way back")
+        [[ -z "$(in_desktop dconf read /org/cinnamon/enabled-applets)" ]] || LAYOUTS+=("not the same as the image's defaults")
+        [[ "$(pgrep -u tester -x cinnamon | head -n 1)" == "${DESKTOP}" ]] || LAYOUTS+=("Cinnamon restarted")
+        if (( ${#LAYOUTS[@]} == 0 )); then
+            pass "desktop layouts change the panels and back"
+        else
+            warn "desktop layouts: ${LAYOUTS[*]} (at first: ${BEFORE:-no answer})"
         fi
     fi
 
@@ -495,11 +527,11 @@ sys.exit(os.waitstatus_to_exitcode(pty.spawn(["bash", "-ic", "figlet -v"])))' < 
     done
     # A program whose package has another name (nodejs24-npm, for example)
     if as_tester distrobox enter --no-tty --name fedora-apps -- true >/dev/null; then
-        if OUT="$(as_tester indomitusos-box dnf install -y npm && as_tester "${HOME_DIR}/.local/bin/npm" --version)" \
+        if OUT="$(as_tester bash -ic 'sudo dnf install -y npm' && as_tester "${HOME_DIR}/.local/bin/npm" --version)" \
                 && [[ "$(tail -n 1 <<< "${OUT}")" == [0-9]*.* ]]; then
-            pass "dnf install adds a program to the terminal, whatever its package is called"
+            pass "sudo dnf install adds a program to the terminal, whatever its package is called"
         else
-            warn "dnf install npm didn't make npm work: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
+            warn "sudo dnf install npm didn't make npm work: $(tail -n 3 <<< "${OUT}" | tr '\n' ' ')"
         fi
     fi
     # Firefox is a Flatpak that installs on first boot, so give it time to download.

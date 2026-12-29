@@ -1,0 +1,369 @@
+#!/usr/bin/python3
+# Desktop Layout: choose how the panels are arranged.
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Usage:
+  indomitusos-layouts                open the window
+  indomitusos-layouts list           the layouts there are
+  indomitusos-layouts status         the one in use
+  indomitusos-layouts set LAYOUT     change to another ("own": the panels you
+                                     had before you first changed)
+  indomitusos-layouts undo           go back to how it was before the last change"""
+import gettext
+import json
+import math
+import os
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.environ.get("INDOMITUSOS_LAYOUTS_DATA", "/usr/share/indomitusos-layouts"))
+import layouts  # noqa: E402
+
+APP_ID = "com.indomitusgroup.Layouts"
+STATE = os.path.join(GLib.get_user_config_dir(), "indomitusos", "layout.json")
+
+gettext.textdomain("indomitusos-layouts")
+_ = gettext.gettext
+
+NAMES = {
+    "indomitusos": ("IndomitusOS", _("A bar at the top, and a dock at the bottom that makes way for windows")),
+    "taskbar": (_("Taskbar"), _("One panel at the bottom for everything, much like Windows and Linux Mint")),
+    "side-dock": (_("Side dock"), _("A bar at the top, and a dock down the left side, much like Ubuntu")),
+    "two-panels": (_("Two panels"), _("Menu and status at the top, and windows by their titles at the bottom")),
+}
+
+
+class Store:
+    """Cinnamon's settings, for layouts.Desktop."""
+
+    def __init__(self):
+        source = Gio.SettingsSchemaSource.get_default()
+        if source is None or source.lookup(layouts.SCHEMA, True) is None:
+            raise RuntimeError(_("This is for the Cinnamon desktop, which isn't on this system."))
+        self.settings = Gio.Settings.new(layouts.SCHEMA)
+
+    def values(self):
+        return {key: self.settings.get_value(key).unpack() for key in layouts.KEYS}
+
+    def defaults(self):
+        return {key: self.settings.get_default_value(key).unpack() for key in layouts.KEYS}
+
+    def own_values(self):
+        found = {key: self.settings.get_user_value(key) for key in layouts.KEYS}
+        return {key: None if value is None else value.unpack() for key, value in found.items()}
+
+    def next_id(self):
+        return self.settings.get_int(layouts.NEXT_ID)
+
+    def write(self, values, next_id):
+        """All at once, so that Cinnamon never sees half of it."""
+        self.settings.delay()
+        if next_id != self.next_id():
+            self.settings.set_int(layouts.NEXT_ID, next_id)
+        for key, value in values.items():
+            if value is None:
+                self.settings.reset(key)
+            else:
+                self.settings.set_value(key, GLib.Variant("s" if isinstance(value, str) else "as", value))
+        self.settings.apply()
+        Gio.Settings.sync()
+
+    # The window list's own settings: a file for each, and Cinnamon is told of
+    # changes, just as its settings window does it.
+    @staticmethod
+    def window_file(number):
+        return os.path.join(GLib.get_user_config_dir(), "cinnamon", "spices", layouts.WINDOW_LIST, f"{number}.json")
+
+    def windows(self):
+        found = {}
+        for applet in layouts.applets(self.values()[layouts.APPLETS]):
+            if applet.name != layouts.WINDOW_LIST:
+                continue
+            try:
+                with open(self.window_file(applet.id), encoding="utf-8") as f:
+                    known = json.load(f)
+                found[applet.id] = {key: known[key]["value"] for key in ("title-display", "group-apps")
+                                    if "value" in known.get(key, {})}
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+        return found
+
+    def set_windows(self, number, changes):
+        if not changes:
+            return
+        path = self.window_file(number)
+        try:
+            with open(path, encoding="utf-8") as f:
+                known = json.load(f)
+            for key, value in changes.items():
+                known[key]["value"] = value
+            with open(path + ".new", "w", encoding="utf-8") as f:
+                json.dump(known, f, indent=4, ensure_ascii=False)
+            os.replace(path + ".new", path)
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+            for key, value in changes.items():
+                bus.call_sync("org.Cinnamon", "/org/Cinnamon", "org.Cinnamon", "updateSetting",
+                              GLib.Variant("(ssss)", (layouts.WINDOW_LIST, number, key, json.dumps(value))),
+                              None, Gio.DBusCallFlags.NO_AUTO_START, 5000, None)
+        except (OSError, ValueError, KeyError, TypeError, GLib.Error) as e:
+            print(f"indomitusos-layouts: the window list keeps its settings: {e}", file=sys.stderr)
+
+
+class Picture(Gtk.DrawingArea):
+    """A small drawing of a layout, in the theme's own colors."""
+
+    def __init__(self, spec):
+        super().__init__(halign=Gtk.Align.CENTER)
+        self.spec = spec
+        self.set_size_request(256, 160)
+        self.connect("draw", self.draw_layout)
+
+    @staticmethod
+    def rounded(cr, x, y, w, h, r):
+        cr.new_sub_path()
+        for cx, cy, a in ((x + w - r, y + r, -90), (x + w - r, y + h - r, 0), (x + r, y + h - r, 90), (x + r, y + r, 180)):
+            cr.arc(cx, cy, r, math.radians(a), math.radians(a + 90))
+        cr.close_path()
+
+    def draw_layout(self, _widget, cr):
+        w, h = self.get_allocated_width(), self.get_allocated_height()
+        context = self.get_style_context()
+        known, accent = context.lookup_color("theme_selected_bg_color")
+        accent = (accent.red, accent.green, accent.blue) if known else (0.1, 0.6, 0.6)
+        self.rounded(cr, 0, 0, w, h, 8)
+        cr.clip()
+        cr.set_source_rgb(*(0.16 + 0.24 * c for c in accent))
+        cr.paint()
+        # The panels: a bar is thinner than one that has the apps
+        area = [0, 0, w, h]
+        bars = []
+        for p in sorted(self.spec, key=lambda p: p["position"] in ("left", "right")):
+            apps = "windows" in sum((list(z) for z in p["zones"].values()), [])
+            size = 24 if p["position"] in ("left", "right") else 20 if apps else 14
+            if p["position"] == "top":
+                bars.append((p, 0, area[1], w, size))
+                area[1] += size
+            elif p["position"] == "bottom":
+                area[3] -= size
+                bars.append((p, 0, area[3], w, size))
+            elif p["position"] == "left":
+                bars.append((p, area[0], area[1], size, area[3] - area[1]))
+                area[0] += size
+            else:
+                area[2] -= size
+                bars.append((p, area[2], area[1], size, area[3] - area[1]))
+        # A window
+        x, y, right, bottom = area
+        ww, wh = (right - x) * 0.6, (bottom - y) * 0.7
+        wx, wy = x + (right - x - ww) / 2, y + (bottom - y - wh) / 2
+        self.rounded(cr, wx, wy, ww, wh, 4)
+        cr.set_source_rgba(1, 1, 1, 0.9)
+        cr.fill()
+        self.rounded(cr, wx, wy, ww, 11, 4)
+        cr.set_source_rgba(0, 0, 0, 0.35)
+        cr.fill()
+        for p, bx, by, bw, bh in bars:
+            cr.rectangle(bx, by, bw, bh)
+            cr.set_source_rgba(0.08, 0.09, 0.1, 0.92)
+            cr.fill()
+            self.draw_panel(cr, p, bx, by, bw, bh, accent)
+        return False
+
+    def draw_panel(self, cr, p, bx, by, bw, bh, accent):
+        upright = bh > bw
+        thick, length = (bw, bh) if upright else (bh, bw)
+        dot = min(12, thick - 6)
+
+        def item(at, size, color, alpha=1.0, thin=None):
+            deep = thin or dot
+            across = (thick - deep) / 2
+            x, y, w, h = (bx + across, by + at, deep, size) if upright else (bx + at, by + across, size, deep)
+            self.rounded(cr, x, y, w, h, min(3, w / 2, h / 2))
+            cr.set_source_rgba(*color, alpha)
+            cr.fill()
+
+        titles = p.get("titles")
+        for zone in layouts.ZONES:
+            parts = []
+            for role in p["zones"][zone]:
+                if role == "menu":
+                    parts.append((dot, accent, 1, None))
+                elif role == "windows":
+                    parts += [(46, (1, 1, 1), 0.55, None)] * 3 if titles else [(dot, (1, 1, 1), 0.85, None)] * 5
+                elif role == "clock":
+                    parts.append((24, (1, 1, 1), 0.9, 4))
+                elif role == "status":
+                    parts += [(5, (1, 1, 1), 0.7, 5)] * 4
+                elif role in ("desktop", "workspaces"):
+                    parts += [(dot, (1, 1, 1), 0.4, None)] * (1 if role == "desktop" else 2)
+            total = sum(size + 5 for size, *_rest in parts) - 5
+            at = {"left": 6, "center": (length - total) / 2, "right": length - total - 6}[zone]
+            for size, color, alpha, thin in parts:
+                item(at, size, color, alpha, thin)
+                at += size + 5
+
+
+def drawing(name, desktop):
+    """What a picture needs to know of a layout, or of somebody's own panels."""
+    if name in layouts.LAYOUTS:
+        layout = layouts.LAYOUTS[name]
+        return [{**p, "titles": "windows" in layout} for p in layout["panels"]]
+    saved, defaults = desktop.state["own"]["set"], desktop.store.defaults()
+    values = {key: defaults[key] if saved.get(key) is None else saved[key] for key in layouts.KEYS}
+    roles = layouts.sort_out(values)
+    found = []
+    for number, screen, position in layouts.panels(values[layouts.PANELS]):
+        if screen == 0:
+            found.append({"position": position, "zones": {zone: [
+                role for role in ("menu", "windows", "status", "clock")
+                if any((a.panel, a.zone) == (number, zone) for a in roles[role])] for zone in layouts.ZONES}})
+    return found
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app, desktop):
+        super().__init__(application=app, title=_("Desktop Layout"), icon_name=APP_ID, resizable=False)
+        self.desktop = desktop
+        self.changing = False
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.add(box)
+        self.bar = Gtk.InfoBar(no_show_all=True, message_type=Gtk.MessageType.INFO)
+        self.message = Gtk.Label(xalign=0, wrap=True, max_width_chars=50, visible=True)
+        self.bar.get_content_area().add(self.message)
+        self.undo = self.bar.add_button(_("Undo"), Gtk.ResponseType.CANCEL)
+        self.bar.connect("response", lambda *_args: self.change(self.desktop.undo, _("It's back to how it was.")))
+        box.add(self.bar)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, border_width=20)
+        box.add(page)
+        intro = Gtk.Label(xalign=0, wrap=True, max_width_chars=70, label=_(
+            "Choose how the panels are arranged. It changes right away. The apps you pinned and what you added to "
+            "the panels come along."))
+        page.add(intro)
+        self.grid = Gtk.Grid(row_spacing=12, column_spacing=12, column_homogeneous=True, row_homogeneous=True)
+        page.add(self.grid)
+        more = Gtk.Button(label=_("More panel settings"), halign=Gtk.Align.END)
+        more.connect("clicked", lambda _b: self.launch(["cinnamon-settings", "panel"]))
+        page.add(more)
+        self.show_layouts()
+
+    def show_layouts(self):
+        current, changed = self.desktop.current()
+        for child in self.grid.get_children():
+            child.destroy()
+        names = [*layouts.LAYOUTS, *(["own"] if self.desktop.own() else [])]
+        focus = None
+        columns = 3 if len(names) > 4 else 2        # two rows fit on a small screen
+        for i, name in enumerate(names):
+            button = self.card(name, name == current, changed)
+            self.grid.attach(button, i % columns, i // columns, 1, 1)
+            if name == current:
+                focus = button
+        self.grid.show_all()
+        if focus:
+            focus.grab_focus()
+
+    def card(self, name, in_use, changed):
+        if name == "own":
+            saved = GLib.Date.new_dmy(*(int(n) for n in reversed(self.desktop.own().split("-"))))
+            day = f"{saved.get_day()} {GLib.DateTime.new_local(2000, saved.get_month(), 1, 0, 0, 0).format('%B')}"
+            title, text = _("Your own"), _("The panels as you had them on {day}").format(day=day)
+        else:
+            title, text = NAMES[name]
+        button = Gtk.Button()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, border_width=8)
+        button.add(box)
+        box.add(Picture(drawing(name, self.desktop)))
+        line = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER, margin_top=4)
+        if in_use:
+            line.add(Gtk.Image(icon_name="object-select-symbolic"))
+            button.get_style_context().add_class("suggested-action")
+        label = Gtk.Label(label=f"<b>{GLib.markup_escape_text(title)}</b>", use_markup=True)
+        line.add(label)
+        box.add(line)
+        if in_use and changed and name != "own":
+            text = _("In use, with your changes. Click to put it back to how it comes.")
+        box.add(Gtk.Label(label=text, wrap=True, justify=Gtk.Justification.CENTER, width_chars=34, max_width_chars=34,
+                          lines=2))
+        button.get_accessible().set_name(title + (", " + _("in use") if in_use else ""))
+        if not in_use or changed:
+            button.connect("clicked", lambda _b: self.change(
+                lambda: self.desktop.switch(name), _("The layout is now: {name}").format(name=title)))
+        return button
+
+    def change(self, what, message):
+        if self.changing:
+            return
+        self.changing = True
+        try:
+            what()
+        except (OSError, ValueError, GLib.Error) as e:
+            message = _("That didn't work: {error}").format(error=e)
+        self.message.set_text(message)
+        self.bar.show()
+        self.show_layouts()
+        # Cinnamon is still putting the panels in place
+        GLib.timeout_add(1500, self.changed)
+
+    def changed(self):
+        self.changing = False
+        return False
+
+    def launch(self, command):
+        try:
+            Gio.Subprocess.new(command, Gio.SubprocessFlags.NONE)
+        except GLib.Error as e:
+            self.message.set_text(e.message)
+            self.bar.show()
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID)
+
+    def do_activate(self):
+        window = self.get_active_window()
+        if window is None:
+            try:
+                window = Window(self, layouts.Desktop(Store(), STATE))
+            except RuntimeError as e:
+                dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE, text=str(e))
+                dialog.run()
+                return
+            window.show_all()
+        window.present()
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        GLib.set_prgname(APP_ID)
+        return App().run([])
+    if args == ["list"]:
+        print("\n".join(layouts.LAYOUTS))
+        return 0
+    if args[0] not in ("status", "set", "undo") or len(args) != (2 if args[0] == "set" else 1):
+        print(__doc__)
+        return 0 if args[0] in ("-h", "--help") else 2
+    try:
+        desktop = layouts.Desktop(Store(), STATE)
+        if args[0] == "status":
+            name, changed = desktop.current()
+            print(name + (" (changed)" if changed and name != "own" else ""))
+        elif args[0] == "undo":
+            desktop.undo()
+        else:
+            desktop.switch(args[1])
+    except ValueError:
+        sys.exit(_("There's nothing to undo.") if args[0] == "undo" else
+                 _("There's no such layout: {name}. See: indomitusos-layouts list").format(name=args[1]))
+    except (OSError, RuntimeError, GLib.Error) as e:
+        sys.exit(str(e))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

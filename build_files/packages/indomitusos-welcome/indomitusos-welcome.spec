@@ -2,7 +2,7 @@
 # this folder (no download), so it builds from the files next to this spec.
 
 Name:           indomitusos-welcome
-Version:        1.6.6
+Version:        1.7.0
 Release:        1.indomitusos%{?dist}
 Summary:        First steps, apps and help for IndomitusOS
 License:        GPL-3.0-or-later
@@ -31,6 +31,7 @@ Requires:       indomitusos-hardening
 Requires:       indomitusos-boxes >= 1.8.0
 Requires:       indomitusos-guardroom >= 1.1.0
 Requires:       indomitus-classic-theme
+Requires:       indomitusos-layouts
 
 %description
 The IndomitusOS welcome window: checks updates, the firewall, Secure Boot,
@@ -66,6 +67,9 @@ desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-welco
 %{_datadir}/icons/hicolor/128x128/apps/indomitusos-welcome.png
 
 %changelog
+* Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.7.0-1.indomitusos
+- First steps opens Desktop Layout, to arrange the panels another way
+
 * Mon Dec 28 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.6-1.indomitusos
 - Switching the Classic look doesn't hold up the window
 - Says when it isn't known whether a downloaded update has an urgent fix

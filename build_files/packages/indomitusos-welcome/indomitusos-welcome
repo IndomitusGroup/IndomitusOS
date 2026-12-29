@@ -628,6 +628,10 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         self.sync_row.button.set_sensitive(False)
         lb.add(self.sync_row)
 
+        lb.add(Row("com.indomitusgroup.Layouts", _("Desktop layout"),
+                   _("Prefer a taskbar, or the dock at the side? Choose how the panels are arranged."),
+                   _("Open"), lambda _r: self.launch(["indomitusos-layouts"])))
+
         on = classic_on()
         self.classic_row = Row("preferences-desktop-theme-symbolic", _("Classic look"), self.classic_text(on))
         self.classic_switch = Gtk.Switch(active=on, valign=Gtk.Align.CENTER)

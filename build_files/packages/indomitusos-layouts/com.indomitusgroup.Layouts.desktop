@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Desktop Layout
+Comment=Choose how the panels and the dock are arranged
+Exec=indomitusos-layouts
+Icon=com.indomitusgroup.Layouts
+Terminal=false
+Categories=Settings;DesktopSettings;GTK;
+Keywords=layout;panel;panels;taskbar;dock;windows;ubuntu;mint;gnome;mate;interface;desktop;appearance;
+StartupNotify=true
+OnlyShowIn=X-Cinnamon;
