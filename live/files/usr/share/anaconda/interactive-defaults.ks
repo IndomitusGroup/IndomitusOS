@@ -66,5 +66,8 @@ grep -qrF "vconsole.keymap=$KEYMAP" /mnt/sysimage/boot/loader/entries/
 %post --nochroot --interpreter=/bin/bash --log=/tmp/indomitusos-labels.log
 set -euxo pipefail
 contexts=/mnt/sysroot/etc/selinux/targeted/contexts/files/file_contexts
-setfiles -v -r /mnt/sysroot "$contexts" /mnt/sysroot/etc /mnt/sysroot/var/home /mnt/sysroot/var/roothome
+# The installer puts its logs in this folder after this. They get their label
+# from it, and so does what the first start writes to /var/log.
+mkdir -p /mnt/sysroot/var/log/anaconda
+setfiles -v -r /mnt/sysroot "$contexts" /mnt/sysroot/etc /mnt/sysroot/var/log /mnt/sysroot/var/home /mnt/sysroot/var/roothome
 %end
