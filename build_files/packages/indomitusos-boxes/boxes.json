@@ -61,7 +61,7 @@
             "images": ["quay.io/toolbx-images/debian-toolbox:13", "docker.io/library/debian:13"],
             "packages": [
                 "build-essential", "pkg-config", "git", "curl", "wget", "file", "gdb", "cmake", "meson", "gettext",
-                "desktop-file-utils", "xz-utils", "ca-certificates", "rustup", "python3-venv", "python3-pip", "libssl-dev",
+                "desktop-file-utils", "xz-utils", "xdg-utils", "ca-certificates", "rustup", "python3-venv", "python3-pip", "libssl-dev",
                 "libsqlite3-dev", "libgtk-3-dev", "libwebkit2gtk-4.1-dev", "libayatana-appindicator3-dev",
                 "librsvg2-dev", "libxdo-dev", "libgtk-4-dev", "libgtksourceview-5-dev", "libvte-2.91-gtk4-dev", "rpm"
             ],
@@ -69,7 +69,7 @@
                          "make", "cmake", "meson", "ninja", "gdb", "pkg-config"],
             "extra": "install-node.sh",
             "extra_title": "Node.js",
-            "setup": "rustup show active-toolchain >/dev/null 2>&1 || rustup default stable"
+            "setup": "rustc --version >/dev/null 2>&1 || rustup default stable"
         }
     }
 }

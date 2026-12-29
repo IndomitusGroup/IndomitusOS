@@ -1499,6 +1499,8 @@ def _update(box, log):
         code = manage(box, kind, "upgrade", "--refresh", "-y", log=log)
     if code != 0 or run_extra(box, log) != 0:
         return False
+    if recipes()[box].get("setup") and stream(enter(box, "sh", "-c", recipes()[box]["setup"]), log) != 0:
+        log("The box is up to date, but its setup couldn't be finished.")
     say_progress(log, 1, "install", can_cancel=False)
     add_graphics(box, log)
     refresh_apps(box, kind, log)

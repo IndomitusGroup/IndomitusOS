@@ -114,6 +114,9 @@ INDOMITUSOS_BOXES_SOURCE=%{_sourcedir} python3 -B %{SOURCE21}
 %changelog
 * Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.9.1-1.indomitusos
 - Notes the boxes' titles with their updates, for the update icon
+- The Development tools box really picks a version of Rust when it's set up. A
+  box made before gets one with its next update
+- It also has xdg-utils, which packaging a Tauri app as an AppImage can need
 
 * Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.9.0-1.indomitusos
 - "sudo dnf install NAME", as most guides have it, works in the Fedora box too,
