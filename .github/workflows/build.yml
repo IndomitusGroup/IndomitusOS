@@ -29,7 +29,9 @@ env:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
-  cancel-in-progress: true
+  # A push replaces an older build that's still going on. The daily build doesn't:
+  # it waits, because what's running may be a change that was just pushed.
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
   build_push:

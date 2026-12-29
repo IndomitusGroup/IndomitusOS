@@ -132,6 +132,15 @@ If `with-fingerprint` isn't listed, run `sudo authselect enable-feature with-fin
 
 To see what the driver is doing, including a firmware update: `journalctl -b -u fprintd`. If the reader isn't found or enrolling fails, check whether SELinux blocked something: `sudo journalctl -b -o cat | grep -E 'avc: +denied.*fprintd'`.
 
+### Nextcloud's sync folders
+
+The Nextcloud client puts every folder it syncs into the sidebar of open and
+save dialogs. New accounts hide them with
+`~/.local/share/cloud-providers/hide-nextcloud.ini` (from `/etc/skel`). Delete
+that file, then log out and back in, to show them again. It has no effect on
+syncing, or on the bookmarks Nextcloud adds to Nemo when a sync folder is set
+up; those can be removed in Nemo.
+
 ### Building locally
 
 Requires `podman` and `just`:
@@ -193,7 +202,7 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | python3-recurring-ical-events | 3.10.3 | Needed by python3-caldav; not in Fedora 45 |
 | python3-x-wr-timezone | 3.0.0 | Needed by python3-recurring-ical-events; not in Fedora 45 |
 | indomitusos-welcome | 1.6.6 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
-| hardened_malloc | git d84693b | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
+| hardened_malloc | git caa826e | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
 | indomitusos-hardening | 1.2.0 | IndomitusOS security settings and the `indomitusos-security` command |
 | indomitusos-updates | 1.4.0 | Update checks, the update icon, notifications and optional automatic downloads |
 | indomitusos-boxes | 1.8.0 | App boxes and the App Boxes app |

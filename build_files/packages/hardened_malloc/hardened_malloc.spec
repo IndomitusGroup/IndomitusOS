@@ -12,12 +12,12 @@
 #
 # upstream-check: branch
 
-%global commit d84693b1e0cf48f1308d672da9824205a967d97b
+%global commit caa826e2fa07c731d599dc47ed1814b5c08cdd97
 
 Name:           hardened_malloc
 # Upstream has no version numbers; this is the commit's date and hash.
-Version:        0^20261203gitd84693b
-Release:        2.indomitusos%{?dist}
+Version:        0^20261219gitcaa826e
+Release:        1.indomitusos%{?dist}
 Summary:        Hardened memory allocator from GrapheneOS
 License:        MIT
 URL:            https://github.com/GrapheneOS/hardened_malloc
@@ -64,6 +64,9 @@ done
 %config(noreplace) %{_sysconfdir}/ld.so.preload
 
 %changelog
+* Mon Dec 28 2026 IndomitusOS <hello@indomitusgroup.com> - 0^20261219gitcaa826e-1.indomitusos
+- Newest commit. It only adds a link for developers; the allocator is the same
+
 * Mon Dec 21 2026 IndomitusOS <hello@indomitusgroup.com> - 0^20261203gitd84693b-2.indomitusos
 - Off by default: LightDM didn't start with it loaded
 

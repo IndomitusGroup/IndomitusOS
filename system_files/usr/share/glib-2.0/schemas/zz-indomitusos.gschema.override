@@ -85,3 +85,6 @@ symbolic-status-icons=true
 # shows the address as text. Ctrl+L still switches to it.
 [org.nemo.preferences]
 show-location-entry=false
+# Previews for files up to 10 MB (Nemo's own limit is 1 MB, less than most
+# phone photos). Must be one of the sizes in Nemo's Preferences > Preview.
+thumbnail-limit=uint64 10485760
