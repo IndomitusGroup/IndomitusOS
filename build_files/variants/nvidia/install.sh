@@ -82,6 +82,9 @@ CONF
 # fix in the newest one isn't in here, and people mustn't be told that it is.
 python3 /ctx/scripts/security-notices.py /ctx/security-notices.json /usr/share/indomitusos/security-notices.json
 
+# And what's in it, on top of what the image it's made from had
+python3 -B /usr/share/indomitusos-updates/changes.py --describe /ctx /usr/share/indomitusos/contents.json
+
 jq -n --arg driver "${DRIVER}" --arg kernel "${KERNEL}" --arg newest "${NEWEST}" \
     '{driver: $driver, kernel: $kernel, newest_kernel: $newest}' > /usr/share/indomitusos/nvidia-edition.json
 sed -i 's|^VARIANT=.*|VARIANT="IndomitusOS with the Nvidia driver (experimental)"|' /usr/lib/os-release

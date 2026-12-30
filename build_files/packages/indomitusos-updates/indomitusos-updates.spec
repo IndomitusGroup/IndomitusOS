@@ -3,7 +3,7 @@
 # IndomitusOS. Every file lives next to this spec.
 
 Name:           indomitusos-updates
-Version:        1.5.1
+Version:        1.6.0
 Release:        1.indomitusos%{?dist}
 Summary:        IndomitusOS update icon, notifications and optional automatic downloads
 License:        GPL-3.0-or-later
@@ -30,6 +30,7 @@ Source18:       indomitusos-update-notifier.path
 Source19:       50-indomitusos-updates.rules
 Source20:       tmpfiles.conf
 Source21:       test_updates.py
+Source22:       changes.py
 BuildArch:      noarch
 
 BuildRequires:  desktop-file-utils
@@ -80,6 +81,7 @@ install -Dm0644 %{SOURCE17} %{buildroot}%{_unitdir}/indomitusos-update-refresh.s
 install -Dm0644 %{SOURCE18} %{buildroot}%{_userunitdir}/indomitusos-update-notifier.path
 install -Dm0644 %{SOURCE19} %{buildroot}%{_datadir}/polkit-1/rules.d/50-indomitusos-updates.rules
 install -Dm0644 %{SOURCE20} %{buildroot}%{_tmpfilesdir}/indomitusos-updates.conf
+install -Dm0644 %{SOURCE22} %{buildroot}%{_datadir}/indomitusos-updates/changes.py
 
 %check
 desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/indomitusos-update-icon.desktop
@@ -105,8 +107,13 @@ python3 -B %{SOURCE21}
 %{_userunitdir}/indomitusos-update-notifier.path
 %{_datadir}/polkit-1/rules.d/50-indomitusos-updates.rules
 %{_tmpfilesdir}/indomitusos-updates.conf
+%{_datadir}/indomitusos-updates/
 
 %changelog
+* Wed Dec 30 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.0-1.indomitusos
+- Finds out what's new in a system update before it's downloaded, for Armory to
+  show, and remembers it after the restart
+
 * Wed Dec 30 2026 IndomitusOS <hello@indomitusgroup.com> - 1.5.1-1.indomitusos
 - Notifications about a system update open Armory's Updates page instead of Welcome
 

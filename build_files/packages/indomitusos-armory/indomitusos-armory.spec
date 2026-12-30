@@ -3,7 +3,7 @@
 # Containerfile makes it with build-catalog.py in every image build.
 
 Name:           indomitusos-armory
-Version:        0.7.0
+Version:        0.8.0
 Release:        1.indomitusos%{?dist}
 Summary:        Find and install apps from Flathub, Fedora, Debian and Ubuntu
 License:        GPL-3.0-or-later
@@ -25,7 +25,7 @@ Requires:       flatpak
 Requires:       flatpak-libs >= 1.14
 Requires:       gtk3
 Requires:       indomitusos-boxes >= 1.8.0
-Requires:       indomitusos-updates >= 1.5.0
+Requires:       indomitusos-updates >= 1.6.0
 Requires:       python3
 Requires:       python3-gobject
 Requires:       hicolor-icon-theme
@@ -63,6 +63,11 @@ INDOMITUSOS_ARMORY_SOURCE=%{buildroot}%{_datadir}/indomitusos-armory python3 -B 
 %{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Armory.svg
 
 %changelog
+* Wed Dec 30 2026 IndomitusOS <hello@indomitusgroup.com> - 0.8.0-1.indomitusos
+- The Updates page says what's new in a system update before it's downloaded:
+  our own changes, security fixes, and each part with its old and new version.
+  After the restart, it still shows what the update changed
+
 * Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 0.7.0-1.indomitusos
 - The system update is on the Updates page too, with its download and restart
 - If the update icon's list differs from what Armory finds, it's made again

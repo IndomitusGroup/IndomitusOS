@@ -724,7 +724,14 @@ fi
 python3 /ctx/scripts/security-notices.py /ctx/security-notices.json \
     /usr/share/indomitusos/security-notices.json
 
-# The files the computer starts from. After everything that installs packages.
+# What's in this image, for computers that compare it with what they run and for
+# telling whether there's anything new at all. "just rechunk" copies this into a
+# label, too. Comes after everything that installs packages.
+python3 -B /usr/share/indomitusos-updates/changes.py --describe /ctx /usr/share/indomitusos/contents.json
+[[ "$(jq '.packages | length' /usr/share/indomitusos/contents.json)" -gt 500 ]]
+echo "Packages with a security fix: $(jq '[.packages[] | select(.[2] != "")] | length' /usr/share/indomitusos/contents.json)"
+
+# The files the computer starts from.
 /ctx/scripts/boot-files.sh
 
 dnf5 clean all

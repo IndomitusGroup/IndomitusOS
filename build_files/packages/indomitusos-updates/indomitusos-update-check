@@ -38,13 +38,17 @@ What it finds goes to /run/indomitusos/updates.json:
   image     where system updates come from
   update_built
             when that version was built, if known
+  changes   what's new in that version, compared with the one that runs. Or, if
+            there's no update, what was new in the last one. Either way with
+            from and to, the two versions. {} if that isn't known. See
+            changes.py
   flatpak_updates, flatpak_checked
             how many (null: never found out), and when that last worked
   flatpak_apps
             which: [{ref, id, name, app, commit}]. app is false for the parts
             that apps share, and commit is the one installed now
 
-The newest known version and what each version fixes are also kept in
+The newest known version, what each version fixes and what's new are also kept in
 /var/lib/indomitusos, so an urgent update isn't forgotten after a restart
 without a connection.
 """
@@ -58,11 +62,16 @@ import sys
 import tempfile
 import time
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.environ.get("INDOMITUSOS_UPDATES_DATA", "/usr/share/indomitusos-updates"))
+import changes  # noqa: E402
+
 CONF = os.environ.get("INDOMITUSOS_UPDATES_CONF", "/etc/indomitusos/updates.conf")
 OUT = os.environ.get("INDOMITUSOS_UPDATES_STATUS", "/run/indomitusos/updates.json")
 RUN = os.environ.get("INDOMITUSOS_RUN", "/run")
 KEPT = os.environ.get("INDOMITUSOS_UPDATES_KEPT", "/var/lib/indomitusos/updates-seen.json")
 OWN_NOTICES = os.environ.get("INDOMITUSOS_NOTICES", "/usr/share/indomitusos/security-notices.json")
+OWN_CONTENTS = os.environ.get("INDOMITUSOS_CONTENTS", "/usr/share/indomitusos/contents.json")
 LABEL = "com.indomitusgroup.security-notices"
 BLOCKED = ("blocked", "unblocking")
 DUE = 5.75 * 3600       # a little under six hours, since the timer isn't exact
@@ -152,6 +161,7 @@ class System:
         image = ((host.get("spec") or {}).get("image") or {}).get("image") or ""
         self.image = image
         self.repo = re.sub(r"(@sha256:\w+|:[\w.-]+)$", "", image)
+        self.labels_of = {}
 
     def digest(self, slot):
         entry = self.status.get(slot) or {}
@@ -174,27 +184,47 @@ class System:
             return "blocked"
         return "unblocking" if booted.get("incompatible") else ""
 
-    def notices(self, digest, ask=True):
-        """The fixes an image says it has, or None if that can't be read now.
-        The digest comes from bootc, which checked the image's signature, and
+    def labels(self, digest, ask=True):
+        """An image's labels, or None if they can't be read now. The digest comes from bootc, which checked the image's signature, and
         everything read here has to match it. ask: also from the server."""
         for slot in ("booted", "staged"):
             entry = self.status.get(slot) or {}
             for image in (entry.get("cachedUpdate"), entry.get("image")):
                 # Newer versions of bootc have the labels in the status itself.
                 if image and image.get("imageDigest") == digest and "labels" in image:
-                    return read_notices(image["labels"].get(LABEL))
+                    return image["labels"] or {}
+        if digest in self.labels_of:
+            return self.labels_of[digest]
         if not (ask and self.repo and digest):
             return None
         code, out, err = run("skopeo", "inspect", "--config", f"docker://{self.repo}@{digest}", timeout=120)
         if code != 0:
-            log(f"Couldn't read the update's security notices: {err.strip()}")
+            log(f"Couldn't read what the update says about itself: {err.strip()}")
             return None
         try:
             config = json.loads(out).get("config") or {}
         except ValueError:
             return None
-        return read_notices((config.get("Labels") or {}).get(LABEL))
+        self.labels_of[digest] = config.get("Labels") or {}
+        return self.labels_of[digest]
+
+    def notices(self, digest, ask=True):
+        """The fixes an image says it has, or None if that can't be read now."""
+        labels = self.labels(digest, ask)
+        return None if labels is None else read_notices(labels.get(LABEL))
+
+    def changes(self, booted, digest, ask=True):
+        """What's new in an image. {} if that can't be found out, now or ever."""
+        labels = self.labels(digest, ask)
+        if not (booted and labels and labels.get(changes.LABEL)):
+            return {}
+        own = changes.unpack(read_file(OWN_CONTENTS))
+        try:
+            found = changes.compare(own or changes.installed(), changes.unpack(labels[changes.LABEL]))
+        except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError) as e:
+            log(f"Couldn't compare the update with this system: {type(e).__name__}: {e}")
+            return {}
+        return {"from": booted, "to": digest, **found} if found else {}
 
 
 def conf_auto():
@@ -221,19 +251,20 @@ def previous():
 
 
 def kept():
-    """{"newest": digest, "notices": {digest: {id: why}}} from before"""
+    """{"newest": digest, "notices": {digest: {id: why}}, "changes": {...}} from before"""
     try:
         with open(KEPT, encoding="utf-8") as f:
             found = json.load(f)
         notices = {d: read_notices(json.dumps([{"id": k, "why": v} for k, v in n.items()]))
                    for d, n in (found.get("notices") or {}).items()}
-        return {"newest": found.get("newest") or "", "notices": notices}
+        what = found.get("changes")
+        return {"newest": found.get("newest") or "", "notices": notices, "changes": what if isinstance(what, dict) else {}}
     except (OSError, ValueError, AttributeError, TypeError):
-        return {"newest": "", "notices": {}}
+        return {"newest": "", "notices": {}, "changes": {}}
 
 
-def keep(before, newest, notices, *digests):
-    now = {"newest": newest, "notices": {d: notices[d] for d in digests if notices.get(d) is not None}}
+def keep(before, newest, notices, what, *digests):
+    now = {"newest": newest, "notices": {d: notices[d] for d in digests if notices.get(d) is not None}, "changes": what}
     if now == before:
         return
     try:
@@ -245,7 +276,7 @@ def keep(before, newest, notices, *digests):
         log(f"Couldn't keep what was found: {e}")
 
 
-SYSTEM = ("system", "update", "update_built", "booted", "staged", "newest", "image", "urgent", "urgent_fix")      # what assess finds
+SYSTEM = ("system", "update", "update_built", "changes", "booted", "staged", "newest", "image", "urgent", "urgent_fix")      # what assess finds
 
 
 def assess(system, newest, seen, last, ask):
@@ -254,11 +285,11 @@ def assess(system, newest, seen, last, ask):
     booted, staged = system.digest("booted"), system.digest("staged")
     if not system.known:
         # bootc has a problem. What was known before still is, but nothing new.
-        return {"system": "unknown", "update": "", "booted": "", "staged": "", "newest": newest, "image": "",
+        return {"system": "unknown", "update": "", "changes": {}, "booted": "", "staged": "", "newest": newest, "image": "",
                 "urgent": [], "urgent_fix": "", **{k: last[k] for k in SYSTEM if k in last}, "recheck": True}
     if system.blocked():
         # Nothing else can be found out, or done, until that's over.
-        return {"system": system.blocked(), "update": "", "booted": booted, "staged": staged, "newest": newest,
+        return {"system": system.blocked(), "update": "", "changes": {}, "booted": booted, "staged": staged, "newest": newest,
                 "image": system.image or last.get("image") or "", "recheck": False, "urgent": [], "urgent_fix": ""}
     newest = newest if newest != booted else ""
     notices, own = dict(seen["notices"]), own_notices()
@@ -284,8 +315,15 @@ def assess(system, newest, seen, last, ask):
     else:
         state, digest, urgent, how = "none", "", {}, ""
     recheck = any(notices.get(d) is None for d in {staged, newest} - {""})
-    keep(seen, newest, notices, booted, staged, newest)
-    return {"system": state, "update": digest, "update_built": system.built(digest), "booted": booted, "staged": staged, "newest": newest or staged or booted,
+    # Without an update, what the last one brought. That was found out when it was
+    # still to come.
+    what = seen["changes"]
+    if digest and (what.get("from"), what.get("to")) != (booted, digest):
+        what = system.changes(booted, digest, ask)
+    elif not digest and what.get("to") != booted:
+        what = {}
+    keep(seen, newest, notices, what, booted, staged, newest)
+    return {"system": state, "update": digest, "update_built": system.built(digest), "changes": what, "booted": booted, "staged": staged, "newest": newest or staged or booted,
             "image": system.image or last.get("image") or "", "recheck": recheck,
             "urgent": [{"id": k, "why": v} for k, v in urgent.items()], "urgent_fix": how if urgent else ""}
 
@@ -398,7 +436,7 @@ def refresh():
         save(result)
 
 
-def changes():
+def touched():
     """Tells apart whether anything was installed between two calls."""
     found = []
     for path in CHANGES:
@@ -461,9 +499,9 @@ def main():
         for _try in range(10):
             time.sleep(float(os.environ.get("INDOMITUSOS_SETTLE", "2")))
             with alone():
-                before = changes()
+                before = touched()
                 refresh()
-            if changes() == before:
+            if touched() == before:
                 break
         return 0
     with alone():

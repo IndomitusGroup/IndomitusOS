@@ -23,9 +23,11 @@ import urllib.request
 
 sys.dont_write_bytecode = True
 sys.path[:0] = [os.environ.get("INDOMITUSOS_ARMORY_DATA", "/usr/share/indomitusos-armory"),
-                os.environ.get("INDOMITUSOS_BOXES_DATA", "/usr/share/indomitusos-boxes")]
+                os.environ.get("INDOMITUSOS_BOXES_DATA", "/usr/share/indomitusos-boxes"),
+                os.environ.get("INDOMITUSOS_UPDATES_DATA", "/usr/share/indomitusos-updates")]
 import boxes  # noqa: E402
 import catalog  # noqa: E402
+import changes  # noqa: E402
 import flatpaks  # noqa: E402
 
 gettext.textdomain("indomitusos-armory")
@@ -43,6 +45,8 @@ SHOT_HEIGHT = 230
 CHECK_AGAIN = 3600  # seconds before boxes are checked for updates again
 LISTS_LAST = 4 * 3600   # seconds before opening Armory gets Flatpak's app lists again
 SYSTEM_STATUS = os.environ.get("INDOMITUSOS_UPDATES_STATUS", "/run/indomitusos/updates.json")
+# Where Fedora says what an update of a package fixes
+FEDORA_NOTES = "https://bodhi.fedoraproject.org/updates/?packages="
 REPOSITORIES = {"fedora": "Fedora", "debian": "Debian", "ubuntu": "Ubuntu"}
 
 
@@ -296,6 +300,26 @@ def system_update(status, downloading=False, failed=""):
     if state == "none":
         return _("The system is up to date."), ""
     return _("Couldn't look for a system update."), ""
+
+
+def system_news(status):
+    """What's new in the system update or, without one, in the version that runs:
+    (what changed, a line about it, the words of the link to the rest). See
+    changes.py"""
+    found = status.get("changes")
+    if not isinstance(found, dict) or not found.get("to"):
+        return {}, "", ""
+    if status.get("system") in ("available", "staged"):
+        return found, changes.summary(found), _("See what's new")
+    # What the last update brought is still true if the check failed today.
+    return found, "", _("See what the last update changed")
+
+
+def about_packages(names):
+    """{package: (what it is, whether it's from Fedora)}, of those that are here"""
+    code, said = boxes.capture(["rpm", "-q", "--qf", "%{NAME}\t%{VENDOR}\t%{SUMMARY}\n", *names], timeout=30)[:2]
+    lines = (line.split("\t", 2) for line in said.splitlines())
+    return {line[0]: (line[2], line[1] == "Fedora Project") for line in lines if len(line) == 3}
 
 
 # ---------------------------------------------------------------------------
@@ -1089,6 +1113,9 @@ class Window(Gtk.ApplicationWindow):
         words.pack_start(name, False, False, 0)
         detail = label(dim=True)
         words.pack_start(detail, False, False, 0)
+        news = label(no_show_all=True)
+        news.connect("activate-link", self.show_news)
+        words.pack_start(news, False, False, 0)
         bar = Gtk.ProgressBar(no_show_all=True)
         words.pack_start(bar, False, False, 0)
         line.pack_start(words, True, True, 0)
@@ -1097,7 +1124,7 @@ class Window(Gtk.ApplicationWindow):
         line.pack_end(button, False, False, 0)
         row.add(line)
         rows.add(row)
-        self.system_row = (detail, bar, button)
+        self.system_row = (detail, bar, button, news)
         # A download that was started from the icon, or before Armory was closed
         self.in_background(lambda: subprocess.run(
             ["systemctl", "is-active", "indomitusos-update-download.service"], check=False, capture_output=True, text=True,
@@ -1109,13 +1136,107 @@ class Window(Gtk.ApplicationWindow):
         self.count_updates()
         if not self.system_row:
             return
-        detail, bar, button = self.system_row
-        text, does = system_update(system_status(), self.downloading, self.download_failed)
+        detail, bar, button, news = self.system_row
+        status = system_status()
+        text, does = system_update(status, self.downloading, self.download_failed)
         detail.set_text(text)
+        _all, summary, more = system_news(status)
+        news.set_markup(f'{GLib.markup_escape_text(summary)} <a href="news">{GLib.markup_escape_text(more)}</a>'.strip())
+        news.set_visible(bool(more))
         bar.set_visible(self.downloading)
         button.does = does
         button.set_label({"download": _("Download"), "restart": _("Restart…"), "guardroom": _("Open Guardroom")}.get(does, ""))
         button.set_visible(bool(does))
+
+    def show_news(self, _label, _uri):
+        """Everything that's new in the system update, or was in the last one"""
+        status = system_status()
+        found = system_news(status)[0]
+        names = [p["package"] for p in found.get("packages") or []] + (found.get("added") or [])
+        if found:
+            self.in_background(lambda: about_packages(names) if names else {},
+                               lambda about: self.news_dialog(status, found, about or {}))
+        return True
+
+    def news_dialog(self, status, found, about):
+        waiting = status.get("system") in ("available", "staged")
+        dialog = Gtk.Dialog(title=_("What's new in IndomitusOS") if waiting else _("What the last update changed"),
+                            transient_for=self, modal=True)
+        dialog.set_default_size(660, 620)
+        dialog.add_button(_("Close"), Gtk.ResponseType.CLOSE)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=18)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+        scroll.add(page)
+        dialog.get_content_area().add(scroll)
+
+        def section(title, detail=""):
+            head = label(margin_top=10 if page.get_children() else 0)
+            head.set_markup(f'<span size="large" weight="bold">{GLib.markup_escape_text(title)}</span>')
+            page.pack_start(head, False, False, 0)
+            if detail:
+                page.pack_start(label(detail, dim=True), False, False, 0)
+
+        def table(rows):
+            """(name, what it is, where to read more, what happened)"""
+            grid = Gtk.Grid(column_spacing=18, row_spacing=10)
+            for number, (name, what, link, change) in enumerate(rows):
+                words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.START)
+                title, safe = label(), GLib.markup_escape_text(name)
+                title.set_markup(f'<a href="{GLib.markup_escape_text(link)}">{safe}</a>' if link else safe)
+                words.pack_start(title, False, False, 0)
+                if what:
+                    words.pack_start(label(what, dim=True), False, False, 0)
+                grid.attach(words, 0, number, 1, 1)
+                if change:
+                    grid.attach(label(change, valign=Gtk.Align.START, max_width_chars=30, width_chars=22), 1, number, 1, 1)
+            page.pack_start(grid, False, False, 0)
+
+        def packages(wanted):
+            rows = []
+            for p in wanted:
+                what, fedora = about.get(p["package"], ("", False))
+                link = FEDORA_NOTES + urllib.parse.quote(p["source"]) if fedora else ""
+                rows.append((p["name"], "" if p["known"] else what, link, changes.arrow(p)))
+            table(rows)
+
+        if found.get("notes"):
+            section("IndomitusOS")
+            for note in found["notes"]:
+                title = label()
+                title.set_markup(f"<b>{GLib.markup_escape_text(note['name'])}</b> {GLib.markup_escape_text(changes.short(note['version']))}")
+                page.pack_start(title, False, False, 0)
+                for line in note["lines"]:
+                    point = Gtk.Box(spacing=8, margin_start=6)
+                    point.pack_start(label("•", wrap=False, valign=Gtk.Align.START), False, False, 0)
+                    point.pack_start(label(line), True, True, 0)
+                    page.pack_start(point, False, False, 0)
+        parts = found.get("packages") or []
+        urgent = [p for p in parts if p["security"]]
+        known = [p for p in parts if p["known"] and not p["security"]]
+        others = [p for p in parts if not p["known"] and not p["security"]]
+        if urgent:
+            section(_("Security fixes"), _("Fedora says that these updates fix security problems."))
+            packages(urgent)
+        if known:
+            section(_("Main parts of the system"))
+            packages(known)
+        if others:
+            section(_("Other parts") if urgent or known else _("Parts of the system"))
+            packages(others)
+        if found.get("added"):
+            section(_("Added"))
+            table([(name, about.get(name, ("",))[0], "", "") for name in found["added"]])
+        if found.get("removed"):
+            section(_("Removed"))
+            table([(name, "", "", "") for name in found["removed"]])
+        if not page.get_children():
+            page.pack_start(label(_("Only small changes in how the system is put together.")), False, False, 0)
+        if any(about.get(p["package"], ("", False))[1] for p in parts):
+            page.pack_start(label(_("The links open Fedora's own notes on what an update fixes."), dim=True, margin_top=10), False, False, 0)
+        dialog.connect("response", lambda d, _answer: d.destroy())
+        # Not the first link, which would scroll down to it.
+        dialog.set_focus(dialog.get_widget_for_response(Gtk.ResponseType.CLOSE))
+        dialog.show_all()
 
     def on_system_button(self, button):
         if button.does == "download":

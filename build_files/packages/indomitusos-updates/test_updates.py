@@ -13,6 +13,10 @@ import unittest
 
 sys.dont_write_bytecode = True
 HERE = os.environ.get("INDOMITUSOS_UPDATES_SOURCE", os.path.dirname(os.path.abspath(__file__)))
+os.environ["INDOMITUSOS_UPDATES_DATA"] = HERE
+sys.path.insert(0, HERE)
+import changes  # noqa: E402
+
 A, B, C, D = ("sha256:" + x * 64 for x in "abcd")
 DAY = 86400
 
@@ -36,6 +40,8 @@ class Checker(unittest.TestCase):
         checker.OUT = f"{self.folder}/run/updates.json"
         checker.KEPT = f"{self.folder}/kept.json"
         checker.CONF, checker.OWN_NOTICES = f"{self.folder}/conf", f"{self.folder}/notices"
+        checker.OWN_CONTENTS = f"{self.folder}/contents.json"
+        self.contents = {}                               # what each version says is in it
         checker.CHANGES = [f"{self.folder}/deploy"]
         self.booted, self.staged, self.newest = A, None, A
         self.online, self.fixes, self.apps, self.ran, self.can_download = True, {}, 0, [], True
@@ -86,7 +92,10 @@ class Checker(unittest.TestCase):
             return 1, "", "timeout"
         if cmd[0] == "skopeo":
             label = json.dumps([{"id": k, "why": v} for k, v in self.fixes.get(cmd[3].split("@")[1], {}).items()])
-            return (0, json.dumps({"config": {"Labels": {checker.LABEL: label}}}), "") if self.online else (1, "", "offline")
+            labels = {checker.LABEL: label}
+            if cmd[3].split("@")[1] in self.contents:
+                labels[changes.LABEL] = changes.pack(self.contents[cmd[3].split("@")[1]])
+            return (0, json.dumps({"config": {"Labels": labels}}), "") if self.online else (1, "", "offline")
         return 0, "u 4\n", ""
 
     def go(self, *args):
@@ -100,6 +109,48 @@ class Checker(unittest.TestCase):
         for key, value in more.items():
             self.assertEqual(status[key], value, key)
         return status
+
+    def test_whats_new(self):
+        def contents(kernel, nemo):
+            return {"recipe": "x", "notes": [], "packages": {"kernel-core": [kernel, "kernel", ""], "nemo": [nemo, "nemo", ""]}}
+        with open(checker.OWN_CONTENTS, "w") as f:
+            json.dump(contents("7.1.4-200", "6.8.0-1"), f)
+        self.contents = {B: contents("7.1.5-200", "6.8.0-1"), C: contents("7.1.5-200", "6.8.1-1")}
+        self.expect([], 0, "none", changes={})
+        self.newest = B
+        found = self.expect([], 0, "available", B)["changes"]
+        self.assertEqual((found["from"], found["to"]), (A, B))
+        self.assertEqual([p["name"] for p in found["packages"]], ["Linux kernel"])
+        # Not asked again, and still known offline and once downloaded
+        self.ran.clear()
+        self.expect(["--download"], 0, "staged", B, changes=found)
+        self.online = False
+        self.expect([], 1, "staged", B, changes=found)
+        self.assertFalse([c for c in self.ran if c.startswith("skopeo")])
+        # Another one, compared with what still runs
+        self.online, self.newest = True, C
+        self.assertEqual(len(self.expect(["--download"], 0, "staged", C)["changes"]["packages"]), 2)
+        # After the restart: what the last update brought
+        self.booted, self.staged = C, None
+        os.unlink(checker.OUT)
+        self.assertEqual(len(self.expect([], 0, "none")["changes"]["packages"]), 2)
+        # Went back to another version
+        self.booted = self.newest = B
+        self.expect([], 0, "none", changes={})
+
+    def test_whats_new_is_broken(self):
+        """It's nice to know, but must never get in the way of an update."""
+        with open(checker.OWN_CONTENTS, "w") as f:
+            f.write('{"packages": {"a": ["1", "a", ""]}}')
+        self.newest = B
+        for odd in ("", "x", "e30=", changes.pack({"packages": {"a": 1}}), changes.pack({"packages": {"a": ["1", 2, ""]}}),
+                    changes.pack([1])):
+            self.contents = {B: odd}
+            keep, changes.pack = changes.pack, lambda text: text
+            try:
+                self.expect([], 0, "available", B, changes={})
+            finally:
+                changes.pack = keep
 
     def test_normal_life(self):
         self.expect([], 0, "none")
@@ -412,6 +463,99 @@ class Icon(unittest.TestCase):
                             (text(own=True), "IndomitusOS is up to date. Armory shows")):
             self.assertIn(words, said)
             self.assertNotIn("Everything", said)
+
+
+class Changes(unittest.TestCase):
+    def contents(self, **packages):
+        return {"recipe": "x", "notes": [], "packages": {n.replace("_", "-"): p for n, p in packages.items()}}
+
+    def test_versions(self):
+        for low, high in (("1.0-1", "1.0-2"), ("1.9-1", "1.10-1"), ("9-1", "1:1-1"), ("1.0~rc1-1", "1.0-1"), ("1.0-1", "1.0^git1-1"),
+                          ("1.0a-1", "1.0.1-1"), ("7.1.5-200.fc45", "7.1.5-201.fc45")):
+            self.assertEqual((changes.vercmp(low, high), changes.vercmp(high, low), changes.vercmp(low, low)), (-1, 1, 0), low)
+
+    def test_compare(self):
+        old = self.contents(mesa_dri_drivers=["26.3.1-1", "mesa", ""], mesa_libGL=["26.3.1-1", "mesa", ""], zlib=["1-1", "zlib", ""],
+                            openssl_libs=["1:3.5.1-1", "openssl", ""], same=["1-1", "same", ""], gone=["1-1", "gone", ""],
+                            vim=["9.1-1", "vim", ""], indomitusos_armory=["0.7.0-1", "indomitusos-armory", ""])
+        new = self.contents(mesa_dri_drivers=["26.3.2-1", "mesa", "26.2.0-1"], mesa_libGL=["26.3.2-1", "mesa", ""], zlib=["1-2", "zlib", ""],
+                            openssl_libs=["1:3.5.3-1", "openssl", "1:3.5.2-1"], same=["1-1", "same", "1-1"], more=["1-1", "more", ""],
+                            vim=["9.0-1", "vim", ""], indomitusos_armory=["0.8.0-1", "indomitusos-armory", ""])
+        new["notes"] = [{"package": "indomitusos-armory", "version": v, "lines": [v]} for v in ("0.8.0-1", "0.7.1-1", "0.7.0-1")]
+        found = changes.compare(old, new)
+        self.assertEqual([(p["name"], p["count"], p["security"]) for p in found["packages"]],
+                         [("Graphics drivers (Mesa)", 2, False), ("OpenSSL", 1, True), ("vim", 1, False), ("zlib", 1, False)])
+        self.assertEqual([n["version"] for n in found["notes"]], ["0.8.0-1", "0.7.1-1"])
+        self.assertEqual((found["added"], found["removed"]), (["more"], ["gone"]))
+        self.assertEqual(changes.arrow(found["packages"][1]), "3.5.1 → 3.5.3")
+        self.assertIn("rebuilt", changes.arrow(found["packages"][3]))
+        self.assertEqual(changes.summary(found), "Improvements to IndomitusOS itself, plus: Graphics drivers (Mesa), OpenSSL and 2 others. "
+                                                 "One of them fixes a security problem.")
+        self.assertIn("| OpenSSL | 3.5.1 → 3.5.3 | security |", changes.report(found))
+        # A package of ours that wasn't there before
+        new["packages"]["indomitusos-x"], new["notes"][:0] = ["1.1-1", "indomitusos-x", ""], [
+            {"package": "indomitusos-x", "version": v, "lines": [v]} for v in ("1.1-1", "1.0-1")]
+        found = changes.compare(old, new)
+        self.assertEqual([(n["name"], n["version"]) for n in found["notes"]],
+                         [("indomitusos-x", "1.1-1"), ("Armory", "0.8.0-1"), ("Armory", "0.7.1-1")])
+        self.assertEqual(found["added"], ["more"])
+        nothing = changes.compare(new, new)
+        self.assertFalse(any(nothing.values()))
+        self.assertEqual(changes.summary(nothing), "Small changes to the system.")
+        self.assertEqual((changes.compare({}, new), changes.summary({})), ({}, ""))
+        self.assertEqual(changes.unpack(changes.pack(new)), new)
+
+    def test_one_package(self):
+        old, new = self.contents(a=["1-1", "a", ""]), self.contents(a=["2-1", "a", "2-1"])
+        self.assertEqual(changes.summary(changes.compare(old, new)), "a. It fixes a security problem.")
+
+    def test_reading(self):
+        text = "nemo\t(none):6.8.0-1.fc45\tnemo-6.8.0-1.fc45.src.rpm\nglibc\t0:2.42-1\tglibc-2.42-1.src.rpm\n" \
+               "glibc\t0:2.42-2\tglibc-2.42-2.src.rpm\ngpg-pubkey\t(none):1-1\t(none)\nodd\t2:1-1\t(none)\n"
+        self.assertEqual(changes.read_packages(text, {"nemo": "6.8.0-1.fc45"}), {
+            "glibc": ["2.42-2", "glibc", ""], "nemo": ["6.8.0-1.fc45", "nemo", "6.8.0-1.fc45"], "odd": ["2:1-1", "odd", ""]})
+        now = int(time.time())
+        text = f"p\x1f{now}\x1fX <x@y> - 1.2-1\x1f- One thing that\n  goes on\n- Another\x1ep\x1f{now - 200 * DAY}\x1fX <x@y> - 1.1-1\x1f- Old\x1e"
+        self.assertEqual(changes.read_notes(text), [{"package": "p", "version": "1.2-1", "lines": ["One thing that goes on", "Another"]}])
+
+    def test_describe(self):
+        said = {"dnf5": '[{"nevra": "a-1-1.x86_64"}]', "-qa": "a\t(none):1-1\ta-1-1.src.rpm\n", "notes": ""}
+
+        def ask(cmd):
+            if cmd[0] == "dnf5" and not said["dnf5"]:
+                raise OSError("no")
+            return said["dnf5"] if cmd[0] == "dnf5" else said["notes" if changes.OWN + "*" in cmd else "-qa"]
+        keep, changes.ask = changes.ask, ask
+        folder = tempfile.mkdtemp()
+        out = folder + ".json"
+        try:
+            os.makedirs(f"{folder}/x")
+            with open(f"{folder}/x/y", "w") as f:
+                f.write("1")
+            changes.main(["--describe", folder, out])
+            with open(out) as f:
+                first = json.load(f)
+            self.assertEqual(first["packages"], {"a": ["1-1", "a", "1-1"]})
+            self.assertEqual(first["recipe"], changes.fingerprint(folder))
+            # One that's made from it: another recipe, and what Fedora said is kept
+            said["dnf5"] = ""
+            changes.main(["--describe", folder, out])
+            with open(out) as f:
+                second = json.load(f)
+            self.assertEqual((second["packages"], second["recipe"] == first["recipe"]), (first["packages"], False))
+            self.assertEqual(changes.describe(folder, first), second)
+            self.assertNotEqual(changes.describe(folder, {**first, "recipe": "z"})["recipe"], second["recipe"])
+        finally:
+            changes.ask = keep
+
+    def test_advisories(self):
+        keep, changes.ask = changes.ask, lambda _cmd: json.dumps(
+            [{"name": "F", "type": "security", "severity": "", "nevra": n} for n in
+             ("openssl-libs-1:3.5.1-1.fc45.x86_64", "openssl-libs-1:3.5.2-1.fc45.x86_64", "vim-data-2:9.1-1.fc45.noarch", "curl-0:8-1.x86_64")])
+        try:
+            self.assertEqual(changes.security_fixes(), {"openssl-libs": "1:3.5.2-1.fc45", "vim-data": "2:9.1-1.fc45", "curl": "8-1"})
+        finally:
+            changes.ask = keep
 
 
 if __name__ == "__main__":

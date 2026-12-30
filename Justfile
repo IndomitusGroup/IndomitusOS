@@ -164,6 +164,20 @@ rechunk $target_image=image_name $tag=default_tag:
     NOTICES="$(podman run --rm --network=none --entrypoint cat "${target_image}:${tag}" \
         /usr/share/indomitusos/security-notices.json | jq -c .)"
     LABELS=(--label "com.indomitusgroup.security-notices=${NOTICES}")
+    # What's in it, so that they can also tell what's new. A command can't have a
+    # word of more than 128 KB; without this label, there just isn't a list.
+    CONTENTS="$(mktemp)"
+    podman run --rm --network=none --entrypoint cat "${target_image}:${tag}" \
+        /usr/share/indomitusos/contents.json > "${CONTENTS}"
+    set +x
+    PACKED="$(python3 -B build_files/packages/indomitusos-updates/changes.py --pack "${CONTENTS}")"
+    rm -f "${CONTENTS}"
+    echo "Description of the image: ${#PACKED} characters"
+    if (( ${#PACKED} < 120000 )); then
+        LABELS+=(--label "com.indomitusgroup.contents=${PACKED}")
+    else
+        echo "::warning title=What's new::The list of what's in the image is too long for a label, so updates come without one"
+    fi
     # And which kernel an Nvidia edition has, for when the next one can't use a newer one.
     if EDITION="$(podman run --rm --network=none --entrypoint cat "${target_image}:${tag}" \
             /usr/share/indomitusos/nvidia-edition.json)"; then

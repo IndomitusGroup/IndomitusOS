@@ -42,7 +42,9 @@ jobs:
       packages: write
       id-token: write
     outputs:
-      digest: ${{ steps.push-image.outputs.digest }}      # empty if it wasn't published
+      # Of the published image: this one, or the one from before if there's nothing
+      # new. Empty if this isn't a build that gets published.
+      digest: ${{ steps.push-image.outputs.digest || steps.changes.outputs.digest }}
 
     steps:
       # These stage versions are pinned by https://github.com/renovatebot/renovate
@@ -88,8 +90,14 @@ jobs:
             ${IMAGE_NAME} \
             ${DEFAULT_TAG}
 
+      # Most days bring updates from Fedora. If one doesn't, a scheduled build ends here.
+      - name: What's new?
+        id: changes
+        run: .github/scripts/whats-new.sh "${IMAGE_NAME}:${DEFAULT_TAG}" "${IMAGE_REGISTRY}/${IMAGE_NAME}" "${DEFAULT_TAG}"
+
       # https://github.com/coreos/chunkah for more info
       - name: Rechunk with Chunkah
+        if: steps.changes.outputs.same != 'yes'
         id: rechunk
         run: |
           just rechunk \
@@ -97,6 +105,7 @@ jobs:
             ${DEFAULT_TAG}
 
       - name: Generate Build Tags
+        if: steps.changes.outputs.same != 'yes'
         id: gen-build-tags
         run: |
           alias_tags="$(just generate-build-tags \
@@ -108,6 +117,7 @@ jobs:
           echo "alias_tags=${alias_tags}" >> $GITHUB_OUTPUT
 
       - name: Tag Image
+        if: steps.changes.outputs.same != 'yes'
         id: tag-images
         env:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
@@ -121,7 +131,7 @@ jobs:
       # reach the login screen, the job stops here and nothing is published:
       # everyone keeps the last working version. See tests/boot/.
       - name: Boot test
-        if: ${{ !inputs.skip_boot_test }}
+        if: ${{ !inputs.skip_boot_test && steps.changes.outputs.same != 'yes' }}
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
@@ -134,7 +144,7 @@ jobs:
           python3 tests/boot/boot-test.py "${RUNNER_TEMP}/disk/disk.raw" "${RUNNER_TEMP}/boot-test"
 
       - name: Save boot test screenshots and logs
-        if: ${{ !cancelled() && !inputs.skip_boot_test }}
+        if: ${{ !cancelled() && !inputs.skip_boot_test && steps.changes.outputs.same != 'yes' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: boot-test-main
@@ -150,7 +160,7 @@ jobs:
       # They also check if the runner is on the default branch so that things like the merge queue (if you enable it), are going to work
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.changes.outputs.same != 'yes' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -158,7 +168,7 @@ jobs:
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.changes.outputs.same != 'yes' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:
           # be careful when upgrading major versions
           cosign-release: 'v3.1.5'
@@ -166,7 +176,7 @@ jobs:
       # Pushes it, signs it, checks the signature with cosign.pub, and only then
       # makes it the version that computers update to.
       - name: Sign and publish
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.changes.outputs.same != 'yes' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         id: push-image
         env:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
@@ -269,19 +279,24 @@ jobs:
             | jq -r '"### Nvidia edition\n\nDriver \(.driver), kernel \(.kernel)" + (if .kernel == .newest_kernel then "" else " (held back from \(.newest_kernel))" end) + "\n"' \
             | tee -a "${GITHUB_STEP_SUMMARY}"
 
-      - name: Rechunk with Chunkah
+      - name: What's new?
         if: steps.key.outputs.ready
+        id: changes
+        run: .github/scripts/whats-new.sh "${IMAGE_NAME}:${DEFAULT_TAG}" "${IMAGE_REGISTRY}/${IMAGE_NAME}" "${DEFAULT_TAG}"
+
+      - name: Rechunk with Chunkah
+        if: steps.key.outputs.ready && steps.changes.outputs.same != 'yes'
         run: just rechunk "${IMAGE_NAME}" "${DEFAULT_TAG}"
 
       - name: Tag Image
-        if: steps.key.outputs.ready
+        if: steps.key.outputs.ready && steps.changes.outputs.same != 'yes'
         run: just tag-images "${IMAGE_NAME}" "${DEFAULT_TAG}" "${ALIAS_TAGS}"
 
       # With Secure Boot on and our key approved, as on a real computer. There's no
       # Nvidia card in it, so what this shows is that the system starts, that the
       # kernel accepts the driver, and that it goes on without one.
       - name: Boot test
-        if: steps.key.outputs.ready && !inputs.skip_boot_test
+        if: steps.key.outputs.ready && steps.changes.outputs.same != 'yes' && !inputs.skip_boot_test
         env:
           DEBIAN_FRONTEND: noninteractive
           BOOT_TEST_SECURE_BOOT: build_files/variants/nvidia/driver-signing.der
@@ -295,7 +310,7 @@ jobs:
           python3 tests/boot/boot-test.py "${RUNNER_TEMP}/disk/disk.raw" "${RUNNER_TEMP}/boot-test"
 
       - name: Save boot test screenshots and logs
-        if: ${{ !cancelled() && steps.key.outputs.ready && !inputs.skip_boot_test }}
+        if: ${{ !cancelled() && steps.key.outputs.ready && steps.changes.outputs.same != 'yes' && !inputs.skip_boot_test }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: boot-test-nvidia
@@ -308,13 +323,13 @@ jobs:
         run: rm -rf "${RUNNER_TEMP}/disk"
 
       - name: Install Cosign
-        if: steps.key.outputs.ready
+        if: steps.key.outputs.ready && steps.changes.outputs.same != 'yes'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: 'v3.1.5'
 
       - name: Sign and publish
-        if: steps.key.outputs.ready
+        if: steps.key.outputs.ready && steps.changes.outputs.same != 'yes'
         id: push-image
         env:
           COSIGN_EXPERIMENTAL: false

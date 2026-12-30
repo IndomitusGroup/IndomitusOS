@@ -175,6 +175,14 @@ if grep -qE '^(Update available|No changes)' <<< "${UPDATE}"; then
         warn "the update checker has a problem: $(journalctl -u indomitusos-update-check.service \
             --no-pager -o cat | tail -n 3 | tr '\n' ' ')"
     fi
+    # The image says what's in it, so an update can say what's new (changes.py).
+    if jq -e --arg kernel "$(uname -r)" '. as $all | (.recipe | length) == 64 and (.packages | length) > 500
+            and ($kernel | startswith($all.packages["kernel-core"][0]))' /usr/share/indomitusos/contents.json >/dev/null \
+            && jq -e '.changes | type == "object"' /run/indomitusos/updates.json >/dev/null; then
+        pass "the image says what's in it ($(jq '.packages | length' /usr/share/indomitusos/contents.json) packages, new in the update that's offered: $(jq '.changes.packages // [] | length' /run/indomitusos/updates.json))"
+    else
+        warn "the image doesn't say right what's in it, so Armory can't show what's new in updates"
+    fi
     cp "${KEY}" /root/real-key.pub
     openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl ec -pubout -out "${KEY}" 2>/dev/null
     WRONG="$(run_bootc upgrade --check)"

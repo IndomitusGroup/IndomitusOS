@@ -74,7 +74,7 @@ Hardening packages, Mint-style defaults and the `:stable` channel come in later 
    ```
 6. **Make the image public.** After the first successful run under the repo's **Actions** tab, open the organization's **Packages** page and, for `indomitusos` (and later `indomitusos-nvidia`), choose **Package settings → Change visibility → Public**. Organization packages start private, and machines can't pull a private image.
 
-The image rebuilds every day at 10:05 UTC and on every push to `main`.
+The image rebuilds every day at 10:05 UTC and on every push to `main`. If a daily build has nothing new, it isn't published (see [How updates reach users](#how-updates-reach-users)).
 
 ## Testing it
 
@@ -240,10 +240,10 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | indomitusos-welcome | 1.8.0 | IndomitusOS's own welcome app; its source is in the same folder as its spec |
 | hardened_malloc | git caa826e | GrapheneOS's hardened memory allocator (light and full variants); not in Fedora 45 |
 | indomitusos-hardening | 1.2.0 | IndomitusOS security settings and the `indomitusos-security` command |
-| indomitusos-updates | 1.5.1 | Update checks, the update icon, notifications and optional automatic downloads |
+| indomitusos-updates | 1.6.0 | Update checks, the update icon, notifications and optional automatic downloads |
 | indomitusos-boxes | 1.9.2 | App boxes and the App Boxes app |
 | indomitusos-file-dialogs | 1.3.0 | Puts Save and Cancel at the bottom of file dialogs, as in Linux Mint. Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked or a name is typed, files from being listed twice under Recent, and the home folder from being shown as `/var/home/NAME` |
-| indomitusos-armory | 0.7.0 | Armory, the app store |
+| indomitusos-armory | 0.8.0 | Armory, the app store |
 | indomitusos-guardroom | 1.4.1 | Guardroom, the security overview |
 | indomitusos-layouts | 1.0.0 | Desktop Layout, to arrange the panels another way |
 | indomitusos-graphics | 0.1.1 | Goes to the edition with Nvidia's own driver and back |
@@ -361,11 +361,12 @@ Hibernation isn't supported: with Secure Boot on, the kernel's lockdown mode dis
 1. Every day at 10:05 UTC (GitHub often starts it hours later), **Build container image** rebuilds everything with the newest Fedora packages, kernel included, even if Fedora's own base image is late.
 2. The image has to boot to the login screen in a virtual machine. If it doesn't, nothing is published and everyone keeps the last working version.
    Then it's pushed under a name nobody follows, signed, and checked with `cosign.pub`; only after that does `latest` lead to it (`.github/scripts/publish.sh`). A signing problem or a cancelled run never leaves an unsigned image where computers look for updates.
+   A daily build that has the same packages and the same recipe as the published image ends before that, so nobody is asked to restart for nothing (`.github/scripts/whats-new.sh`). Each run's summary on GitHub lists what's new.
 3. Installed systems check every 6 hours. Flatpak apps update separately, straight from Flathub or our own Flatpak repository.
 
 **Urgent fix:** Actions → Build container image → Run workflow.
 
-**If something stalls:** a check on the Indomitus server (`indomitusos-watch`, daily) sends an email when the published image or its base gets too old, or when GitHub has switched off the daily build, which it does after 60 days without activity in the repository. `sudo indomitusos-watch --status` shows the current state.
+**If something stalls:** a check on the Indomitus server (`indomitusos-watch`, daily) sends an email when the daily build fails or stops, when the published image or its base gets too old, or when GitHub has switched off the daily build, which it does after 60 days without activity in the repository. `sudo indomitusos-watch --status` shows the current state.
 
 ### Urgent security updates
 
@@ -447,6 +448,11 @@ shield, orange inside when there are updates, orange with an arrow when a restar
 with an exclamation mark for urgent security updates. Red is only for those, so it keeps its meaning.
 It names what's waiting: the system update, with the day it was built, and the apps. Armory's Updates page
 shows the same, system update included, and both find app updates the same way, so they agree.
+**What's new:** Armory's Updates page also says what's in a system update before it's downloaded: our own
+changes, security fixes, and every package with its old and new version. Each image describes itself in
+`/usr/share/indomitusos/contents.json` and in its label `com.indomitusgroup.contents`; the update check compares
+the two (`changes.py` in indomitusos-updates), so it's right for whichever version a computer has now. What we
+changed comes from the changelogs in our own packages' spec files: people read those, so write them for users.
 The icon can check, download and restart, and also notices updates made in Armory or by hand. Welcome sets whether it's
 always there, only when there's something to do, or off. Checking needs no password; downloading a
 system update needs none for administrators, since it has to carry our signature and is only used after
