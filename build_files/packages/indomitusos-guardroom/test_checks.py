@@ -181,7 +181,7 @@ class System(unittest.TestCase):
         found = self.expect(checks.system_updates, LOOK, "look here again", "Fixes a hole.")
         self.assertNotIn("to use it", found.text)
         self.status(system="available")
-        self.expect(checks.system_updates, NOTE)
+        self.assertEqual(self.expect(checks.system_updates, NOTE).action[1], ["indomitusos-armory", "--updates"])
         self.status(system="error", checked=0)
         self.expect(checks.system_updates, UNKNOWN, "hasn't worked")
         self.status(system="unknown", checked=0)

@@ -32,7 +32,6 @@ ICON = "com.indomitusgroup.UpdateIcon"      # on the session bus while it runs
 BOXES = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
                      "indomitusos-boxes", "updates.json")
 
-WELCOME = ["indomitusos-welcome", "--page", "first-steps"]
 RESTART = ["cinnamon-session-quit", "--reboot"]          # asks before restarting
 ARMORY = ["indomitusos-armory", "--updates"]
 GUARDROOM = ["indomitusos-guardroom"]
@@ -109,14 +108,15 @@ def decide(status, state, now, icon=False, boxes=0):
                     "body": "\n".join(reasons) + "\nIt's downloaded and starts working when you restart.",
                     "button": "Restart…", "command": RESTART}
         return {"title": "Important security update", "critical": True,
-                "body": "\n".join(reasons) + "\nDownload it in Welcome to IndomitusOS, then restart when you can.",
-                "button": "Open", "command": WELCOME}
+                "body": "\n".join(reasons) + "\nDownload it in Armory, then restart when you can.",
+                "button": "Open Armory", "command": ARMORY}
 
     if system == "available" and due("routine", ROUTINE_EVERY) and (not icon or waiting >= ROUTINE_EVERY):
         state["routine"] = now
         return {"title": "IndomitusOS update available",
-                "body": "No hurry. Download it in Welcome to IndomitusOS, or turn on automatic downloads there.",
-                "button": "Open", "command": WELCOME}
+                "body": "No hurry. You can download it in Armory. To have that done by itself, turn on "
+                        "automatic downloads in Welcome to IndomitusOS.",
+                "button": "Open Armory", "command": ARMORY}
     if system == "staged" and waiting >= ROUTINE_EVERY and due("routine", ROUTINE_EVERY):
         state["routine"] = now
         return {"title": "Update waiting",

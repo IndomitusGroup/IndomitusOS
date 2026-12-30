@@ -127,6 +127,8 @@ def listed(names):
 
 
 WELCOME = ["indomitusos-welcome", "--page", "first-steps"]
+# Its Updates page has the system and the apps
+OPEN_ARMORY = (_("Open Armory"), ["indomitusos-armory", "--updates"])
 
 
 # ---------------------------------------------------------------------------
@@ -162,14 +164,14 @@ def system_updates():
         if state == "staged":
             return Finding(LOOK, _("An important security update is downloaded. Restart to use it."), urgent,
                            (_("Restart…"), ["cinnamon-session-quit", "--reboot"]))
-        return Finding(LOOK, _("There's an important security update."), urgent, (_("Open Welcome"), WELCOME))
+        return Finding(LOOK, _("There's an important security update."), urgent, OPEN_ARMORY)
     if state == "staged":
         return Finding(NOTE, _("An update is downloaded. It's used the next time you restart."), [when] if when else [])
     if state == "available":
-        return Finding(NOTE, _("There's an update. No hurry."), [when] if when else [], (_("Open Welcome"), WELCOME))
+        return Finding(NOTE, _("There's an update. No hurry."), [when] if when else [], OPEN_ARMORY)
     if time.time() - checked > 7 * DAY:
         return Finding(LOOK, _("IndomitusOS hasn't been able to look for updates for a while. {}").format(when),
-                       action=(_("Open Welcome"), WELCOME))
+                       action=OPEN_ARMORY)
     made = booted().get("timestamp") or 0
     if made and time.time() - made > 45 * DAY:
         return Finding(LOOK, _("There's no newer version, but this one was made {}. Updates normally come out far more "
@@ -242,7 +244,6 @@ def app_updates():
     data = os.environ.get("XDG_DATA_HOME") or f"{HOME}/.local/share"
     boxes = read_json(f"{data}/indomitusos-boxes/updates.json")
     waiting = sum(boxes.get("counts", {}).values())
-    armory = (_("Open Armory"), ["indomitusos-armory", "--updates"])
     details = []
     if flatpaks:
         details.append(ngettext("{} update for Flatpak apps and what they run on",
@@ -258,16 +259,16 @@ def app_updates():
     failed = [name for name, times in boxes.get("failed", {}).items() if times >= 3]
     if failed:
         return Finding(LOOK, _("App boxes couldn't be checked for updates several times in a row: {}. They may be "
-                               "missing security fixes.").format(listed(failed)), details, armory, mark=",".join(failed))
+                               "missing security fixes.").format(listed(failed)), details, OPEN_ARMORY, mark=",".join(failed))
     if flatpaks or waiting:
-        return Finding(NOTE, _("There are updates for your apps."), details, armory)
+        return Finding(NOTE, _("There are updates for your apps."), details, OPEN_ARMORY)
     if flatpaks is None:
         return Finding(UNKNOWN, _("Couldn't look for updates of your Flatpak apps. It's tried again every hour.")
                        if status.get("checked") else _("IndomitusOS hasn't looked for app updates yet since it started."), details)
     if time.time() - looked > 2 * DAY:
-        return Finding(UNKNOWN, _("IndomitusOS hasn't been able to look for app updates for a while."), details, armory)
+        return Finding(UNKNOWN, _("IndomitusOS hasn't been able to look for app updates for a while."), details, OPEN_ARMORY)
     if boxes.get("unsure"):
-        return Finding(UNKNOWN, _("Your Flatpak apps are up to date. App boxes couldn't be looked at."), details, armory)
+        return Finding(UNKNOWN, _("Your Flatpak apps are up to date. App boxes couldn't be looked at."), details, OPEN_ARMORY)
     return Finding(GOOD, _("Your apps are up to date."), details)
 
 

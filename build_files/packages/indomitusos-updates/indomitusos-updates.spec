@@ -3,7 +3,7 @@
 # IndomitusOS. Every file lives next to this spec.
 
 Name:           indomitusos-updates
-Version:        1.5.0
+Version:        1.5.1
 Release:        1.indomitusos%{?dist}
 Summary:        IndomitusOS update icon, notifications and optional automatic downloads
 License:        GPL-3.0-or-later
@@ -107,6 +107,9 @@ python3 -B %{SOURCE21}
 %{_tmpfilesdir}/indomitusos-updates.conf
 
 %changelog
+* Wed Dec 30 2026 IndomitusOS <hello@indomitusgroup.com> - 1.5.1-1.indomitusos
+- Notifications about a system update open Armory's Updates page instead of Welcome
+
 * Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.5.0-1.indomitusos
 - The icon says which updates there are: the system's, with the day it was
   built, and the apps by name

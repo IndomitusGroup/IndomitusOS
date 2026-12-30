@@ -2,7 +2,7 @@
 # to this spec.
 
 Name:           indomitusos-guardroom
-Version:        1.4.0
+Version:        1.4.1
 Release:        1.indomitusos%{?dist}
 Summary:        See how this computer is protected, and what could be better
 License:        GPL-3.0-or-later
@@ -85,6 +85,9 @@ PYTHONPATH=%{buildroot}%{_datadir}/indomitusos-guardroom python3 -B %{SOURCE4}
 %{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Guardroom.svg
 
 %changelog
+* Wed Dec 30 2026 IndomitusOS <hello@indomitusgroup.com> - 1.4.1-1.indomitusos
+- System updates open Armory's Updates page, like app updates, instead of Welcome
+
 * Mon Dec 28 2026 IndomitusOS <hello@indomitusgroup.com> - 1.4.0-1.indomitusos
 - Says that something protects this computer only if it's really running, not if
   it's just set to start
