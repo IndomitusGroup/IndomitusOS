@@ -112,6 +112,8 @@ class Computer(unittest.TestCase):
         self.drop("/sys/kernel/security/lockdown")
         self.put("/etc/indomitusos/security-level", "strict\n")
         self.assertEqual(graphics.key_state(), "missing")
+        self.drop(f"{EFIVARS}/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c")
+        self.assertEqual(graphics.key_state(), "impossible")
 
     def test_everyone_sees_that_approval_was_asked(self):
         self.secure_boot()
@@ -200,11 +202,11 @@ class Computer(unittest.TestCase):
         self.entries = ""                                        # efibootmgr doesn't say
         self.assertTrue(graphics.approval_screen_there())
 
-    def test_legacy_bios_and_strict(self):
+    def test_strict_without_secure_boot(self):
         self.card("0x2184")
         self.put("/etc/indomitusos/security-level", "strict\n")
-        shutil.rmtree(self.root + "/sys/firmware", ignore_errors=True)
-        self.refused("legacy BIOS")
+        self.refused("no Secure Boot")
+        self.assertFalse([c for c in self.ran if c.startswith("bootc")])
 
     # --- And back
     def test_back(self):

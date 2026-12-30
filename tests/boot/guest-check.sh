@@ -297,8 +297,8 @@ fi
 
 say "EXTRAS"
 # Asking for the driver key's approval, as Welcome does for Nvidia's driver, and
-# taking it back. The firmware is real enough for that, Secure Boot or not.
-if [[ -s /usr/share/indomitusos/driver-signing.der ]]; then
+# taking it back. Only firmware that knows Secure Boot can do that, on or off.
+if [[ -s /usr/share/indomitusos/driver-signing.der ]] && compgen -G '/sys/firmware/efi/efivars/SecureBoot-*' >/dev/null; then
     KEYFILE=/usr/share/indomitusos/driver-signing.der
     LEVEL="$(cat /etc/indomitusos/security-level 2>/dev/null)"
     mkdir -p /etc/indomitusos; echo strict > /etc/indomitusos/security-level     # so that a key is needed
@@ -361,6 +361,15 @@ if useradd -m tester 3>&- && echo "tester:$(head -c 18 /dev/urandom | base64)" |
         pass "apps load the module for quiet Save dialogs"
     else
         warn "apps don't load the module for quiet Save dialogs (GTK3_MODULES: $(printf '%s\n' "${SESSION[@]}" | grep '^GTK3_MODULES=' || echo not set))"
+    fi
+    BUTTONS="$(timeout 20 runuser -u tester -- env -i "${SESSION[@]}" python3 -c 'import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+print(Gtk.Settings.get_default().get_property("gtk-dialogs-use-header"))' 2>/dev/null </dev/null | tail -n 1)"
+    if [[ "${BUTTONS}" == False ]]; then
+        pass "file dialogs have their buttons at the bottom"
+    else
+        warn "file dialogs have their buttons in the title bar (${BUTTONS:-no answer})"
     fi
     BROKEN=()
     TRIED=0

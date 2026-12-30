@@ -3,7 +3,7 @@
 # this spec.
 
 Name:           indomitusos-graphics
-Version:        0.1.0
+Version:        0.1.1
 Release:        1.indomitusos%{?dist}
 Summary:        Choose the driver for an Nvidia graphics card
 License:        GPL-3.0-or-later
@@ -46,5 +46,9 @@ INDOMITUSOS_GRAPHICS=%{buildroot}%{_bindir}/indomitusos-graphics python3 -B %{SO
 %{_datadir}/polkit-1/actions/org.indomitusgroup.indomitusos.graphics.policy
 
 %changelog
+* Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 0.1.1-1.indomitusos
+- With the strict security level on a computer without Secure Boot, say before
+  the download that the driver's key can't be approved, not after it
+
 * Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 0.1.0-1.indomitusos
 - First version

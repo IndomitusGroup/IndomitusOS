@@ -105,6 +105,9 @@ done
 check "remote login (sshd) is off" "remote login is on: ${ON}" test -z "${ON}"
 # Labels: what signing in and a person's own files depend on has to be right.
 LABELS="$(restorecon -nRv /etc /var/lib /var/log /var/home /var/roothome /boot 2>/dev/null | grep 'Would relabel')"
+# Not worth a word: SELinux gives any new folder called "shared" there the label
+# for containers, and some Flatpak runtimes have one. Apps read it all the same.
+LABELS="$(grep -vE '^Would relabel /var/lib/flatpak/.*:container_ro_file_t:' <<< "${LABELS}")"
 BAD="$(grep -E 'Would relabel (/var/home|/var/roothome|/boot|/etc/(passwd|shadow|group|gshadow|subuid|subgid|fstab|crypttab|hostname|locale\.conf|vconsole\.conf|localtime|sudoers|ssh|pam\.d|lightdm|containers|pki|NetworkManager|selinux|X11)\b)' <<< "${LABELS}")"
 check "home folders and system files have the right SELinux labels" \
     "files that matter have the wrong SELinux label: $(head -n 3 <<< "${BAD}" | tr '\n' ' ')" test -z "${BAD}"

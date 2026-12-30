@@ -3,7 +3,7 @@
 %global module indomitusos-file-dialogs
 
 Name:           indomitusos-file-dialogs
-Version:        1.2.0
+Version:        1.3.0
 Release:        1.indomitusos%{?dist}
 Summary:        Tidier Save and Open dialogs
 License:        GPL-3.0-or-later
@@ -20,7 +20,9 @@ BuildRequires:  pkgconfig(gmodule-2.0)
 A small module for GTK 3. In its Save and Open dialogs, the list that completes
 file names opens only while typing, and not when another folder is clicked. In
 Save dialogs, it's only for typing a path. The
-home folder goes by one name, so files aren't listed twice under Recent.
+home folder goes by one name, so files aren't listed twice under Recent, and
+Nemo doesn't spell out its real path when another program opens a folder. Save
+and Cancel are at the bottom, as in Linux Mint, and not in the title bar.
 
 %prep
 cp -p %{SOURCE0} .
@@ -43,6 +45,13 @@ nm -D lib%{module}.so | grep -q ' T gtk_module_init$'
 %{_prefix}/lib/environment.d/60-%{name}.conf
 
 %changelog
+* Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.3.0-1.indomitusos
+- Put the buttons of dialogs at the bottom on Wayland too, as on X11
+- Find the name field in dialogs that have it in the title bar, where the list
+  of files still opened
+- Nemo: show the home folder as such when another program opens a folder in it,
+  such as a browser's "Show in folder"
+
 * Tue Dec 29 2026 IndomitusOS <hello@indomitusgroup.com> - 1.2.0-1.indomitusos
 - Show the home folder as such when an app opens the dialog at its real path,
   /var/home, instead of spelling out the path

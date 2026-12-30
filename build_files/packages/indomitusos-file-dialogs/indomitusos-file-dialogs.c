@@ -1,4 +1,4 @@
-/* IndomitusOS: tidier Save and Open dialogs. Two things:
+/* IndomitusOS: tidier Save and Open dialogs. Three things:
  *
  * 1. No surprise lists.
  *
@@ -20,7 +20,12 @@
  * and files show up twice under Recent, once under each name. It also spells out
  * the path from the very top: var, home, name. This puts /home in its place: for
  * the folder a dialog starts in, whoever chose it, for the ones it's sent to
- * later, and for the files under Recent.
+ * later, and for the files under Recent. The same goes for Nemo, when another
+ * program asks it to show a folder (a browser's "Show in folder").
+ *
+ * 3. Buttons at the bottom, as in Linux Mint. On Wayland, GTK always puts Save
+ * and Cancel in the title bar, whatever the settings say; on X11 it doesn't.
+ * Apps that ask for a title bar with buttons themselves still get one.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -271,6 +276,80 @@ tidy_recent_files (void)
     g_list_free_full (items, (GDestroyNotify) gtk_recent_info_unref);
 }
 
+/* Nemo shows a folder under the name it was given, and other programs give it
+ * the real one. Every file Nemo hears about comes through these two. */
+static GFile *(*file_for_path) (GVfs *vfs, const char *path);
+static GFile *(*file_for_uri) (GVfs *vfs, const char *uri);
+
+static GFile *
+by_usual_name (GVfs *vfs, GFile *file)
+{
+    g_autofree gchar *path = g_file_is_native (file) ? g_file_get_path (file) : NULL;
+    g_autofree gchar *better = usual_name (path);
+
+    if (better == NULL)
+        return file;
+    g_object_unref (file);
+    return file_for_path (vfs, better);
+}
+
+static GFile *
+usual_file_for_path (GVfs *vfs, const char *path)
+{
+    return by_usual_name (vfs, file_for_path (vfs, path));
+}
+
+static GFile *
+usual_file_for_uri (GVfs *vfs, const char *uri)
+{
+    return by_usual_name (vfs, file_for_uri (vfs, uri));
+}
+
+static void
+use_usual_names_everywhere (void)
+{
+    GVfsClass *class = G_VFS_GET_CLASS (g_vfs_get_default ());
+
+    if (class->get_file_for_path == NULL || class->get_file_for_uri == NULL)
+        return;
+    file_for_path = class->get_file_for_path;
+    file_for_uri = class->get_file_for_uri;
+    class->get_file_for_path = usual_file_for_path;
+    class->get_file_for_uri = usual_file_for_uri;
+}
+
+/* Only a value set from within the program counts more than what GTK makes up
+ * on Wayland. */
+static void
+buttons_at_the_bottom (GdkDisplay *display)
+{
+    GtkSettings *settings = gtk_settings_get_for_screen (gdk_display_get_default_screen (display));
+
+    if (settings != NULL)
+        g_object_set (settings, "gtk-dialogs-use-header", FALSE, NULL);
+}
+
+static void
+display_opened (GdkDisplayManager *manager, GdkDisplay *display, gpointer data)
+{
+    (void) manager;
+    (void) data;
+    buttons_at_the_bottom (display);
+}
+
+/* The dialog's part that shows the files. The name field is in there too, or in
+ * the title bar if that's where the buttons are. */
+static GtkWidget *
+chooser_of (GtkWidget *entry)
+{
+    GtkWidget *chooser = gtk_widget_get_ancestor (entry, GTK_TYPE_FILE_CHOOSER_WIDGET);
+    GtkWidget *window = gtk_widget_get_toplevel (entry);
+
+    if (chooser == NULL && GTK_IS_FILE_CHOOSER (window))
+        chooser = window;       /* passes everything on */
+    return chooser;
+}
+
 static gboolean
 widget_shown (GSignalInvocationHint *hint, guint n_values, const GValue *values, gpointer data)
 {
@@ -295,7 +374,7 @@ widget_shown (GSignalInvocationHint *hint, guint n_values, const GValue *values,
         || g_object_get_data (widget, SEEN) != NULL)
         return TRUE;
     completion = gtk_entry_get_completion (GTK_ENTRY (widget));
-    chooser = gtk_widget_get_ancestor (GTK_WIDGET (widget), GTK_TYPE_FILE_CHOOSER_WIDGET);
+    chooser = chooser_of (GTK_WIDGET (widget));
     if (completion == NULL || chooser == NULL)
         return TRUE;
     g_object_set_data (widget, SEEN, GINT_TO_POINTER (1));
@@ -321,6 +400,7 @@ G_MODULE_EXPORT void
 gtk_module_init (gint *argc, gchar ***argv)
 {
     static gboolean started = FALSE;
+    GSList *displays;
 
     (void) argc;
     (void) argv;
@@ -328,6 +408,13 @@ gtk_module_init (gint *argc, gchar ***argv)
         return;
     started = TRUE;
     use_home_name ();
+    if (g_strcmp0 (g_get_prgname (), "nemo") == 0)
+        use_usual_names_everywhere ();
+    g_signal_connect (gdk_display_manager_get (), "display-opened", G_CALLBACK (display_opened), NULL);
+    displays = gdk_display_manager_list_displays (gdk_display_manager_get ());
+    for (GSList *l = displays; l != NULL; l = l->next)
+        buttons_at_the_bottom (l->data);
+    g_slist_free (displays);
     g_type_class_ref (GTK_TYPE_WIDGET);
     g_signal_add_emission_hook (g_signal_lookup ("map", GTK_TYPE_WIDGET), 0, widget_shown, NULL, NULL);
 }

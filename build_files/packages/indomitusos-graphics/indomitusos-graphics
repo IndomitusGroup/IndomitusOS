@@ -133,8 +133,10 @@ def waiting_edition(found):
 
 # --- Secure Boot --------------------------------------------------------------
 def secure_boot():
+    """True, False, or None if this computer has no such thing (or started in
+    legacy BIOS mode)."""
     data = read(f"{EFI}/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c", "rb")
-    return len(data) > 0 and data[-1] == 1
+    return data[-1] == 1 if data else None
 
 
 def signature_wanted():
@@ -150,7 +152,7 @@ def key_state():
     """approved, asked (at the next restart), missing, impossible or not-needed."""
     if not signature_wanted():
         return "not-needed"
-    if not os.path.isdir(path(EFI)):
+    if secure_boot() is None:
         return "impossible"
     _code, out = run(["mokutil", "--test-key", CERTIFICATE])
     if "already enrolled" in out or "built-in trusted keyring" in out:
@@ -230,8 +232,8 @@ def ask_for_approval():
     """Has the key's approval asked at the next restart. Returns the code that
     the user types there: whoever does that has to have seen this screen."""
     if key_state() == "impossible":
-        raise Problem("This computer started in legacy BIOS mode with the strict security level on, and there's no way "
-                      "to approve a driver then. Turn the strict level off first.")
+        raise Problem("This computer has no Secure Boot, and without it there's no way to approve the driver's key. The "
+                      "strict security level asks for that, so turn the strict level off first.")
     if not approval_screen_there():
         raise Problem("This computer's start-up files have no MokManager, which shows the screen to approve a key.")
     # A new code: the last one may be lost.

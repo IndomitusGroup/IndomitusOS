@@ -242,11 +242,11 @@ Some apps aren't packaged by Fedora, so the build compiles them from source: one
 | indomitusos-hardening | 1.2.0 | IndomitusOS security settings and the `indomitusos-security` command |
 | indomitusos-updates | 1.5.0 | Update checks, the update icon, notifications and optional automatic downloads |
 | indomitusos-boxes | 1.9.2 | App boxes and the App Boxes app |
-| indomitusos-file-dialogs | 1.2.0 | Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked or a name is typed, files from being listed twice under Recent, and the home folder from being shown as `/var/home/NAME` |
+| indomitusos-file-dialogs | 1.3.0 | Puts Save and Cancel at the bottom of file dialogs, as in Linux Mint. Keeps the Save dialog of GTK 3 apps from dropping a list of files over itself when a folder is clicked or a name is typed, files from being listed twice under Recent, and the home folder from being shown as `/var/home/NAME` |
 | indomitusos-armory | 0.7.0 | Armory, the app store |
 | indomitusos-guardroom | 1.4.0 | Guardroom, the security overview |
 | indomitusos-layouts | 1.0.0 | Desktop Layout, to arrange the panels another way |
-| indomitusos-graphics | 0.1.0 | Goes to the edition with Nvidia's own driver and back |
+| indomitusos-graphics | 0.1.1 | Goes to the edition with Nvidia's own driver and back |
 | indomitusos-logos | 1.0.0 | IndomitusOS's logos in place of Fedora's |
 | indomitusos-backgrounds | 1.0.0 | Stands in for Fedora's wallpaper packages, which Cinnamon requires by name |
 | bibata-cursor-theme | 2.0.7 | Bibata Modern Classic cursor, as on Linux Mint; not in Fedora 45 |
