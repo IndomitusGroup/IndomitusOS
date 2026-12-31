@@ -2,7 +2,7 @@
 # to this spec.
 
 Name:           indomitusos-guardroom
-Version:        1.4.1
+Version:        1.5.0
 Release:        1.indomitusos%{?dist}
 Summary:        See how this computer is protected, and what could be better
 License:        GPL-3.0-or-later
@@ -85,6 +85,11 @@ PYTHONPATH=%{buildroot}%{_datadir}/indomitusos-guardroom python3 -B %{SOURCE4}
 %{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Guardroom.svg
 
 %changelog
+* Wed Dec 30 2026 IndomitusOS <hello@indomitusgroup.com> - 1.5.0-1.indomitusos
+- Firewall: if you open something on your home network and no network is marked
+  as home yet, it asks whether the one you're on is. Before, it stayed closed
+- Firewall: the page follows along when you change networks
+
 * Wed Dec 30 2026 IndomitusOS <hello@indomitusgroup.com> - 1.4.1-1.indomitusos
 - System updates open Armory's Updates page, like app updates, instead of Welcome
 

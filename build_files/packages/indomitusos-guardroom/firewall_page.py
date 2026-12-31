@@ -11,7 +11,7 @@ import time
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
 import checks  # noqa: E402
 
@@ -65,6 +65,10 @@ class Page(Gtk.ScrolledWindow):
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.box.set_border_width(24)
         self.add(self.box)
+        self.shown, self.again, self.wait = None, False, 0
+        monitor = Gio.NetworkMonitor.get_default()
+        watching = monitor.connect("network-changed", self.on_network)
+        self.connect("destroy", lambda _w: monitor.disconnect(watching))
         self.refresh()
 
     def refresh(self):
@@ -73,10 +77,25 @@ class Page(Gtk.ScrolledWindow):
             GLib.idle_add(lambda: self.show_state(*found) and False)
         threading.Thread(target=work, daemon=True).start()
 
+    def on_network(self, _monitor, _there):
+        """The page is about the networks that are connected now. This comes
+        several times when one changes, so wait until it's quiet."""
+        if self.wait:
+            GLib.source_remove(self.wait)
+
+        def quiet():
+            self.wait = 0
+            self.refresh()
+            return False
+        self.wait = GLib.timeout_add_seconds(2, quiet)
+
     # -- Showing ------------------------------------------------------------
     def show_state(self, status, connected):
         if self.busy:       # it's refreshed again afterwards
             return
+        if status and status["on"] and self.shown == (status, connected) and not self.again:
+            return          # leaves an open list or the keyboard's place alone
+        self.shown, self.again = (status, connected), False
         position = self.get_vadjustment().get_value()
         for child in self.box.get_children():
             child.destroy()
@@ -95,8 +114,9 @@ class Page(Gtk.ScrolledWindow):
         self.box.pack_start(self.heading(status), False, False, 0)
         if on:
             opened = checks.openings(status)
-            self.section(_("Your networks"), _("Mark a network as home only if you trust everyone who's on it. "
-                                               "A café, a hotel or a school isn't one."))
+            self.section(_("Your networks"), _("The firewall remembers this for each network and switches by itself when you "
+                                               "change networks. What's open at home is closed everywhere else.") + " "
+                         + self.home_is())
             if connected:
                 self.rows(self.network(*n, status) for n in connected)
             else:
@@ -189,6 +209,10 @@ class Page(Gtk.ScrolledWindow):
         return row
 
     @staticmethod
+    def home_is():
+        return _("Mark a network as home only if you trust everyone who's on it. A café, a hotel or a school isn't one.")
+
+    @staticmethod
     def is_home(zone, status):
         return (zone or status["default"]) == checks.HOME_ZONE
 
@@ -205,9 +229,55 @@ class Page(Gtk.ScrolledWindow):
         choices = list(PLACES)
         if now not in dict(PLACES):
             choices.append((now, _("Zone: {}").format(now)))
-        return self.row(title, about, choices, now, lambda to: to == now or self.change("open", what, to))
+        return self.row(title, about, choices, now, lambda to: to == now or self.open(what, title, to))
 
     # -- Changing -----------------------------------------------------------
+    def open(self, what, title, where):
+        """Opening something at home does nothing until a network is marked as
+        home, so ask about the one that's connected."""
+        status, connected = self.shown
+        at_home = any(self.is_home(n[3], status) for n in connected)
+        connected = [n for n in connected if n[3] in ("", status["default"])]
+        if where != "home" or at_home or not connected:
+            self.change("open", what, where)
+            return
+        dialog = Gtk.Dialog(title=_("Are you on your home network?"), transient_for=self.get_toplevel(), modal=True,
+                            use_header_bar=False, resizable=False)
+        dialog.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
+        dialog.add_button(_("No, I'm somewhere else"), Gtk.ResponseType.NO)
+        yes = dialog.add_button(_("Yes, this is home"), Gtk.ResponseType.YES)
+        yes.get_style_context().add_class("suggested-action")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_border_width(18)
+        marks = {}
+        about = _("This will only be open on home networks: {}.").format(title) + " "
+        if len(connected) == 1:
+            about += _("You're connected to {}, which isn't marked as one yet. "
+                       "Is it your home network?").format(connected[0][1])
+        else:
+            about += _("None of the networks you're connected to is marked as one yet. Which of them is home?")
+        box.pack_start(text(about), False, False, 0)
+        if len(connected) > 1:
+            yes.set_sensitive(False)
+            for uuid, name, *_rest in connected:
+                marks[uuid] = Gtk.CheckButton(label=name)
+                marks[uuid].connect("toggled", lambda _b: yes.set_sensitive(any(m.get_active() for m in marks.values())))
+                box.pack_start(marks[uuid], False, False, 0)
+        box.pack_start(text(self.home_is(), dim=True), False, False, 0)
+        dialog.get_content_area().add(box)
+        dialog.set_focus(yes)
+        dialog.show_all()
+
+        def answered(_dialog, answer):
+            homes = [n[0] for n in connected if n[0] not in marks or marks[n[0]].get_active()]
+            dialog.destroy()
+            if answer in (Gtk.ResponseType.YES, Gtk.ResponseType.NO):
+                self.change("open", what, "home", *(homes if answer == Gtk.ResponseType.YES else []))
+            else:
+                self.again = True       # the list says what was chosen, not what's true
+                self.refresh()
+        dialog.connect("response", answered)
+
     def on_switch(self, switch, _property, now):
         if switch.get_active() == now:
             return
@@ -255,7 +325,7 @@ class Page(Gtk.ScrolledWindow):
             GLib.idle_add(done, p.returncode, p.stderr.strip())
 
         def done(code, said):
-            self.busy = False
+            self.busy, self.again = False, True
             self.box.set_sensitive(True)
             if code not in (0, 126):        # 126: the password question was closed
                 self.tell(_("The firewall wasn't changed"), said.splitlines()[-1] if said else "")
@@ -302,5 +372,5 @@ class Page(Gtk.ScrolledWindow):
             where = place.get_active_id()
             dialog.destroy()
             if answer == Gtk.ResponseType.OK:
-                self.change("open", what, where)
+                self.open(what, checks.called(what), where)
         dialog.connect("response", answered)

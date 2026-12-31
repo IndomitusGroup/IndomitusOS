@@ -3,7 +3,7 @@
 # IndomitusOS. Every file lives next to this spec.
 
 Name:           indomitusos-updates
-Version:        1.6.0
+Version:        1.6.1
 Release:        1.indomitusos%{?dist}
 Summary:        IndomitusOS update icon, notifications and optional automatic downloads
 License:        GPL-3.0-or-later
@@ -110,6 +110,10 @@ python3 -B %{SOURCE21}
 %{_datadir}/indomitusos-updates/
 
 %changelog
+* Wed Dec 30 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.1-1.indomitusos
+- The update icon in the panel is larger, with more of its color, so orange and
+  red are easier to tell apart
+
 * Wed Dec 30 2026 IndomitusOS <hello@indomitusgroup.com> - 1.6.0-1.indomitusos
 - Finds out what's new in a system update before it's downloaded, for Armory to
   show, and remembers it after the restart

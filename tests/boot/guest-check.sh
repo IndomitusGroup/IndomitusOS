@@ -97,6 +97,32 @@ else
     warn "couldn't test the firewall from outside"
 fi
 
+# What's open at home closes on another network and opens again at home. Two saved
+# networks take turns on a pretend network card.
+if nmcli connection add type dummy ifname fwswitch0 con-name fwtest-home autoconnect no \
+            ipv4.method manual ipv4.addresses 203.0.113.1/24 ipv6.method disabled >/dev/null 2>&1 \
+        && nmcli connection add type dummy ifname fwswitch0 con-name fwtest-cafe autoconnect no \
+            ipv4.method manual ipv4.addresses 203.0.113.2/24 ipv6.method disabled >/dev/null 2>&1; then
+    HOME_NETWORK="$(nmcli --get-values connection.uuid connection show fwtest-home)"
+    SAID="$(/usr/libexec/indomitusos-firewall open 8098/tcp home "${HOME_NETWORK}" 2>&1)"
+    ZONES=""
+    for network in home cafe home; do
+        nmcli --wait 20 connection up "fwtest-${network}" >/dev/null 2>&1
+        ZONE="$(firewall-cmd --get-zone-of-interface=fwswitch0 2>&1)"
+        ZONES+="${ZONE}:$(firewall-cmd --zone="${ZONE}" --query-port=8098/tcp 2>&1) "
+    done
+    /usr/libexec/indomitusos-firewall open 8098/tcp closed
+    if [[ "${ZONES}" == "home:yes public:no home:yes " ]]; then
+        pass "the firewall switches with the network"
+    else
+        warn "the firewall doesn't switch with the network: ${ZONES}${SAID}"
+    fi
+    nmcli connection delete fwtest-home fwtest-cafe >/dev/null 2>&1
+else
+    warn "couldn't test whether the firewall switches with the network"
+fi
+zone_is_closed home || fail "the firewall test left something open"
+
 # Off for a while, as from Guardroom's switch, and on again by itself
 /usr/libexec/indomitusos-firewall-off 1 || fail "the firewall can't be turned off"
 OFF="$(systemctl is-active firewalld.service)/$(systemctl is-enabled firewalld.service)"

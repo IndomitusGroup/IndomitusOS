@@ -3,9 +3,9 @@
 one password question covers everything. Only this small part has
 administrator rights.
 
-  indomitusos-firewall open WHAT closed|home|everywhere
+  indomitusos-firewall open WHAT closed|home|everywhere [UUID...]
         WHAT is one of firewalld's services (syncthing) or a port (8080/tcp,
-        6000-6010/udp)
+        6000-6010/udp). With home, also marks these networks as home
   indomitusos-firewall network UUID home|other
         whether a NetworkManager connection counts as the home network
   indomitusos-firewall on
@@ -44,13 +44,20 @@ def kind_of(what):
     return "service" if SERVICE.fullmatch(what) and what not in KEEP else None
 
 
+def mark(uuid, home):
+    # NetworkManager keeps this for each network and tells firewalld whenever it
+    # connects, and right away for one that is. Empty is the default zone.
+    run("nmcli", "connection", "modify", "uuid", uuid, "connection.zone", HOME if home else "")
+
+
 def main(args):
     if args == ["on"]:
         # What would turn it on later (see indomitusos-firewall-off) goes last,
         # so that it's still there if this doesn't work.
         run("systemctl", "enable", "--now", "firewalld.service")
         run("systemctl", "stop", "indomitusos-firewall-on@*.timer")
-    elif len(args) == 3 and args[0] == "open" and args[2] in ZONES and kind_of(args[1]):
+    elif len(args) >= 3 and args[0] == "open" and args[2] in ZONES and kind_of(args[1]) \
+            and all(UUID.fullmatch(a) for a in args[3:]) and (args[2] == "home" or not args[3:]):
         kind = kind_of(args[1])
         # First for good, which also finds out whether there's such a service;
         # then right now.
@@ -58,9 +65,10 @@ def main(args):
             for zone in (HOME, OTHER):
                 action = "add" if zone in ZONES[args[2]] else "remove"
                 run("firewall-cmd", *when, f"--zone={zone}", f"--{action}-{kind}={args[1]}")
+        for uuid in args[3:]:
+            mark(uuid, True)
     elif len(args) == 3 and args[0] == "network" and UUID.fullmatch(args[1]) and args[2] in ("home", "other"):
-        # Empty is the default zone. NetworkManager tells firewalld right away.
-        run("nmcli", "connection", "modify", "uuid", args[1], "connection.zone", HOME if args[2] == "home" else "")
+        mark(args[1], args[2] == "home")
     else:
         print(__doc__, file=sys.stderr)
         return 2
