@@ -1,6 +1,6 @@
 #!/bin/bash
 # Compares an image that was just built with the published one. Writes what's
-# new to the run's summary. If a scheduled build has nothing new at all, there's
+# new to the run's summary. If the nightly build ($DAILY is true) has nothing new at all, there's
 # no reason to publish it: everyone would only be asked to restart for nothing.
 #
 # Usage: whats-new.sh LOCAL-IMAGE REPOSITORY TAG
@@ -25,7 +25,7 @@ fi
 CODE=0
 python3 -B "${CHANGES}" --compare "${WORK}/old" "${WORK}/new" > "${WORK}/report" || CODE=$?
 { echo "### What's new"; echo; cat "${WORK}/report"; echo; } | tee -a "${SUMMARY}"
-if [[ "${CODE}" -eq 3 && "${GITHUB_EVENT_NAME:-}" == schedule ]]; then
+if [[ "${CODE}" -eq 3 && "${DAILY:-}" == true ]]; then
     echo "::notice title=Nothing new::This is the same as what's published, so it isn't published again."
     { echo "same=yes"; echo "digest=${DIGEST}"; } >> "${GITHUB_OUTPUT}"
 fi

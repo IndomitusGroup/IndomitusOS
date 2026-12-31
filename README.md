@@ -74,7 +74,7 @@ Hardening packages, Mint-style defaults and the `:stable` channel come in later 
    ```
 6. **Make the image public.** After the first successful run under the repo's **Actions** tab, open the organization's **Packages** page and, for `indomitusos` (and later `indomitusos-nvidia`), choose **Package settings → Change visibility → Public**. Organization packages start private, and machines can't pull a private image.
 
-The image rebuilds every day at 10:05 UTC and on every push to `main`. If a daily build has nothing new, it isn't published (see [How updates reach users](#how-updates-reach-users)).
+The image rebuilds every night at 05:00 UTC and on every push to `main`. If a daily build has nothing new, it isn't published (see [How updates reach users](#how-updates-reach-users)).
 
 ## Testing it
 
@@ -358,7 +358,7 @@ Hibernation isn't supported: with Secure Boot on, the kernel's lockdown mode dis
 
 ## How updates reach users
 
-1. Every day at 10:05 UTC (GitHub often starts it hours later), **Build container image** rebuilds everything with the newest Fedora packages, kernel included, even if Fedora's own base image is late.
+1. Every night at 05:00 UTC (midnight in New York), or as soon as Fedora's updates of the day are out, the Indomitus server starts **Build container image** (`indomitusos-build.timer`, with a token that can only start builds). That way, updates are there in the morning. GitHub's own schedule often runs 6 to 10 hours late, so it's only the safety net for a night when that didn't work. The build rebuilds everything with the newest Fedora packages, kernel included, even if Fedora's own base image is late.
 2. The image has to boot to the login screen in a virtual machine. If it doesn't, nothing is published and everyone keeps the last working version.
    Then it's pushed under a name nobody follows, signed, and checked with `cosign.pub`; only after that does `latest` lead to it (`.github/scripts/publish.sh`). A signing problem or a cancelled run never leaves an unsigned image where computers look for updates.
    A daily build that has the same packages and the same recipe as the published image ends before that, so nobody is asked to restart for nothing (`.github/scripts/whats-new.sh`). Each run's summary on GitHub lists what's new.
@@ -366,7 +366,7 @@ Hibernation isn't supported: with Secure Boot on, the kernel's lockdown mode dis
 
 **Urgent fix:** Actions → Build container image → Run workflow.
 
-**If something stalls:** a check on the Indomitus server (`indomitusos-watch`, daily) sends an email when the daily build fails or stops, when the published image or its base gets too old, or when GitHub has switched off the daily build, which it does after 60 days without activity in the repository. `sudo indomitusos-watch --status` shows the current state.
+**If something stalls:** a check on the Indomitus server (`indomitusos-watch`, daily) sends an email when the nightly build fails or doesn't start, when the published image or its base gets too old, or when GitHub has switched off the daily build, which it does after 60 days without activity in the repository. `sudo indomitusos-watch --status` shows the current state.
 
 ### Urgent security updates
 

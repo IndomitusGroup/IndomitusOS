@@ -539,6 +539,7 @@ class Changes(unittest.TestCase):
             self.assertEqual(first["recipe"], changes.fingerprint(folder))
             # One that's made from it: another recipe, and what Fedora said is kept
             said["dnf5"] = ""
+            changes.print = lambda *_a, **_k: None      # it warns, which GitHub would show for real
             changes.main(["--describe", folder, out])
             with open(out) as f:
                 second = json.load(f)
@@ -547,6 +548,7 @@ class Changes(unittest.TestCase):
             self.assertNotEqual(changes.describe(folder, {**first, "recipe": "z"})["recipe"], second["recipe"])
         finally:
             changes.ask = keep
+            vars(changes).pop("print", None)
 
     def test_advisories(self):
         keep, changes.ask = changes.ask, lambda _cmd: json.dumps(

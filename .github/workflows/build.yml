@@ -5,6 +5,8 @@ on:
     branches:
       - main
   schedule:
+    # Only a safety net: GitHub starts this many hours late. Our server starts the
+    # nightly build ("daily" below), and then this one has nothing to do.
     - cron: '05 10 * * *'  # 10:05am UTC everyday
   push:
     branches:
@@ -23,19 +25,49 @@ on:
         description: Publish without the boot test (only if the test itself is broken)
         type: boolean
         default: false
+      daily:
+        description: Don't publish if nothing is new (as the nightly build does)
+        type: boolean
+        default: false
 
 env:
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
-  # A push replaces an older build that's still going on. The daily build doesn't:
+  # A push replaces an older build that's still going on. The nightly build doesn't:
   # it waits, because what's running may be a change that was just pushed.
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && !inputs.daily }}
 
 jobs:
+  needed:
+    name: Is this build needed?
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      build: ${{ steps.look.outputs.build }}
+    steps:
+      # A build after 4:00 UTC has Fedora's updates of the day already.
+      - name: Look for tonight's build
+        id: look
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SINCE="$(date -u -d "$(date -u -d '4 hours ago' +%F) 04:00" +%FT%TZ)"
+          DONE="$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/build.yml/runs" \
+            -f branch=main -f status=success -f created=">=${SINCE}" --jq .total_count)"
+          if (( DONE > 0 )); then
+            echo "::notice title=Not needed::There was a good build since ${SINCE}."
+            echo "build=no" >> "${GITHUB_OUTPUT}"
+          fi
+
   build_push:
     name: Build and push image
+    needs: needed
+    # If that couldn't be found out, build.
+    if: ${{ !cancelled() && needs.needed.outputs.build != 'no' }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -90,9 +122,11 @@ jobs:
             ${IMAGE_NAME} \
             ${DEFAULT_TAG}
 
-      # Most days bring updates from Fedora. If one doesn't, a scheduled build ends here.
+      # Most days bring updates from Fedora. If one doesn't, the nightly build ends here.
       - name: What's new?
         id: changes
+        env:
+          DAILY: ${{ github.event_name == 'schedule' || inputs.daily }}
         run: .github/scripts/whats-new.sh "${IMAGE_NAME}:${DEFAULT_TAG}" "${IMAGE_REGISTRY}/${IMAGE_NAME}" "${DEFAULT_TAG}"
 
       # https://github.com/coreos/chunkah for more info
@@ -204,7 +238,7 @@ jobs:
   nvidia:
     name: Build and push the Nvidia edition
     needs: build_push
-    if: needs.build_push.outputs.digest != ''
+    if: ${{ !cancelled() && needs.build_push.result == 'success' && needs.build_push.outputs.digest != '' }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -282,6 +316,8 @@ jobs:
       - name: What's new?
         if: steps.key.outputs.ready
         id: changes
+        env:
+          DAILY: ${{ github.event_name == 'schedule' || inputs.daily }}
         run: .github/scripts/whats-new.sh "${IMAGE_NAME}:${DEFAULT_TAG}" "${IMAGE_REGISTRY}/${IMAGE_NAME}" "${DEFAULT_TAG}"
 
       - name: Rechunk with Chunkah
