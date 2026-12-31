@@ -71,11 +71,12 @@ class Installed:
     """Which apps are on this computer, and how they got there."""
 
     def __init__(self):
-        self.flatpaks, self.origins, self.boxed = {}, {}, {}
+        self.flatpaks, self.origins, self.versions, self.boxed = {}, {}, {}, {}
         self.boxes = {b["name"] for b in boxes.list_boxes()}
-        code, out = boxes.capture(["flatpak", "list", "--app", "--columns=application,installation,origin"], timeout=30)
+        code, out = boxes.capture(["flatpak", "list", "--app", "--columns=application,installation,origin,version"], timeout=30)
         for line in out.splitlines() if code == 0 else []:
-            app_id, where, origin = (part.strip() for part in (line + "\t\t").split("\t")[:3])
+            app_id, where, origin, version = (part.strip() for part in (line + "\t\t\t").split("\t")[:4])
+            self.versions[app_id] = version
             self.flatpaks[app_id], self.origins[app_id] = where or "system", origin
         for box, app in boxes.installed_apps():
             self.boxed[box, app["package"]] = app
@@ -88,6 +89,13 @@ class Installed:
         return next((o for o in here if o["src"] != "flatpak" or self.origins[o["id"]] in ("", o["remote"])
                      and self.flatpaks[o["id"]] == o["where"]),
                     here[0] if here else None)
+
+    def version(self, offer):
+        """Of the app that's installed. What a source's list of apps says is
+        another matter: that's the newest one, or was when the list was read."""
+        if offer["src"] == "flatpak":
+            return self.versions.get(offer["id"], "")
+        return changes.short(self.boxed[catalog.BOXES[offer["src"]], offer["pkg"]].get("version") or "")
 
     def current(self, entry):
         """What opens now: the offer it was installed from, SYSTEM, or None."""
@@ -213,19 +221,37 @@ class Update:
             flatpaks.update(self.refs, log, _("It didn't update. The details show what went wrong."))
 
 
+def newest_versions(refs):
+    """{app: version} of the updates that Flatpak found. It only gets the
+    version from its sources' lists of apps, and those can be older than the
+    update itself. So get them anew first, unless that was just done."""
+    if not refs:
+        return {}
+    if min(catalog.flatpaks_checked().values(), default=0) < time.time() - 600:
+        catalog.refresh_flatpaks()
+    ids = {ref["id"] for ref in refs if ref["app"]}
+    return {app["id"]: app["ver"] for app in catalog.load_flatpaks() if app["id"] in ids}
+
+
+def update_detail(old, new):
+    if old and changes.vercmp(new, old) > 0:
+        return f"{old} → {new}"
+    # It can be a repair without a new number, or the list isn't up to date.
+    return _("You have version {}").format(old) if old else _("Version {}").format(new) if new else ""
+
+
 def find_updates(apps, installed, look_in_boxes):
     """([Update], [what couldn't be checked])."""
     found, failed, shared = [], [], []
     try:
-        for ref in flatpaks.updates():
+        refs = flatpaks.updates()
+        newest = newest_versions(refs)
+        for ref in refs:
             if not ref["app"]:
                 shared.append(ref)
                 continue
             entry = apps.by_id.get(ref["id"].casefold())
-            offer = next((o for o in entry.offers if o["src"] == "flatpak" and o["id"] == ref["id"]), None) if entry else None
-            new = offer["ver"] if offer else ""
-            old = ref["version"]
-            detail = f"{old} → {new}" if old and new and old != new else _("Version {}").format(new) if new else ""
+            detail = update_detail(ref["version"], newest.get(ref["id"], ""))
             found.append(Update(("flatpak", ref["id"]), entry.name if entry else ref["name"], detail, entry, [ref]))
     except flatpaks.GLib.Error as e:
         print(e.message, file=sys.stderr)
@@ -1645,8 +1671,10 @@ class Window(Gtk.ApplicationWindow):
                 self.in_background(lambda: boxes.capture(
                     ["rpm", "-qf", "--qf", "%{VERSION}", os.path.join(SYSTEM_APPS, name)], timeout=30), found)
             offer = {"ver": self.system_versions[name], "lic": self.entry.lic, "id": name.removesuffix(".desktop")}
-        size = offer.get("size")
-        rows = [(_("Version"), offer["ver"]), (_("Size"), GLib.format_size(size * 1024) if size else ""),
+        size, version = offer.get("size"), offer["ver"]
+        if "src" in offer and self.installed.offer(self.entry) is offer:
+            version = self.installed.version(offer) or version
+        rows = [(_("Version"), version), (_("Size"), GLib.format_size(size * 1024) if size else ""),
                 (_("License"), offer["lic"]), (_("Package"), offer.get("pkg") or offer["id"]),
                 (_("Website"), self.entry.home)]
         for number, (title, value) in enumerate(r for r in rows if r[1]):
@@ -1729,6 +1757,7 @@ class Window(Gtk.ApplicationWindow):
             self.choice = self.installed.current(job.entry) or self.choice
             if self.picker.get_active_id() == str(self.sources.index(self.choice)):
                 self.refresh_app()
+                self.show_facts(self.choice)
             else:
                 self.picker.set_active(self.sources.index(self.choice))     # this does, too
         elif self.entry is None and self.view[0] in ("installed", "updates"):

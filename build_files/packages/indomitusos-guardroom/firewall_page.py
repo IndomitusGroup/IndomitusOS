@@ -7,6 +7,7 @@ import re
 import subprocess
 import threading
 import time
+import typing
 
 import gi
 
@@ -20,22 +21,53 @@ HELPER = "/usr/libexec/indomitusos-firewall"
 OFF_HELPER = "/usr/libexec/indomitusos-firewall-off"
 OFF_FOR = (("15", _("For 15 minutes")), ("60", _("For an hour")), ("restart", _("Until the computer restarts")),
            ("stay", _("Until I turn it on again")))
-PLACES = (("closed", _("Closed")), ("home", _("On my home network")), ("everywhere", _("Everywhere")))
+PLACES = (("closed", _("Closed")), ("home", _("On trusted networks")), ("everywhere", _("Everywhere")))
 # What people connect to, not what a VPN or a virtual machine makes
 KINDS = {"802-3-ethernet": "network-wired-symbolic", "802-11-wireless": "network-wireless-symbolic",
          "gsm": "network-cellular-signal-good-symbolic", "bluetooth": "bluetooth-symbolic"}
 
 
+class Network(typing.NamedTuple):
+    uuid: str
+    name: str
+    kind: str
+    zone: str           # firewalld's; "" is the default one
+    connected: bool
+    protected: bool     # Wi-Fi with a password. Others can't pretend to be it
+    used: int           # when it was last connected
+
+
 def networks():
-    """[(uuid, name, icon, zone)] of the networks that are connected now"""
-    code, out = checks.run("nmcli", "--terse", "--fields", "UUID,TYPE,NAME", "connection", "show", "--active")
-    found = []
+    """The networks this computer knows, the ones used last first"""
+    code, out = checks.run("nmcli", "--terse", "--fields", "UUID,TYPE,ACTIVE,NAME", "connection", "show")
+    known = {}
     for line in out.splitlines() if code == 0 else []:
-        uuid, kind, name = (line.split(":", 2) + ["", ""])[:3]
+        uuid, kind, active, name = (line.split(":", 3) + ["", "", ""])[:4]
         if kind in KINDS:
-            zone = checks.run("nmcli", "--get-values", "connection.zone", "connection", "show", "uuid", uuid)[1].strip()
-            found.append((uuid, re.sub(r"\\(.)", r"\1", name), KINDS[kind], zone))
-    return found
+            known[uuid] = (kind, active == "yes", re.sub(r"\\(.)", r"\1", name))
+    if not known:
+        return []
+    _code, out = checks.run("nmcli", "--terse", "--escape", "no", "--fields", "connection.uuid,connection.zone,connection.timestamp,"
+                            "802-11-wireless.ssid,802-11-wireless-security.key-mgmt", "connection", "show",
+                            *(word for uuid in known for word in ("uuid", uuid)))
+    about = {}
+    for line in out.splitlines():
+        field, _colon, value = line.partition(":")
+        if field == "connection.uuid":
+            this = about[value] = {}
+        elif field and about:
+            this[field] = value
+    found = []
+    for uuid, (kind, active, name) in known.items():
+        if uuid not in about:       # deleted meanwhile
+            continue
+        get = about[uuid].get
+        ssid = get("802-11-wireless.ssid", "")
+        # Cinnamon calls the network Home "Auto Home".
+        found.append(Network(uuid, ssid if ssid and name == f"Auto {ssid}" else name, kind, get("connection.zone", ""), active,
+                             kind != "802-11-wireless" or get("802-11-wireless-security.key-mgmt", "") not in ("", "none", "owe"),
+                             int(get("connection.timestamp", "") or 0)))
+    return sorted(found, key=lambda n: (not n.connected, -n.used, n.name.casefold()))
 
 
 def look():
@@ -78,8 +110,8 @@ class Page(Gtk.ScrolledWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def on_network(self, _monitor, _there):
-        """The page is about the networks that are connected now. This comes
-        several times when one changes, so wait until it's quiet."""
+        """What's open depends on the networks that are connected now. This
+        comes several times when one changes, so wait until it's quiet."""
         if self.wait:
             GLib.source_remove(self.wait)
 
@@ -90,12 +122,12 @@ class Page(Gtk.ScrolledWindow):
         self.wait = GLib.timeout_add_seconds(2, quiet)
 
     # -- Showing ------------------------------------------------------------
-    def show_state(self, status, connected):
+    def show_state(self, status, known):
         if self.busy:       # it's refreshed again afterwards
             return
-        if status and status["on"] and self.shown == (status, connected) and not self.again:
+        if status and status["on"] and self.shown == (status, [n._replace(used=0) for n in known]) and not self.again:
             return          # leaves an open list or the keyboard's place alone
-        self.shown, self.again = (status, connected), False
+        self.shown, self.again = (status, [n._replace(used=0) for n in known]), False
         position = self.get_vadjustment().get_value()
         for child in self.box.get_children():
             child.destroy()
@@ -111,25 +143,26 @@ class Page(Gtk.ScrolledWindow):
         elif self.expected:         # it came back by itself, or didn't
             self.expected = False
             self.changed()
-        self.box.pack_start(self.heading(status), False, False, 0)
+        self.box.pack_start(self.heading(status, known), False, False, 0)
         if on:
             opened = checks.openings(status)
-            self.section(_("Your networks"), _("The firewall remembers this for each network and switches by itself when you "
-                                               "change networks. What's open at home is closed everywhere else.") + " "
-                         + self.home_is())
-            if connected:
-                self.rows(self.network(*n, status) for n in connected)
+            self.section(_("Trusted networks"), _("What you open for trusted networks works on these, and is closed everywhere "
+                                                  "else. The firewall recognizes them and switches by itself.") + " " + self.trust_is())
+            listed = [n for n in known if n.connected or self.trusted(n, status)]
+            if listed:
+                self.rows(self.network(n, status) for n in listed)
             else:
                 self.box.pack_start(text(_("No network is connected."), dim=True), False, False, 0)
+            if [n for n in known if n not in listed]:
+                add = Gtk.Button(label=_("Add a network…"), halign=Gtk.Align.START)
+                add.connect("clicked", self.on_add)
+                self.box.pack_start(add, False, False, 0)
             self.section(_("What other devices can reach"), _("This computer can always reach others. This is about others "
                                                              "reaching it, and you rarely need it."))
-            if "home" in opened.values() and not any(self.is_home(n[3], status) for n in connected):
-                self.box.pack_start(text(_("You aren't on a home network now, so what's open there is closed at the moment."),
-                                         dim=True), False, False, 0)
             others = sorted((w for w in opened if w not in checks.SERVICES), key=lambda w: checks.called(w).casefold())
-            self.rows([self.opening(w, *checks.SERVICES[w], opened) for w in checks.SERVICES]
+            self.rows([self.opening(w, *checks.SERVICES[w], opened, status, known) for w in checks.SERVICES]
                       + [self.opening(w, checks.called(w)[0].upper() + checks.called(w)[1:], _("Opened by you, or by a program "
-                                                                                              "with administrator rights."), opened)
+                                                                                              "with administrator rights."), opened, status, known)
                          for w in others])
             more = Gtk.Button(label=_("Open a port…"), halign=Gtk.Align.START)
             more.connect("clicked", self.on_port)
@@ -142,7 +175,7 @@ class Page(Gtk.ScrolledWindow):
         self.refresh()
         return False
 
-    def heading(self, status):
+    def heading(self, status, known):
         line = Gtk.Box(spacing=16)
         if status is None:
             icon, style, title, about = ("dialog-question-symbolic", "guard-quiet", _("Couldn't find out whether the firewall is on"),
@@ -157,8 +190,13 @@ class Page(Gtk.ScrolledWindow):
                                              checks.listed(checks.lets_all_in(status))))
         else:
             icon, style, title = "object-select-symbolic", "guard-good", _("The firewall is on")
-            about = (_("Other devices can only reach what you've opened here.") if checks.openings(status) else
-                     _("Other devices can't reach anything on this computer."))
+            opened = checks.openings(status)
+            if any(self.open_on(what, status, known) for what in opened):
+                about = _("Other devices can only reach what you've opened here.")
+            elif opened:
+                about = _("Right now, other devices can't reach anything on this computer. What you've opened is for other networks.")
+            else:
+                about = _("Other devices can't reach anything on this computer.")
         image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG)
         image.get_style_context().add_class(style)
         line.pack_start(image, False, False, 0)
@@ -186,7 +224,8 @@ class Page(Gtk.ScrolledWindow):
             listed.add(row)
         self.box.pack_start(listed, False, False, 0)
 
-    def row(self, title, about, choices, now, choose, icon=None):
+    @staticmethod
+    def row(title, about, control, icon=None, state=None):
         line = Gtk.Box(spacing=14)
         line.set_border_width(12)
         if icon:
@@ -196,87 +235,141 @@ class Page(Gtk.ScrolledWindow):
         if about:
             words.pack_start(text(about, dim=True), False, False, 0)
         line.pack_start(words, True, True, 0)
-        choice = Gtk.ComboBoxText(valign=Gtk.Align.CENTER)
-        for key, name in choices:
-            choice.append(key, name)
-        choice.set_active_id(now)
-        choice.get_accessible().set_name(title)
-        choice.connect("changed", lambda c: choose(c.get_active_id()))
-        line.pack_end(choice, False, False, 0)
+        control.set_valign(Gtk.Align.CENTER)
+        control.get_accessible().set_name(title)
+        line.pack_end(control, False, False, 0)
+        if state:
+            line.pack_end(state, False, False, 0)
         row = Gtk.ListBoxRow(activatable=False)
         row.add(line)
-        row.choice = choice
+        row.control = control
         return row
 
     @staticmethod
-    def home_is():
-        return _("Mark a network as home only if you trust everyone who's on it. A café, a hotel or a school isn't one.")
+    def trust_is():
+        return _("Only trust a network if you trust everyone who's on it. A café, a hotel or a school isn't one.")
 
     @staticmethod
-    def is_home(zone, status):
-        return (zone or status["default"]) == checks.HOME_ZONE
+    def trusted(network, status):
+        return (network.zone or status["default"]) == checks.HOME_ZONE
 
-    def network(self, uuid, name, icon, zone, status):
-        choices = [("home", _("Home network")), ("other", _("Other network"))]
-        now = "home" if self.is_home(zone, status) else "other"
-        if zone and zone not in (checks.HOME_ZONE, status["default"]):
-            now = zone          # set some other way, such as with firewall-cmd
-            choices.append((zone, _("Zone: {}").format(zone)))
-        return self.row(name, "", choices, now, lambda to: to == now or self.change("network", uuid, to), icon)
+    @staticmethod
+    def open_on(what, status, known):
+        """The names of the networks that are connected now and where others can
+        reach this"""
+        found = []
+        for n in known:
+            zone = status["zones"].get(n.zone or status["default"], {})
+            if n.connected and what in zone.get("services", []) + zone.get("ports", []):
+                found.append(n.name)
+        return found
 
-    def opening(self, what, title, about, opened):
+    @staticmethod
+    def beware(network):
+        """What to know before trusting a network, or \"\""""
+        if network.kind == "802-3-ethernet":
+            return _("Includes every network that you plug into with a cable.")
+        if not network.protected:
+            return _("It has no password, so anyone could set up a network that passes for it.")
+        return ""
+
+    def network(self, network, status):
+        now = self.trusted(network, status)
+        about = [_("Trusted. Not connected now") if not network.connected else _("Connected. Trusted") if now
+                 else _("Connected. Not trusted")]
+        if network.zone not in ("", checks.HOME_ZONE, status["default"]):
+            # Set some other way, such as with firewall-cmd
+            about.append(_("Uses the firewall's zone “{}”").format(network.zone))
+        about = ". ".join(about) + ". " + self.beware(network)
+        switch = Gtk.Switch(active=now)
+        switch.connect("notify::active", lambda s, _p: s.get_active() == now
+                       or self.change("network", "other" if now else "home", network.uuid))
+        return self.row(network.name, about.strip(), switch, KINDS[network.kind])
+
+    def opening(self, what, title, about, opened, status, known):
         now = opened.get(what, "closed")
-        choices = list(PLACES)
-        if now not in dict(PLACES):
-            choices.append((now, _("Zone: {}").format(now)))
-        return self.row(title, about, choices, now, lambda to: to == now or self.open(what, title, to))
+        choice = Gtk.ComboBoxText()
+        for key, name in (*PLACES, *(() if now in dict(PLACES) else ((now, _("Zone: {}").format(now)),))):
+            choice.append(key, name)
+        choice.set_active_id(now)
+        choice.connect("changed", lambda c: c.get_active_id() == now or self.open(what, title, c.get_active_id()))
+        state = None
+        if now != "closed":         # that's the rule; this is what it comes to
+            where = self.open_on(what, status, known)
+            connected = [n for n in known if n.connected]
+            state = text(_("Closed right now") if not where else _("Open right now") if len(where) == len(connected)
+                         else _("Open on {}").format(checks.listed(where)), dim=not where)
+        return self.row(title, about, choice, state=state)
 
     # -- Changing -----------------------------------------------------------
     def open(self, what, title, where):
-        """Opening something at home does nothing until a network is marked as
-        home, so ask about the one that's connected."""
-        status, connected = self.shown
-        at_home = any(self.is_home(n[3], status) for n in connected)
-        connected = [n for n in connected if n[3] in ("", status["default"])]
-        if where != "home" or at_home or not connected:
+        """Opening something on trusted networks does nothing as long as there
+        are none, so ask about the one that's connected."""
+        status, known = self.shown
+        connected = [n for n in known if n.connected and n.zone in ("", status["default"])]
+        if where != "home" or any(self.trusted(n, status) for n in known) or not connected:
             self.change("open", what, where)
             return
-        dialog = Gtk.Dialog(title=_("Are you on your home network?"), transient_for=self.get_toplevel(), modal=True,
-                            use_header_bar=False, resizable=False)
-        dialog.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
-        dialog.add_button(_("No, I'm somewhere else"), Gtk.ResponseType.NO)
-        yes = dialog.add_button(_("Yes, this is home"), Gtk.ResponseType.YES)
-        yes.get_style_context().add_class("suggested-action")
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        box.set_border_width(18)
-        marks = {}
-        about = _("This will only be open on home networks: {}.").format(title) + " "
-        if len(connected) == 1:
-            about += _("You're connected to {}, which isn't marked as one yet. "
-                       "Is it your home network?").format(connected[0][1])
-        else:
-            about += _("None of the networks you're connected to is marked as one yet. Which of them is home?")
-        box.pack_start(text(about), False, False, 0)
-        if len(connected) > 1:
-            yes.set_sensitive(False)
-            for uuid, name, *_rest in connected:
-                marks[uuid] = Gtk.CheckButton(label=name)
-                marks[uuid].connect("toggled", lambda _b: yes.set_sensitive(any(m.get_active() for m in marks.values())))
-                box.pack_start(marks[uuid], False, False, 0)
-        box.pack_start(text(self.home_is(), dim=True), False, False, 0)
-        dialog.get_content_area().add(box)
-        dialog.set_focus(yes)
-        dialog.show_all()
 
-        def answered(_dialog, answer):
-            homes = [n[0] for n in connected if n[0] not in marks or marks[n[0]].get_active()]
-            dialog.destroy()
+        def answered(answer, chosen):
             if answer in (Gtk.ResponseType.YES, Gtk.ResponseType.NO):
-                self.change("open", what, "home", *(homes if answer == Gtk.ResponseType.YES else []))
+                self.change("open", what, "home", *(chosen if answer == Gtk.ResponseType.YES else []))
             else:
                 self.again = True       # the list says what was chosen, not what's true
                 self.refresh()
-        dialog.connect("response", answered)
+        self.ask_trust(_("Trust this network?") if len(connected) == 1 else _("Trust these networks?"),
+                       _("This will only be open on trusted networks: {}. You don't have any yet.").format(title) + " "
+                       + (_("Do you trust {}, which you're connected to?").format(connected[0].name) if len(connected) == 1
+                          else _("Which of these do you trust?")),
+                       connected, _("Trust it") if len(connected) == 1 else _("Trust"), answered, no=_("Not this one")
+                       if len(connected) == 1 else _("None of them"))
+
+    def on_add(self, _button):
+        status, known = self.shown
+        rest = [n for n in known if not n.connected and not self.trusted(n, status)]
+        self.ask_trust(_("Add trusted networks"), _("These are the networks this computer has used, the latest first. To add another "
+                                                    "one, connect to it first."), rest, _("Trust"),
+                       lambda answer, chosen: answer == Gtk.ResponseType.YES and self.change("network", "home", *chosen), choose=True)
+
+    def ask_trust(self, title, about, those, yes, answered, no=None, choose=False):
+        """answered(which button, [uuid of the chosen ones])"""
+        dialog = Gtk.Dialog(title=title, transient_for=self.get_toplevel(), modal=True, use_header_bar=False, resizable=False)
+        dialog.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
+        if no:
+            dialog.add_button(no, Gtk.ResponseType.NO)
+        ok = dialog.add_button(yes, Gtk.ResponseType.YES)
+        ok.get_style_context().add_class("suggested-action")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_border_width(18)
+        box.pack_start(text(about), False, False, 0)
+        marks = {}
+        if choose or len(those) > 1:
+            ok.set_sensitive(False)
+            listed = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            for n in those:
+                marks[n.uuid] = Gtk.CheckButton()
+                words = text(n.name)
+                if self.beware(n):
+                    words.set_markup(f'{GLib.markup_escape_text(n.name)}\n<span alpha="65%">{GLib.markup_escape_text(self.beware(n))}</span>')
+                marks[n.uuid].add(words)
+                marks[n.uuid].get_accessible().set_name(n.name)
+                marks[n.uuid].connect("toggled", lambda _b: ok.set_sensitive(any(m.get_active() for m in marks.values())))
+                listed.pack_start(marks[n.uuid], False, False, 0)
+            scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True, max_content_height=320)
+            scroll.add(listed)
+            box.pack_start(scroll, True, True, 0)
+        elif self.beware(those[0]):
+            box.pack_start(text(self.beware(those[0])), False, False, 0)
+        box.pack_start(text(self.trust_is(), dim=True), False, False, 0)
+        dialog.get_content_area().add(box)
+        dialog.set_focus(dialog.get_widget_for_response(Gtk.ResponseType.CANCEL))
+        dialog.show_all()
+
+        def response(_dialog, answer):
+            chosen = [n.uuid for n in those if n.uuid not in marks or marks[n.uuid].get_active()]
+            dialog.destroy()
+            answered(answer, chosen)
+        dialog.connect("response", response)
 
     def on_switch(self, switch, _property, now):
         if switch.get_active() == now:

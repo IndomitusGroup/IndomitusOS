@@ -5,9 +5,9 @@ administrator rights.
 
   indomitusos-firewall open WHAT closed|home|everywhere [UUID...]
         WHAT is one of firewalld's services (syncthing) or a port (8080/tcp,
-        6000-6010/udp). With home, also marks these networks as home
-  indomitusos-firewall network UUID home|other
-        whether a NetworkManager connection counts as the home network
+        6000-6010/udp). With home, also trusts these networks
+  indomitusos-firewall network home|other UUID...
+        whether these NetworkManager connections are trusted networks
   indomitusos-firewall on
 
 Turning it off is indomitusos-firewall-off.
@@ -18,7 +18,9 @@ import re
 import subprocess
 import sys
 
-HOME, OTHER = "home", "public"      # firewalld's zones; see build_files/firewalld
+# firewalld's zones; see build_files/firewalld. "home" is for the networks that
+# people trust. firewalld's own "trusted" isn't: it lets everything in.
+HOME, OTHER = "home", "public"
 ZONES = {"closed": (), "home": (HOME,), "everywhere": (HOME, OTHER)}
 SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,60}")
 PORT = re.compile(r"(\d{1,5})(?:-(\d{1,5}))?/(tcp|udp)")
@@ -67,8 +69,9 @@ def main(args):
                 run("firewall-cmd", *when, f"--zone={zone}", f"--{action}-{kind}={args[1]}")
         for uuid in args[3:]:
             mark(uuid, True)
-    elif len(args) == 3 and args[0] == "network" and UUID.fullmatch(args[1]) and args[2] in ("home", "other"):
-        mark(args[1], args[2] == "home")
+    elif len(args) >= 3 and args[0] == "network" and args[1] in ("home", "other") and all(UUID.fullmatch(a) for a in args[2:]):
+        for uuid in args[2:]:
+            mark(uuid, args[1] == "home")
     else:
         print(__doc__, file=sys.stderr)
         return 2

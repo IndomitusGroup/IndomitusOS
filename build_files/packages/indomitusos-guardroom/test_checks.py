@@ -265,7 +265,7 @@ class System(unittest.TestCase):
     def test_firewall(self):
         self.expect(checks.firewall, GOOD, "Nothing has been opened")
         self.zones(public="syncthing", home="syncthing localsend", ports="8080/tcp")
-        self.expect(checks.firewall, NOTE, "every network: port 8080 (TCP) and Syncthing", "home network: LocalSend")
+        self.expect(checks.firewall, NOTE, "every network: port 8080 (TCP) and Syncthing", "trusted networks: LocalSend")
         self.zones(rules="\n\trule family=\"ipv4\" accept\n\trule service name=\"ftp\" accept")
         self.expect(checks.firewall, NOTE, "2 detailed rules")
         self.zones(target="ACCEPT")

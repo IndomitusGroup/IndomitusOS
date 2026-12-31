@@ -442,12 +442,15 @@ def firewall():
                        [_("Zone: {}").format(name) for name in lets_all_in(status)], FIREWALL, mark="accept")
     opened = openings(status)
     everywhere = sorted((called(w) for w, where in opened.items() if where == "everywhere"), key=str.casefold)
-    home = sorted((called(w) for w, where in opened.items() if where != "everywhere"), key=str.casefold)
+    trusted = sorted((called(w) for w, where in opened.items() if where == "home"), key=str.casefold)
+    some = sorted((called(w) for w, where in opened.items() if where not in ("everywhere", "home")), key=str.casefold)
     details = []
     if everywhere:
         details.append(_("Open on every network: {}").format(listed(everywhere)))
-    if home:
-        details.append(_("Open on some networks, such as your home network: {}").format(listed(home)))
+    if trusted:
+        details.append(_("Open on trusted networks: {}").format(listed(trusted)))
+    if some:
+        details.append(_("Open on some networks: {}").format(listed(some)))
     rules = sum(len(z["rich rules"]) + len(z.get("forward-ports", [])) for z in in_use(status).values())
     if rules:
         details.append(ngettext("There's also {} detailed rule, set with firewall-cmd.",
@@ -497,7 +500,7 @@ def open_ports():
         where = reach(status, protocol, port) if status and status["on"] else ""
         if where:
             reachable.add(port)
-            what += " – " + (_("open on every network") if where == "everywhere" else _("open on your home network")
+            what += " – " + (_("open on every network") if where == "everywhere" else _("open on trusted networks")
                              if where == "home" else _("open on some networks"))
         if (port, what) not in seen:
             seen.add((port, what))
