@@ -3,7 +3,7 @@
 # Containerfile makes it with build-catalog.py in every image build.
 
 Name:           indomitusos-armory
-Version:        0.8.1
+Version:        0.8.2
 Release:        1.indomitusos%{?dist}
 Summary:        Find and install apps from Flathub, Fedora, Debian and Ubuntu
 License:        GPL-3.0-or-later
@@ -63,6 +63,10 @@ INDOMITUSOS_ARMORY_SOURCE=%{buildroot}%{_datadir}/indomitusos-armory python3 -B 
 %{_datadir}/icons/hicolor/scalable/apps/com.indomitusgroup.Armory.svg
 
 %changelog
+* Fri Jan 01 2027 IndomitusOS <hello@indomitusgroup.com> - 0.8.2-1.indomitusos
+- On a new system, waits for Flathub's list of apps. Before, apps that Flathub
+  has were offered from Fedora for the first minute
+
 * Wed Dec 30 2026 IndomitusOS <hello@indomitusgroup.com> - 0.8.1-1.indomitusos
 - An installed app's page shows the version you have. Before, it was the one in
   the source's list of apps, which could be older

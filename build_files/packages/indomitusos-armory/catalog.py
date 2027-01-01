@@ -235,6 +235,24 @@ def flatpak_sources():
     return found
 
 
+# On a new system, this service adds Flathub as soon as there's a connection.
+# When running from the USB stick, it's masked: a link to /dev/null.
+UNITS = os.environ.get("INDOMITUSOS_UNITS", "/etc/systemd/system")
+FLATHUB_ADDED = os.environ.get("INDOMITUSOS_FLATHUB_ADDED", "/var/lib/flatpak/.indomitusos-flathub-added")
+
+
+def flathub_set_up():
+    return any(is_flathub(url) for base in FLATPAK_DIRS.split(os.pathsep) for url in _remotes(base).values())
+
+
+def flathub_expected():
+    """Whether Flathub's list of apps isn't here yet, but will be"""
+    return not any(is_flathub(s["url"]) for s in flatpak_sources()) and (
+        flathub_set_up() or not os.path.exists(FLATHUB_ADDED)
+        and os.path.lexists(os.path.join(UNITS, "multi-user.target.wants/indomitusos-flathub.service"))
+        and not os.path.lexists(os.path.join(UNITS, "indomitusos-flathub.service")))
+
+
 def _address(url):
     """What makes two addresses the same: upper and lower case don't matter in
     a server's name, but do in what comes after it."""

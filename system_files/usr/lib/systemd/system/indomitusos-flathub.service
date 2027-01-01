@@ -8,6 +8,9 @@ After=network-online.target
 Type=oneshot
 # Add Flathub once. If a user later removes it on purpose, it stays removed.
 ExecStart=/bin/sh -c 'test -e /var/lib/flatpak/.indomitusos-flathub-added || { /usr/bin/flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo && touch /var/lib/flatpak/.indomitusos-flathub-added; }'
+# Its list of apps comes first, so that Armory has it from the start. It can do
+# without: Armory gets the list itself if this doesn't work.
+ExecStart=-/usr/bin/flatpak update --system --appstream
 # Install anything listed in /usr/share/flatpak/preinstall.d/ that hasn't
 # been installed yet. Apps a user has uninstalled are not reinstalled.
 ExecStart=/usr/bin/flatpak preinstall --system -y

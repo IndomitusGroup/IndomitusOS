@@ -682,6 +682,8 @@ class Window(Gtk.ApplicationWindow):
         self.wanted_from = ""   # the address of its source, if a file names one,
         self.wanted_fits = None     # and whether another address is that source
         self.fresh = None       # a newer catalog, not in use yet
+        self.partial = None     # what load() found without Flathub's list, which is on its way
+        self.first_list = False     # Flathub's list is coming for the first time
 
         css = Gtk.CssProvider()
         css.load_from_data(CSS)
@@ -731,6 +733,9 @@ class Window(Gtk.ApplicationWindow):
         self.waiting = Gtk.Label(label=_("Opening the catalog…"))
         waiting.pack_start(spinner, False, False, 0)
         waiting.pack_start(self.waiting, False, False, 0)
+        self.others = Gtk.Button(label=_("Show the other apps now"), halign=Gtk.Align.CENTER, no_show_all=True)
+        self.others.connect("clicked", lambda _b: self.show_partial())
+        waiting.pack_start(self.others, False, False, 0)
         self.stack.add_named(waiting, "waiting")
         self.list_scroll, self.list_box = self.page()
         self.stack.add_named(self.list_scroll, "list")
@@ -786,7 +791,24 @@ class Window(Gtk.ApplicationWindow):
         if not result:
             self.waiting.set_text(_("The catalog couldn't be opened."))
             return
-        self.catalog, self.installed, has_flathub = result
+        has_flathub = result[2]
+        if not has_flathub and not self.first_list and Gio.NetworkMonitor.get_default().get_network_available() \
+                and catalog.flathub_expected():
+            # A new system: Flatpak hasn't fetched Flathub's list yet. Without it,
+            # the same apps would be offered from Fedora, Debian or Ubuntu, into a
+            # box. Nobody should get those just because they were quick.
+            self.first_list, self.partial = True, result
+            self.waiting.set_text(_("Getting Flathub's list of apps. This only happens the first time."))
+            self.others.show()
+            self.refresh()
+            return
+        self.use(result)
+        if min(catalog.flatpaks_checked().values(), default=0) < time.time() - LISTS_LAST:
+            self.refresh()
+
+    def use(self, result):
+        """Show the first catalog"""
+        self.catalog, self.installed, _has_flathub = result
         self.again.set_sensitive(True)
         self.show_list()
         self.look_for_updates()
@@ -794,12 +816,16 @@ class Window(Gtk.ApplicationWindow):
             self.open_wanted()
         if self.search.get_text().strip():
             self.search_now()
-        if not has_flathub and not getattr(self, "asked", False):
-            # Flatpak hasn't fetched its list yet (a new system, or offline).
-            self.asked = True
-            self.refresh()
-        elif min(catalog.flatpaks_checked().values(), default=0) < time.time() - LISTS_LAST:
-            self.refresh()
+
+    def show_partial(self, found=None):
+        """Stop waiting for Flathub: its list is here (found), can't be had now,
+        or the person would rather see the other apps."""
+        result, self.partial = found or self.partial, None
+        if result:
+            self.first_list = not result[2]
+            busy = not found and self.again_icon.get_visible_child_name() == "busy"
+            self.use(result)
+            self.again.set_sensitive(not busy)
 
     def on_refresh(self, _button=None):
         if self.again.get_sensitive():
@@ -812,17 +838,27 @@ class Window(Gtk.ApplicationWindow):
         self.again_icon.set_visible_child_name("busy")
 
         def work():
+            # The system may still be adding Flathub, which it retries every minute.
+            for _try in range(45):
+                if not self.partial or catalog.flathub_set_up():
+                    break
+                time.sleep(2)
             reached, new = catalog.refresh_flatpaks()
-            return reached, self.load() if new or asked else None
+            # The system gets the same list on its own, and may have been first.
+            return reached, self.load() if new or asked or self.partial else None
 
         def done(result):
             self.again.set_sensitive(True)
             self.again_icon.get_child_by_name("busy").stop()
             self.again_icon.set_visible_child_name("idle")
             reached, found = result or (False, None)
-            if found:
+            if self.partial:
+                self.show_partial(found)
+            elif found:
                 self.fresh = found
-                self.use_fresh(now=asked)
+                # The first one with Flathub changes what's suggested, on an open page too.
+                self.use_fresh(now=asked or self.first_list)
+                self.first_list = self.first_list and bool(self.fresh)
             if asked and not reached:
                 dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.INFO,
                                            buttons=Gtk.ButtonsType.CLOSE, text=_("Couldn't get the newest app lists"),
