@@ -405,6 +405,16 @@ print(Gtk.Settings.get_default().get_property("gtk-dialogs-use-header"))' 2>/dev
     else
         warn "file dialogs have their buttons in the title bar (${BUTTONS:-no answer})"
     fi
+    LOGO="$(timeout 20 runuser -u tester -- env -i "${SESSION[@]}" python3 -c 'import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gio, Gtk
+name = Gio.Settings(schema="org.cinnamon").get_string("system-icon")
+print(name, "found" if Gtk.IconTheme.get_default().has_icon(name) else "missing")' 2>/dev/null </dev/null | tail -n 1)"
+    if [[ "${LOGO}" == "indomitusos-logo found" ]]; then
+        pass "System Info shows our logo"
+    else
+        warn "System Info doesn't show our logo (${LOGO:-no answer})"
+    fi
     BROKEN=()
     TRIED=0
     for app in pix xed xreader xviewer nemo velocitty superlight clockenstein-calendar bulky \

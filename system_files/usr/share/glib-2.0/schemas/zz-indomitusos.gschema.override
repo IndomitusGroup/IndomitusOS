@@ -7,6 +7,10 @@
 # panel's text color).
 app-menu-icon-name='indomitusos-symbolic'
 
+# System Settings > System Info: our logo at the top. Fedora's Cinnamon package
+# names an icon of Fedora's logo package, which isn't in IndomitusOS.
+system-icon='indomitusos-logo'
+
 # Panel clock: read events from Mint's Calendar (clockenstein), and open it
 # when an event or date is clicked, instead of GNOME Calendar.
 calendar-backend='clockenstein'
